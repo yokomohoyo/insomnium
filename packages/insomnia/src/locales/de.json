@@ -886,11 +886,16 @@
   "Open requests": "Geöffnete Anfragen",
   "Close {name}": "{name} schließen",
   "Tab Actions": "Tab-Aktionen",
-  "Close Others": "Andere schließen",
-  "Close to the Right": "Rechts davon schließen",
-  "Close All": "Alle schließen",
   "Close Tab": "Tab schließen",
   "Reopen Closed Tab": "Geschlossenen Tab wieder öffnen",
   "Next Tab": "Nächster Tab",
-  "Previous Tab": "Vorheriger Tab"
+  "Previous Tab": "Vorheriger Tab",
+  "Move to Start": "An den Anfang verschieben",
+  "Move to End": "Ans Ende verschieben",
+  "Close Tabs to Left": "Tabs links schließen",
+  "Close Tabs to Right": "Tabs rechts schließen",
+  "Close Other Tabs": "Andere Tabs schließen",
+  "Close All Tabs": "Alle Tabs schließen",
+  "Move Tab Left": "Tab nach links verschieben",
+  "Move Tab Right": "Tab nach rechts verschieben"
 }

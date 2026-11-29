@@ -886,11 +886,16 @@
   "Open requests": "Requisições abertas",
   "Close {name}": "Fechar {name}",
   "Tab Actions": "Ações da aba",
-  "Close Others": "Fechar as outras",
-  "Close to the Right": "Fechar as da direita",
-  "Close All": "Fechar todas",
   "Close Tab": "Fechar aba",
   "Reopen Closed Tab": "Reabrir aba fechada",
   "Next Tab": "Próxima aba",
-  "Previous Tab": "Aba anterior"
+  "Previous Tab": "Aba anterior",
+  "Move to Start": "Mover para o início",
+  "Move to End": "Mover para o fim",
+  "Close Tabs to Left": "Fechar abas à esquerda",
+  "Close Tabs to Right": "Fechar abas à direita",
+  "Close Other Tabs": "Fechar as outras abas",
+  "Close All Tabs": "Fechar todas as abas",
+  "Move Tab Left": "Mover aba para a esquerda",
+  "Move Tab Right": "Mover aba para a direita"
 }
