@@ -49,7 +49,11 @@ export type KeyboardShortcut =
   | 'request_togglePin'
   | 'environment_showVariableSourceAndValue'
   | 'beautifyRequestBody'
-  | 'graphql_explorer_focus_filter';
+  | 'graphql_explorer_focus_filter'
+  | 'tab_close'
+  | 'tab_reopenClosed'
+  | 'tab_next'
+  | 'tab_previous';
 
 /**
  * The collection of defined hotkeys.

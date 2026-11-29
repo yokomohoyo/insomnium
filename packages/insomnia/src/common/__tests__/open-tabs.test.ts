@@ -1,6 +1,17 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { MAX_OPEN_TABS, neighborOf, withoutTab, withTab } from '../open-tabs';
+import {
+  closedTabs,
+  MAX_OPEN_TABS,
+  neighborOf,
+  onlyTab,
+  tabAlong,
+  tabNumbered,
+  withoutTab,
+  withoutTabsAfter,
+  withTab,
+  withTabAt,
+} from '../open-tabs';
 
 describe('open tabs', () => {
   it('adds a request at the end, once', () => {
@@ -18,6 +29,52 @@ describe('open tabs', () => {
   it('closes one', () => {
     expect(withoutTab(['a', 'b', 'c'], 'b')).toEqual(['a', 'c']);
     expect(withoutTab(['a'], 'z')).toEqual(['a']);
+  });
+
+  it('closes the others', () => {
+    expect(onlyTab(['a', 'b', 'c'], 'b')).toEqual(['b']);
+    expect(onlyTab(['a', 'b'], 'z')).toEqual([]);
+  });
+
+  it('closes the ones to the right', () => {
+    expect(withoutTabsAfter(['a', 'b', 'c'], 'a')).toEqual(['a']);
+    expect(withoutTabsAfter(['a', 'b', 'c'], 'c')).toEqual(['a', 'b', 'c']);
+    expect(withoutTabsAfter(['a', 'b'], 'z')).toEqual(['a', 'b']);
+  });
+
+  it('reopens closed tabs where they were, the latest first', () => {
+    const open = ['a', 'b', 'c', 'd'];
+    // b, then the others but c
+    const closed = [...closedTabs(open, withoutTab(open, 'b')), ...closedTabs(['a', 'c', 'd'], ['c'])];
+    expect(closed).toEqual([{ id: 'b', index: 1 }, { id: 'd', index: 2 }, { id: 'a', index: 0 }]);
+
+    let tabs = ['c'];
+    for (const { id, index } of [...closed].reverse()) {
+      tabs = withTabAt(tabs, id, index);
+    }
+    expect(tabs).toEqual(open);
+
+    expect(withTabAt(['a', 'b'], 'a', 1)).toEqual(['a', 'b']);
+    expect(withTabAt(['a'], 'b', 5)).toEqual(['a', 'b']);
+  });
+
+  it('goes to the next tab and the one before, round the ends', () => {
+    expect(tabAlong(['a', 'b', 'c'], 'a', 1)).toBe('b');
+    expect(tabAlong(['a', 'b', 'c'], 'c', 1)).toBe('a');
+    expect(tabAlong(['a', 'b', 'c'], 'a', -1)).toBe('c');
+    expect(tabAlong(['a', 'b', 'c'], undefined, 1)).toBe('a');
+    expect(tabAlong(['a', 'b', 'c'], 'z', -1)).toBe('c');
+    expect(tabAlong([], 'a', 1)).toBeUndefined();
+  });
+
+  it("numbers the tabs as a browser's keys do", () => {
+    const open = Array.from({ length: 12 }, (_, index) => `req_${index + 1}`);
+
+    expect(tabNumbered(open, 1)).toBe('req_1');
+    expect(tabNumbered(open, 8)).toBe('req_8');
+    expect(tabNumbered(open, 9)).toBe('req_12');
+    expect(tabNumbered(['a', 'b'], 5)).toBeUndefined();
+    expect(tabNumbered(['a', 'b'], 9)).toBe('b');
   });
 
   it('shows the next tab when one closes, or else the one before', () => {

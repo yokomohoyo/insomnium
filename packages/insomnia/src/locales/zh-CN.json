@@ -882,5 +882,15 @@
   "All collections in {name}": "{name} 中的所有集合",
   "Switch to": "切换到",
   "Saved: type a new one to replace it": "已保存：输入新的以替换",
-  "Fetch Failed": "提取失败"
+  "Fetch Failed": "提取失败",
+  "Open requests": "打开的请求",
+  "Close {name}": "关闭 {name}",
+  "Tab Actions": "标签页操作",
+  "Close Others": "关闭其他",
+  "Close to the Right": "关闭右侧",
+  "Close All": "全部关闭",
+  "Close Tab": "关闭标签页",
+  "Reopen Closed Tab": "重新打开关闭的标签页",
+  "Next Tab": "下一个标签页",
+  "Previous Tab": "上一个标签页"
 }

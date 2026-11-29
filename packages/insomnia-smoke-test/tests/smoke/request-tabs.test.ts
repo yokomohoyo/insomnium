@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 
+import { importIntoCollection } from '../../playwright/import';
 import { test } from '../../playwright/test';
 
 const collection = JSON.stringify({
@@ -43,4 +44,125 @@ test('requests open as tabs, to switch between and close @ci', async ({ app, pag
   // opening it again brings its tab back
   await sidebar.getByRole('row', { name: 'list pets' }).click();
   await expect(pets).toHaveAttribute('aria-current', 'page');
+});
+
+const names = ['pets one', 'pets two', 'pets three', 'pets four'];
+const several = JSON.stringify({
+  info: { name: 'Tab menu', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
+  item: names.map(name => ({ name, request: { method: 'GET', url: 'http://127.0.0.1:4010/pets' } })),
+});
+
+test("a tab's menu closes the ones to its right, the others, or all of them @ci", async ({ app, page }) => {
+  await importIntoCollection(app, page, several);
+
+  const sidebar = page.getByLabel('Request Collection');
+  const tabs = page.getByLabel('Open requests').getByTestId('request-tab');
+  const tab = (name: string) => tabs.filter({ hasText: name });
+  for (const name of names) {
+    await sidebar.getByRole('row', { name, exact: true }).click();
+    await expect(tab(name)).toHaveAttribute('aria-current', 'page');
+  }
+  const menu = page.getByRole('menu', { name: 'Tab Actions' });
+
+  // the menu is the tab's that's clicked, also with another tab's open: the last one's, then the second's
+  await tab('pets four').click({ button: 'right' });
+  await expect(menu).toBeVisible();
+  const second = (await tab('pets two').boundingBox())!;
+  await page.mouse.click(second.x + 20, second.y + second.height / 2, { button: 'right' });
+
+  // to the right of the second are the third and the fourth, which was open: the second shows instead
+  await menu.getByRole('menuitem', { name: 'Close to the Right' }).click();
+  await expect(menu).toBeHidden();
+  await expect(tab('pets three')).toHaveCount(0);
+  await expect(tab('pets four')).toHaveCount(0);
+  await expect(tab('pets one')).toHaveCount(1);
+  await expect(tab('pets two')).toHaveAttribute('aria-current', 'page');
+
+  // the last tab has none to its right, and Escape leaves the tabs as they are
+  await tab('pets two').click({ button: 'right' });
+  await expect(menu.getByRole('menuitem', { name: 'Close to the Right' })).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(tab('pets two')).toHaveAttribute('aria-current', 'page');
+
+  // the others: this one alone stays, and shows
+  await tab('pets one').click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Close Others' }).click();
+  await expect(tabs).toHaveCount(1);
+  await expect(tab('pets one')).toHaveAttribute('aria-current', 'page');
+
+  // alone, it has no others; all of them leaves no tab
+  await tab('pets one').click({ button: 'right' });
+  await expect(menu.getByRole('menuitem', { name: 'Close Others' })).toHaveAttribute('aria-disabled', 'true');
+  await menu.getByRole('menuitem', { name: 'Close All' }).click();
+  await expect(tabs).toHaveCount(0);
+
+  // and a request opens in a tab again
+  await sidebar.getByRole('row', { name: 'pets three', exact: true }).click();
+  await expect(tabs).toHaveCount(1);
+  await expect(tab('pets three')).toHaveAttribute('aria-current', 'page');
+
+  // the keyboard's menu key opens it on its first item (Windows: the others' keys for it differ)
+  if (process.platform === 'win32') {
+    await tab('pets three').getByRole('link').focus();
+    await page.keyboard.press('Shift+F10');
+    await expect(menu.getByRole('menuitem', { name: 'Close', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(tabs).toHaveCount(0);
+  }
+});
+
+test("a browser's keys close, reopen and switch tabs @ci", async ({ app, page }) => {
+  await importIntoCollection(app, page, several);
+
+  const sidebar = page.getByLabel('Request Collection');
+  const tabs = page.getByLabel('Open requests').getByTestId('request-tab');
+  const tab = (name: string) => tabs.filter({ hasText: name });
+  for (const name of names) {
+    await sidebar.getByRole('row', { name, exact: true }).click();
+    await expect(tab(name)).toHaveAttribute('aria-current', 'page');
+  }
+  const mac = process.platform === 'darwin';
+  const mod = mac ? 'Meta' : 'Control';
+  const previous = mac ? 'Meta+Alt+ArrowLeft' : 'Control+PageUp';
+  const next = mac ? 'Meta+Alt+ArrowRight' : 'Control+PageDown';
+
+  // the one before, the next, and round the end to the first
+  await page.keyboard.press(previous);
+  await expect(tab('pets three')).toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press(next);
+  await expect(tab('pets four')).toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press(next);
+  await expect(tabs.first()).toHaveAttribute('aria-current', 'page');
+
+  // by number: the second, and 9 for the last
+  await page.keyboard.press(`${mod}+2`);
+  await expect(tabs.nth(1)).toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press(`${mod}+9`);
+  await expect(tab('pets four')).toHaveAttribute('aria-current', 'page');
+
+  // closing the open one shows the one before, as it was the last
+  await page.keyboard.press(`${mod}+w`);
+  await expect(tab('pets four')).toHaveCount(0);
+  await expect(tab('pets three')).toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press(`${mod}+w`);
+  await expect(tab('pets three')).toHaveCount(0);
+  await expect(tab('pets two')).toHaveAttribute('aria-current', 'page');
+
+  // they open again, the last one closed first, where they were
+  await page.keyboard.press(`${mod}+Shift+t`);
+  await expect(tab('pets three')).toHaveAttribute('aria-current', 'page');
+  await expect(tabs.last()).toContainText('pets three');
+  await page.keyboard.press(`${mod}+Shift+t`);
+  await expect(tab('pets four')).toHaveAttribute('aria-current', 'page');
+  await expect(tabs.last()).toContainText('pets four');
+
+  // under a dialog, the keys aren't the tabs'
+  await page.keyboard.press(`${mod}+,`);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press(`${mod}+w`);
+  await page.keyboard.press(previous);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(tab('pets four')).toHaveAttribute('aria-current', 'page');
 });

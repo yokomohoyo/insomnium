@@ -10,7 +10,7 @@ import type { RootLoaderData } from '../routes/root';
 const keyCombinationToTinyKeyString = ({ ctrl, alt, shift, meta, keyCode }: KeyCombination): string =>
   `${meta ? 'Meta+' : ''}${alt ? 'Alt+' : ''}${ctrl ? 'Control+' : ''}${shift ? 'Shift+' : ''}` + Object.entries(keyboardKeys).find(([, { keyCode: kc }]) => kc === keyCode)?.[1].code;
 
-function useKeyboardShortcuts(getTarget: () => HTMLElement, listeners: { [key in KeyboardShortcut]?: (event: KeyboardEvent) => any }) {
+function useKeyboardShortcuts(getTarget: () => HTMLElement, listeners: { [key in KeyboardShortcut]?: (event: KeyboardEvent) => any }, capture = false) {
   const {
     settings,
   } = useRouteLoaderData('root') as RootLoaderData;
@@ -34,13 +34,22 @@ function useKeyboardShortcuts(getTarget: () => HTMLElement, listeners: { [key in
       .flat()
       .reduce((acc, { tinyKeyString, action }) => ({ ...acc, [tinyKeyString]: action }), {});
 
+    // on the way down to what has the focus, for a listener that keeps the keys from it
+    if (capture) {
+      const handler = _createKeybindingsHandler(keyBindingMap);
+      target.addEventListener('keydown', handler, true);
+      return () => target.removeEventListener('keydown', handler, true);
+    }
     const unsubscribe = tinykeys(target, keyBindingMap);
     return unsubscribe;
-  }, [hotKeyRegistry, listeners, getTarget]);
+  }, [hotKeyRegistry, listeners, getTarget, capture]);
 }
 
-export function useDocBodyKeyboardShortcuts(listeners: { [key in KeyboardShortcut]?: (event: KeyboardEvent) => any }) {
-  useKeyboardShortcuts(() => document.body, listeners);
+export function useDocBodyKeyboardShortcuts(
+  listeners: { [key in KeyboardShortcut]?: (event: KeyboardEvent) => any },
+  { capture = false }: { capture?: boolean } = {},
+) {
+  useKeyboardShortcuts(() => document.body, listeners, capture);
 }
 
 export function createKeybindingsHandler(

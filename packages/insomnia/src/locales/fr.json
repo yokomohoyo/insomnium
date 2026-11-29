@@ -882,5 +882,15 @@
   "All collections in {name}": "Toutes les collections de {name}",
   "Switch to": "Basculer vers",
   "Saved: type a new one to replace it": "Enregistré : saisissez-en un nouveau pour le remplacer",
-  "Fetch Failed": "Échec de la récupération"
+  "Fetch Failed": "Échec de la récupération",
+  "Open requests": "Requêtes ouvertes",
+  "Close {name}": "Fermer {name}",
+  "Tab Actions": "Actions de l'onglet",
+  "Close Others": "Fermer les autres",
+  "Close to the Right": "Fermer ceux de droite",
+  "Close All": "Tout fermer",
+  "Close Tab": "Fermer l'onglet",
+  "Reopen Closed Tab": "Rouvrir l'onglet fermé",
+  "Next Tab": "Onglet suivant",
+  "Previous Tab": "Onglet précédent"
 }
