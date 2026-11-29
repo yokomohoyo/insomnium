@@ -886,11 +886,16 @@
   "Open requests": "Requêtes ouvertes",
   "Close {name}": "Fermer {name}",
   "Tab Actions": "Actions de l'onglet",
-  "Close Others": "Fermer les autres",
-  "Close to the Right": "Fermer ceux de droite",
-  "Close All": "Tout fermer",
   "Close Tab": "Fermer l'onglet",
   "Reopen Closed Tab": "Rouvrir l'onglet fermé",
   "Next Tab": "Onglet suivant",
-  "Previous Tab": "Onglet précédent"
+  "Previous Tab": "Onglet précédent",
+  "Move to Start": "Déplacer au début",
+  "Move to End": "Déplacer à la fin",
+  "Close Tabs to Left": "Fermer les onglets à gauche",
+  "Close Tabs to Right": "Fermer les onglets à droite",
+  "Close Other Tabs": "Fermer les autres onglets",
+  "Close All Tabs": "Fermer tous les onglets",
+  "Move Tab Left": "Déplacer l'onglet vers la gauche",
+  "Move Tab Right": "Déplacer l'onglet vers la droite"
 }

@@ -886,11 +886,16 @@
   "Open requests": "開いているリクエスト",
   "Close {name}": "{name} を閉じる",
   "Tab Actions": "タブのアクション",
-  "Close Others": "他を閉じる",
-  "Close to the Right": "右側を閉じる",
-  "Close All": "すべて閉じる",
   "Close Tab": "タブを閉じる",
   "Reopen Closed Tab": "閉じたタブを開き直す",
   "Next Tab": "次のタブ",
-  "Previous Tab": "前のタブ"
+  "Previous Tab": "前のタブ",
+  "Move to Start": "先頭へ移動",
+  "Move to End": "末尾へ移動",
+  "Close Tabs to Left": "左側のタブを閉じる",
+  "Close Tabs to Right": "右側のタブを閉じる",
+  "Close Other Tabs": "他のタブを閉じる",
+  "Close All Tabs": "すべてのタブを閉じる",
+  "Move Tab Left": "タブを左へ移動",
+  "Move Tab Right": "タブを右へ移動"
 }

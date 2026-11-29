@@ -886,11 +886,16 @@
   "Open requests": "Solicitudes abiertas",
   "Close {name}": "Cerrar {name}",
   "Tab Actions": "Acciones de la pestaña",
-  "Close Others": "Cerrar las demás",
-  "Close to the Right": "Cerrar las de la derecha",
-  "Close All": "Cerrar todas",
   "Close Tab": "Cerrar pestaña",
   "Reopen Closed Tab": "Reabrir pestaña cerrada",
   "Next Tab": "Pestaña siguiente",
-  "Previous Tab": "Pestaña anterior"
+  "Previous Tab": "Pestaña anterior",
+  "Move to Start": "Mover al inicio",
+  "Move to End": "Mover al final",
+  "Close Tabs to Left": "Cerrar pestañas a la izquierda",
+  "Close Tabs to Right": "Cerrar pestañas a la derecha",
+  "Close Other Tabs": "Cerrar las demás pestañas",
+  "Close All Tabs": "Cerrar todas las pestañas",
+  "Move Tab Left": "Mover pestaña a la izquierda",
+  "Move Tab Right": "Mover pestaña a la derecha"
 }

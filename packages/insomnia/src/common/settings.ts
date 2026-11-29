@@ -53,7 +53,9 @@ export type KeyboardShortcut =
   | 'tab_close'
   | 'tab_reopenClosed'
   | 'tab_next'
-  | 'tab_previous';
+  | 'tab_previous'
+  | 'tab_moveLeft'
+  | 'tab_moveRight';
 
 /**
  * The collection of defined hotkeys.

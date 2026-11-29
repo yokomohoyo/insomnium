@@ -15,7 +15,7 @@ Create either from the dashboard, or bring one in with [Import](import-export.md
 
 Add a request from the **+** button above the sidebar. A request can be HTTP, GraphQL, gRPC, WebSocket, an Event Stream (Server-Sent Events) or MCP. This page covers HTTP requests; each of the others has its own page: [GraphQL](graphql.md), [gRPC](grpc.md), [WebSocket, Socket.IO and MQTT](websockets.md), [Event streams](event-streams.md) and [MCP requests](mcp-requests.md).
 
-Each request you open gets a tab above the request and response, to switch back to it; close one with its **×**, a middle click or Ctrl+W (⌘W). A right click on a tab closes the others, the ones to its right, or all of them, and Ctrl+Shift+T opens the last one closed again; the [keyboard shortcuts](keyboard-shortcuts.md) have the rest of the tabs' keys. The tabs stay open, on this computer, when you come back to the collection.
+Each request you open gets a tab above the request and response, to switch back to it; close one with its **×**, a middle click or Ctrl+W (⌘W), and drag one to move it. A right click on a tab moves it to the start or the end, closes the ones to its left or right, the others, or all of them, and opens the last one closed again (Ctrl+Shift+T); the [keyboard shortcuts](keyboard-shortcuts.md) have the rest of the tabs' keys. The tabs stay open, in their order, on this computer, when you come back to the collection.
 
 An HTTP request's tabs:
 

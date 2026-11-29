@@ -42,6 +42,8 @@ export const keyboardShortcutDescriptions: Record<KeyboardShortcut, string> = {
   'tab_reopenClosed': translateLater('Reopen Closed Tab'),
   'tab_next': translateLater('Next Tab'),
   'tab_previous': translateLater('Previous Tab'),
+  'tab_moveLeft': translateLater('Move Tab Left'),
+  'tab_moveRight': translateLater('Move Tab Right'),
 };
 
 /**
@@ -196,6 +198,15 @@ const defaultRegistry: HotKeyRegistry = {
   tab_previous: {
     macKeys: [{ alt: true, meta: true, keyCode: keyboardKeys.leftarrow.keyCode }],
     winLinuxKeys: [{ ctrl: true, keyCode: keyboardKeys.pageup.keyCode }],
+  },
+  // Firefox's, which are Ctrl on macOS too
+  tab_moveLeft: {
+    macKeys: [{ ctrl: true, shift: true, keyCode: keyboardKeys.pageup.keyCode }],
+    winLinuxKeys: [{ ctrl: true, shift: true, keyCode: keyboardKeys.pageup.keyCode }],
+  },
+  tab_moveRight: {
+    macKeys: [{ ctrl: true, shift: true, keyCode: keyboardKeys.pagedown.keyCode }],
+    winLinuxKeys: [{ ctrl: true, shift: true, keyCode: keyboardKeys.pagedown.keyCode }],
   },
 };
 

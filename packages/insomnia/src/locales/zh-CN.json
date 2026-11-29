@@ -886,11 +886,16 @@
   "Open requests": "打开的请求",
   "Close {name}": "关闭 {name}",
   "Tab Actions": "标签页操作",
-  "Close Others": "关闭其他",
-  "Close to the Right": "关闭右侧",
-  "Close All": "全部关闭",
   "Close Tab": "关闭标签页",
   "Reopen Closed Tab": "重新打开关闭的标签页",
   "Next Tab": "下一个标签页",
-  "Previous Tab": "上一个标签页"
+  "Previous Tab": "上一个标签页",
+  "Move to Start": "移到开头",
+  "Move to End": "移到末尾",
+  "Close Tabs to Left": "关闭左侧标签页",
+  "Close Tabs to Right": "关闭右侧标签页",
+  "Close Other Tabs": "关闭其他标签页",
+  "Close All Tabs": "关闭所有标签页",
+  "Move Tab Left": "向左移动标签页",
+  "Move Tab Right": "向右移动标签页"
 }
