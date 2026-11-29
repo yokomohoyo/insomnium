@@ -882,5 +882,15 @@
   "All collections in {name}": "Alle Sammlungen in {name}",
   "Switch to": "Wechseln zu",
   "Saved: type a new one to replace it": "Gespeichert: zum Ersetzen einen neuen eingeben",
-  "Fetch Failed": "Fetch fehlgeschlagen"
+  "Fetch Failed": "Fetch fehlgeschlagen",
+  "Open requests": "Geöffnete Anfragen",
+  "Close {name}": "{name} schließen",
+  "Tab Actions": "Tab-Aktionen",
+  "Close Others": "Andere schließen",
+  "Close to the Right": "Rechts davon schließen",
+  "Close All": "Alle schließen",
+  "Close Tab": "Tab schließen",
+  "Reopen Closed Tab": "Geschlossenen Tab wieder öffnen",
+  "Next Tab": "Nächster Tab",
+  "Previous Tab": "Vorheriger Tab"
 }

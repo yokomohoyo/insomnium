@@ -9,6 +9,10 @@ Change any of these in **Preferences → Keyboard** (Ctrl+Shift+/, or ⌃⇧⌘/
 | Switch requests (quick switcher) | Ctrl+P | ⌘P |
 | Show recent requests | Ctrl+Tab | ⌃Tab |
 | Show recent requests (previous) | Ctrl+Shift+Tab | ⌃⇧Tab |
+| Close tab | Ctrl+W | ⌘W |
+| Reopen closed tab | Ctrl+Shift+T | ⇧⌘T |
+| Next tab | Ctrl+PageDown | ⌥⌘→ |
+| Previous tab | Ctrl+PageUp | ⌥⌘← |
 | Create HTTP request | Ctrl+N, Ctrl+Alt+N | ⌘N, ⌥⌘N |
 | Create folder | Ctrl+Shift+N | ⇧⌘N |
 | Duplicate request | Ctrl+D | ⌘D |
@@ -35,3 +39,5 @@ Change any of these in **Preferences → Keyboard** (Ctrl+Shift+/, or ⌃⇧⌘/
 | Reload plugins | Ctrl+Shift+R | ⇧⌘R |
 
 The quick switcher (Ctrl+P) searches the collection's requests: type words from a request's name, URL or folder. Ctrl+Tab lists them by when you last opened them, starting on the one before, so Ctrl+Tab then Enter goes back.
+
+The open requests' tabs take a browser's keys. Ctrl+W closes the open one, and Ctrl+Shift+T opens the last one closed again, where it was. Ctrl+1 to Ctrl+8 show a tab by its number, and Ctrl+9 the last one (⌘ on macOS); these aren't in the preferences. A right click on a tab has the rest: **Close Others**, **Close to the Right** and **Close All**. On macOS, ⌘W closes the window once no tab is open.

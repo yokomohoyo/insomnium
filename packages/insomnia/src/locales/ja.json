@@ -882,5 +882,15 @@
   "All collections in {name}": "{name} のすべてのコレクション",
   "Switch to": "切り替え先",
   "Saved: type a new one to replace it": "保存済み：置き換えるには新しい値を入力",
-  "Fetch Failed": "フェッチに失敗しました"
+  "Fetch Failed": "フェッチに失敗しました",
+  "Open requests": "開いているリクエスト",
+  "Close {name}": "{name} を閉じる",
+  "Tab Actions": "タブのアクション",
+  "Close Others": "他を閉じる",
+  "Close to the Right": "右側を閉じる",
+  "Close All": "すべて閉じる",
+  "Close Tab": "タブを閉じる",
+  "Reopen Closed Tab": "閉じたタブを開き直す",
+  "Next Tab": "次のタブ",
+  "Previous Tab": "前のタブ"
 }

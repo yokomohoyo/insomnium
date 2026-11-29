@@ -38,6 +38,10 @@ export const keyboardShortcutDescriptions: Record<KeyboardShortcut, string> = {
   'environment_showVariableSourceAndValue': translateLater('Show variable source and value'),
   'beautifyRequestBody': translateLater('Beautify Active Code Editors'),
   'graphql_explorer_focus_filter': translateLater('Focus GraphQL Explorer Filter'),
+  'tab_close': translateLater('Close Tab'),
+  'tab_reopenClosed': translateLater('Reopen Closed Tab'),
+  'tab_next': translateLater('Next Tab'),
+  'tab_previous': translateLater('Previous Tab'),
 };
 
 /**
@@ -173,6 +177,25 @@ const defaultRegistry: HotKeyRegistry = {
   graphql_explorer_focus_filter: {
     macKeys: [{ shift: true, meta: true, keyCode: keyboardKeys.i.keyCode }],
     winLinuxKeys: [{ ctrl: true, shift: true, keyCode: keyboardKeys.i.keyCode }],
+  },
+  // the open requests' tabs, with a browser's keys. Ctrl+Tab isn't the next tab
+  // here: it's the recent requests, so the next and the previous have a browser's
+  // other keys for them
+  tab_close: {
+    macKeys: [{ meta: true, keyCode: keyboardKeys.w.keyCode }],
+    winLinuxKeys: [{ ctrl: true, keyCode: keyboardKeys.w.keyCode }],
+  },
+  tab_reopenClosed: {
+    macKeys: [{ shift: true, meta: true, keyCode: keyboardKeys.t.keyCode }],
+    winLinuxKeys: [{ ctrl: true, shift: true, keyCode: keyboardKeys.t.keyCode }],
+  },
+  tab_next: {
+    macKeys: [{ alt: true, meta: true, keyCode: keyboardKeys.rightarrow.keyCode }],
+    winLinuxKeys: [{ ctrl: true, keyCode: keyboardKeys.pagedown.keyCode }],
+  },
+  tab_previous: {
+    macKeys: [{ alt: true, meta: true, keyCode: keyboardKeys.leftarrow.keyCode }],
+    winLinuxKeys: [{ ctrl: true, keyCode: keyboardKeys.pageup.keyCode }],
   },
 };
 
