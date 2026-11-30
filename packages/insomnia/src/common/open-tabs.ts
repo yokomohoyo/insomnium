@@ -102,19 +102,51 @@ export interface Bounds {
   height: number;
 }
 
-// What the page asks of the main process for it (main/window-utils.ts): the
-// request's path in the app, or none for a window's only tab, whose window
-// goes instead. Dropped, it's where on the screen, with the pointer's place
-// in the window as the drag began and how far along the strip the tab was (in
-// the page's pixels); from the tab's menu, there's no drop.
+// What the page asks of the main process for it (main/tab-windows.ts): the
+// request's path in the app, and whether it's its window's only tab, whose
+// window goes instead. Dropped, it's where on the screen, with the pointer's
+// place in the window as the drag began and how far along the strip the tab
+// was (in the page's pixels); from the tab's menu, there's no drop.
 export interface TornOffTab {
-  path: string | null;
+  path: string;
+  only?: boolean;
   drop?: {
     at: { x: number; y: number };
     grab: { x: number; y: number };
     along: number;
   };
 }
+
+// Dropped on another window's strip, it's that window's tab instead. What that
+// window's page is told of a tab over it, and then dropped on it: the path, and
+// where the pointer is, from the left of the page and from its bottom, in the
+// screen's pixels, with how many of those the page has to one of its own. The
+// drop has a name to answer by, whether the page took the tab or not.
+export interface TabOver {
+  path: string;
+  x: number;
+  y: number;
+  zoom: number;
+  drop?: string;
+}
+
+// the place among a strip's tabs for one dropped there: before the first whose middle the pointer isn't past
+export const dropPlace = (boxes: TabBox[], x: number) => {
+  const place = boxes.findIndex(({ left, width }) => x < left + width / 2);
+  return place === -1 ? boxes.length : place;
+};
+
+// a tab dropped in from another window, before one of this one's or at the
+// end: moved there if it's open here already. One too many lets the oldest go
+export const withTabDropped = (open: string[], id: string, before?: string, max = MAX_OPEN_TABS) => {
+  const rest = open.filter(other => other !== id);
+  const index = before === undefined ? -1 : rest.indexOf(before);
+  const dropped = index === -1 ? [...rest, id] : [...rest.slice(0, index), id, ...rest.slice(index)];
+  while (dropped.length > max) {
+    dropped.splice(dropped[0] === id ? 1 : 0, 1);
+  }
+  return dropped;
+};
 
 // in the address of the page such a window loads: that path (ui/window-tabs.ts)
 export const TORN_OFF = 'tornOff';

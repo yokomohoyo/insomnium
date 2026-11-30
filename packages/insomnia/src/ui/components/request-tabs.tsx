@@ -11,12 +11,14 @@ import {
   dragPlace,
   dragShift,
   dragSlots,
+  dropPlace,
   neighborOf,
   offStrip,
   onlyTab,
   tabAlong,
   type TabBox,
   tabNumbered,
+  type TabOver,
   type TornOffTab,
   withoutTab,
   withoutTabsAfter,
@@ -24,6 +26,7 @@ import {
   withTab,
   withTabAt,
   withTabBefore,
+  withTabDropped,
   withTabMoved,
 } from '../../common/open-tabs';
 import { isGrpcRequest } from '../../models/grpc-request';
@@ -92,7 +95,10 @@ const inDialog = () => !!document.querySelector('[role="dialog"], [role="alertdi
 // strip, it has a picture of its page by the pointer, and dropped there it's a
 // window of its own, where it was dropped: this one shows its neighbour, and
 // a window's only tab takes the window along. That window's tabs are its own
-// (window-tabs.ts). A right click on one has a menu, worded and ordered as
+// (window-tabs.ts). Dropped on the strip of another window that has the same
+// collection open, it's that window's tab instead, at the place a line shows
+// while it's over the strip; a window it leaves without a tab closes. A right
+// click on one has a menu, worded and ordered as
 // Firefox's: to move it to the start, the end or a new window, to close it,
 // the ones to its left or right, the others or all of them, and to open the
 // last one closed again.
@@ -444,7 +450,7 @@ export const RequestTabs: FC = () => {
       const at = { x: screenX, y: screenY };
       if (offStrip({ screenX, screenY, clientY }, window, box)) {
         const area = { x: box.left, y: box.bottom, width: window.innerWidth - box.left, height: window.innerHeight - box.bottom };
-        window.main.tabs.dragImage(from.off ? { at } : { area, at });
+        window.main.tabs.dragImage(from.off ? { at } : { area, at, path: `${debug}/request/${from.id}` });
         from.off = true;
         return;
       }
@@ -494,8 +500,8 @@ export const RequestTabs: FC = () => {
     const { screenX, screenY } = event as PointerEvent;
     const drop = { at: { x: screenX, y: screenY }, grab: from.grab, along: from.along };
     if (from.ids.length < 2) {
-      // its window's only tab: the window goes there with it
-      window.main.tabs.tearOff({ path: null, drop });
+      // its window's only tab: the window goes there with it, or closes if another window takes the tab
+      window.main.tabs.tearOff({ path: `${debug}/request/${from.id}`, only: true, drop });
       settleAt(from, from.index);
       return;
     }
@@ -516,6 +522,46 @@ export const RequestTabs: FC = () => {
     }
     dragListeners.current?.();
   }, []);
+
+  // A tab from another window over this one, and then dropped on it: the main
+  // process says where (the pointer is that window's). Over the strip, with
+  // its request one of this collection's, a line shows the place it'd have,
+  // and dropped there it's this window's tab, which shows
+  const [dropLine, setDropLine] = useState<number>();
+  const onTabOver = useRef<(over: TabOver | null) => void>();
+  onTabOver.current = over => {
+    const id = over?.path.startsWith(`${debug}/request/`) ? over.path.slice(`${debug}/request/`.length) : undefined;
+    const elements = [...strip.current?.querySelectorAll<HTMLElement>('[data-tab]') || []];
+    // in the page's own pixels, from its top left
+    const x = over ? over.x / over.zoom : 0;
+    const y = over ? window.innerHeight + over.y / over.zoom : 0;
+    const box = strip.current?.getBoundingClientRect();
+    const onStrip = !!box && x >= box.left && x < box.right && y >= box.top && y < box.bottom;
+    if (!over || !id || !open || !docs.has(id) || !elements.length || !onStrip) {
+      setDropLine(undefined);
+      if (over?.drop) {
+        window.main.tabs.dropped(over.drop, false);
+      }
+      return;
+    }
+    const place = dropPlace(elements.map(element => {
+      const { left, width } = element.getBoundingClientRect();
+      return { left, width };
+    }), x);
+    if (!over.drop) {
+      const last = elements[elements.length - 1];
+      setDropLine(place < elements.length ? elements[place].offsetLeft : last.offsetLeft + last.offsetWidth);
+      return;
+    }
+    const before = elements[place]?.dataset.tab;
+    setDropLine(undefined);
+    setLoaded(current => current && { ...current, ids: withTabDropped(current.ids, id, before) });
+    if (id !== requestId) {
+      show(id);
+    }
+    window.main.tabs.dropped(over.drop, true);
+  };
+  useEffect(() => window.main.on('tabs.over', (_event, over: TabOver | null) => onTabOver.current?.(over)), []);
 
   if (!tabs.length) {
     return null;
@@ -546,7 +592,7 @@ export const RequestTabs: FC = () => {
     <nav
       ref={strip}
       aria-label={t('Open requests')}
-      className="flex items-stretch h-[--line-height-sm] overflow-x-auto overflow-y-hidden [scrollbar-width:thin] border-b border-solid border-[--hl-md] bg-[--color-bg]"
+      className="relative flex items-stretch h-[--line-height-sm] overflow-x-auto overflow-y-hidden [scrollbar-width:thin] border-b border-solid border-[--hl-md] bg-[--color-bg]"
       onKeyDown={event => {
         // Firefox's keys for the tab that has the focus: elsewhere they select the text to an end
         const id = (event.target as HTMLElement).closest('[data-tab]')?.getAttribute('data-tab');
@@ -657,6 +703,14 @@ export const RequestTabs: FC = () => {
           </div>
         );
       })}
+      {dropLine !== undefined && (
+        <span
+          data-testid="tab-drop"
+          aria-hidden
+          className="absolute top-0 bottom-0 z-20 w-0.5 -ml-px bg-[--color-surprise] pointer-events-none"
+          style={{ left: dropLine }}
+        />
+      )}
       <span ref={menuAnchor} aria-hidden className="fixed w-0 h-0" style={{ left: menu?.x, top: menu?.y }} />
       <Popover
         // anew for another place: an open one stays where it opened

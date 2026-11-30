@@ -24,7 +24,7 @@ let at: Point = { x: 0, y: 0 };
 let asked = 0;
 
 // Wayland has a window neither say where it is nor go where it's put
-const placesWindows = () => platform !== 'linux' || !(env.XDG_SESSION_TYPE === 'wayland' || env.WAYLAND_DISPLAY);
+export const placesWindows = () => platform !== 'linux' || !(env.XDG_SESSION_TYPE === 'wayland' || env.WAYLAND_DISPLAY);
 
 // The picture with a grey line around it, so that it shows over a page of its
 // own colours, light or dark; for a screen that has so many pixels to a point

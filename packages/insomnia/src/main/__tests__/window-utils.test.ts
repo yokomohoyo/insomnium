@@ -39,6 +39,12 @@ jest.mock('electron', () => {
     isDestroyed() {
       return false;
     }
+    isVisible() {
+      return true;
+    }
+    isMinimized() {
+      return false;
+    }
     focus() {
       this.focused = true;
     }
@@ -110,13 +116,39 @@ describe('tearOffTab()', () => {
     const before = windowUtils.appWindows().length;
     const drop = { at: { x: 1000, y: 400 }, grab: { x: 308, y: 113 }, along: 0 };
 
-    expect(windowUtils.tearOffTab(source, { path: null, drop })).toBeNull();
+    expect(windowUtils.tearOffTab(source, { path, only: true, drop })).toBeNull();
     expect(made(source).bounds).toEqual({ x: 692, y: 287, width: 800, height: 600 });
     expect(made(source).focused).toBe(true);
 
     made(source).maximized = true;
-    windowUtils.tearOffTab(source, { path: null, drop: { ...drop, at: { x: 20, y: 20 } } });
+    windowUtils.tearOffTab(source, { path, only: true, drop: { ...drop, at: { x: 20, y: 20 } } });
     expect(made(source).bounds).toEqual({ x: 692, y: 287, width: 800, height: 600 });
     expect(windowUtils.appWindows()).toHaveLength(before);
+  });
+});
+
+describe('windowAt()', () => {
+  it('finds the window under a place on the screen, for a tab dragged out of another', () => {
+    for (const open of windowUtils.appWindows()) {
+      open.emit('closed');
+    }
+    const [from, left, right] = [windowUtils.createWindow(), windowUtils.createWindow(), windowUtils.createWindow()];
+    Object.assign(from, { bounds: { x: 0, y: 0, width: 400, height: 300 } });
+    Object.assign(left, { bounds: { x: 300, y: 0, width: 400, height: 300 } });
+    Object.assign(right, { bounds: { x: 600, y: 0, width: 400, height: 300 } });
+
+    expect(windowUtils.windowAt({ x: 450, y: 100 }, from)).toBe(left);
+    expect(windowUtils.windowAt({ x: 800, y: 100 }, from)).toBe(right);
+    expect(windowUtils.windowAt({ x: 800, y: 400 }, from)).toBeUndefined();
+    // the window it's from has the focus: it's over another where they overlap
+    expect(windowUtils.windowAt({ x: 350, y: 100 }, from)).toBeUndefined();
+    // of two, the one that had the focus last is over the other
+    expect(windowUtils.windowAt({ x: 650, y: 100 }, from)).toBe(right);
+    left.emit('focus');
+    expect(windowUtils.windowAt({ x: 650, y: 100 }, from)).toBe(left);
+    // not one that's out of sight
+    Object.assign(left, { isMinimized: () => true });
+    expect(windowUtils.windowAt({ x: 650, y: 100 }, from)).toBe(right);
+    expect(windowUtils.windowAt({ x: 450, y: 100 }, from)).toBeUndefined();
   });
 });

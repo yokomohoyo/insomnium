@@ -42,6 +42,21 @@ interface SavedBounds {
 // the app's windows (not a plugin's sandbox or a sign-in's)
 export const appWindows = () => [...windows].filter(window => !window.isDestroyed());
 
+// The app's window at a place on the screen, other than the one a tab is
+// dragged from (main/tab-windows.ts). That one has the focus, so it's over the
+// others where they overlap: there's none under a place within it. Of several,
+// it's the one that had the focus last, which is over the rest.
+export function windowAt(point: { x: number; y: number }, from: ElectronBrowserWindow) {
+  const within = (window: ElectronBrowserWindow) => {
+    const { x, y, width, height } = window.getBounds();
+    return point.x >= x && point.x < x + width && point.y >= y && point.y < y + height;
+  };
+  if (within(from)) {
+    return undefined;
+  }
+  return appWindows().reverse().find(window => window !== from && window.isVisible() && !window.isMinimized() && within(window));
+}
+
 export function init() {
   initLocalStorage();
 }
@@ -152,6 +167,13 @@ export function createWindow(tornOff?: { path: string; bounds: Bounds }) {
     }
   });
 
+  // in the set in the order of their focus, the latest last
+  createdWindow.on('focus', () => {
+    if (windows.delete(createdWindow)) {
+      windows.add(createdWindow);
+    }
+  });
+
   createMenu();
   windows.add(newWindow);
   return newWindow;
@@ -165,7 +187,7 @@ const BESIDE = 30;
 // dropped: the size of this one, the pointer over its tab as it was over the
 // tab here, and all of it on that screen. From the tab's menu, it's a little
 // beside this one. A window's only tab takes the window there instead.
-export function tearOffTab(source: ElectronBrowserWindow, { path, drop }: TornOffTab) {
+export function tearOffTab(source: ElectronBrowserWindow, { path, only, drop }: TornOffTab) {
   const whole = source.isFullScreen() || source.isMaximized();
   const size = whole ? source.getNormalBounds() : source.getBounds();
   let bounds: Bounds;
@@ -178,7 +200,7 @@ export function tearOffTab(source: ElectronBrowserWindow, { path, drop }: TornOf
     const from = source.getBounds();
     bounds = tornOffBounds({ x: from.x + BESIDE, y: from.y + BESIDE }, { x: 0, y: 0 }, size, electron.screen.getDisplayMatching(from).workArea);
   }
-  if (path === null) {
+  if (only) {
     // not one that fills its screen: that stays where it is
     if (drop && !whole) {
       source.setBounds(bounds);

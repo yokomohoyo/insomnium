@@ -1,5 +1,5 @@
 import type { ISpectralDiagnostic } from '@stoplight/spectral-core';
-import { app, BrowserWindow, ipcMain, type IpcRendererEvent, shell } from 'electron';
+import { app, ipcMain, type IpcRendererEvent, shell } from 'electron';
 import fs from 'fs';
 
 import { credentialStorageStatus } from '../../common/database';
@@ -25,9 +25,8 @@ import type { McpClientBridgeAPI } from '../network/mcp-client';
 import type { WebSocketBridgeAPI } from '../network/websocket';
 import { checkForNewRelease, checkForUpdatesNow } from '../release-check';
 import { getSnapshotsPath, listSnapshots, restoreSnapshotOnRestart, type Snapshot, takeSnapshot } from '../snapshots';
-import { hideTabDragImage, moveTabDragImage, showTabDragImage } from '../tab-drag-image';
+import { registerTabHandlers } from '../tab-windows';
 import { type TeamBridgeAPI, teamCollections, teamConnect, teamConnectSso, teamCreateCollection, teamDisconnect } from '../team-client';
-import { tearOffTab } from '../window-utils';
 import type { gRPCBridgeAPI } from './grpc';
 
 export interface MainBridgeAPI {
@@ -86,14 +85,19 @@ export interface MainBridgeAPI {
     stop: (workspaceId: string) => Promise<void>;
     status: (workspaceId: string) => Promise<MockServerStatus | null>;
   };
-  // a request's tab on its way to a window of its own (ui/components/request-tabs.tsx)
+  // a request's tab on its way out of its window (ui/components/request-tabs.tsx, main/tab-windows.ts)
   tabs: {
-    // the tab as a new window (main/window-utils.ts)
+    // dropped off its strip, or moved from its menu: another window's tab if it
+    // was dropped on that one's strip, and else a new window
     tearOff: (tab: TornOffTab) => void;
     // what a tab off its strip shows by the pointer (main/tab-drag-image.ts): a
-    // picture of that area of the page, where the pointer is on the screen;
-    // then where the pointer has gone; and none, once it's back or dropped
-    dragImage: (image: { area?: Bounds; at: { x: number; y: number } } | null) => void;
+    // picture of that area of the page, where the pointer is on the screen, as
+    // the tab of that path leaves the strip; then where the pointer has gone;
+    // and none, once it's back or let go. A window under the pointer hears of
+    // it on 'tabs.over'
+    dragImage: (image: { area?: Bounds; path?: string; at: { x: number; y: number } } | null) => void;
+    // this window's answer to a tab dropped on it ('tabs.over', with the drop's name): whether it took it
+    dropped: (drop: string, taken: boolean) => void;
   };
 }
 // a plugin installed in place of one of its name is new code: it starts
@@ -130,32 +134,7 @@ export function registerMainHandlers() {
   ipcMain.handle('mockServer.start', (event, { workspaceId, port }: { workspaceId: string; port: number }) => startCollectionMock(workspaceId, port, event.sender));
   ipcMain.handle('mockServer.stop', (_, workspaceId: string) => stopCollectionMock(workspaceId));
   ipcMain.handle('mockServer.status', (_, workspaceId: string) => collectionMockStatus(workspaceId));
-  // what a renderer says is taken as it is: a place on the screen is two numbers
-  const point = (value: any) => Number.isFinite(value?.x) && Number.isFinite(value?.y) ? { x: Number(value.x), y: Number(value.y) } : undefined;
-  ipcMain.on('tabs.tearOff', (event, tab: TornOffTab) => {
-    const source = BrowserWindow.fromWebContents(event.sender);
-    const at = point(tab?.drop?.at);
-    const grab = point(tab?.drop?.grab);
-    const along = Number(tab?.drop?.along);
-    const path = typeof tab?.path === 'string' && tab.path.startsWith('/organization/') && tab.path.length < 2000 ? tab.path : null;
-    if (!source || (tab?.path !== null && !path)) {
-      return;
-    }
-    hideTabDragImage();
-    tearOffTab(source, { path, drop: at && grab && Number.isFinite(along) ? { at, grab, along } : undefined });
-  });
-  ipcMain.on('tabs.dragImage', (event, image: { area?: Bounds; at: { x: number; y: number } } | null) => {
-    const source = BrowserWindow.fromWebContents(event.sender);
-    const at = point(image?.at);
-    const corner = point(image?.area);
-    if (!source || !at) {
-      hideTabDragImage();
-    } else if (corner && Number.isFinite(image?.area?.width) && Number.isFinite(image?.area?.height)) {
-      showTabDragImage(source, { ...corner, width: Number(image?.area?.width), height: Number(image?.area?.height) }, at);
-    } else {
-      moveTabDragImage(at);
-    }
-  });
+  registerTabHandlers();
   ipcMain.handle('runScript', (_, { code, input, timeoutMs }: { code: string; input: object; timeoutMs: number }) => runInSandbox(code, input, { timeoutMs }));
   ipcMain.handle('checkForNewRelease', () => checkForNewRelease());
   ipcMain.handle('checkForUpdatesNow', () => checkForUpdatesNow());

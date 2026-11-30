@@ -103,6 +103,7 @@ const main: Window['main'] = {
   tabs: {
     tearOff: tab => ipcRenderer.send('tabs.tearOff', tab),
     dragImage: image => ipcRenderer.send('tabs.dragImage', image),
+    dropped: (drop, taken) => ipcRenderer.send('tabs.dropped', drop, taken),
   },
   authorizeUserInWindow: options => ipcRenderer.invoke('authorizeUserInWindow', options),
   authorizeInSystemBrowser: options => ipcRenderer.invoke('authorizeInSystemBrowser', options),

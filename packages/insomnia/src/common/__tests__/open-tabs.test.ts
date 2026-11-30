@@ -6,6 +6,7 @@ import {
   dragPlace,
   dragShift,
   dragSlots,
+  dropPlace,
   MAX_OPEN_TABS,
   neighborOf,
   offStrip,
@@ -19,6 +20,7 @@ import {
   withTab,
   withTabAt,
   withTabBefore,
+  withTabDropped,
   withTabMoved,
 } from '../open-tabs';
 
@@ -207,6 +209,42 @@ describe('open tabs', () => {
       const small = { x: -1280, y: 0, width: 1280, height: 500 };
       expect(tornOffBounds({ x: -600, y: 300 }, grab, { width: 1600, height: 600 }, small)).toEqual({ x: -1280, y: 0, width: 1280, height: 500 });
       expect(tornOffBounds({ x: -900.4, y: 300.6 }, grab, size, small)).toEqual({ x: -1088, y: 0, width: 800, height: 500 });
+    });
+  });
+
+  describe("a tab dropped on another window's strip", () => {
+    // as the page has them: a 100, b 60, c 140
+    const boxes = [{ left: 320, width: 100 }, { left: 420, width: 60 }, { left: 480, width: 140 }];
+
+    it("has the place before the first tab whose middle the pointer isn't past", () => {
+      expect(dropPlace(boxes, 320)).toBe(0);
+      expect(dropPlace(boxes, 369)).toBe(0);
+      expect(dropPlace(boxes, 370)).toBe(1);
+      expect(dropPlace(boxes, 449)).toBe(1);
+      expect(dropPlace(boxes, 451)).toBe(2);
+      // past the last one's middle, and in the strip's room after it
+      expect(dropPlace(boxes, 551)).toBe(3);
+      expect(dropPlace(boxes, 900)).toBe(3);
+      expect(dropPlace([], 400)).toBe(0);
+    });
+
+    it('is a tab there: before one of them, or the last', () => {
+      expect(withTabDropped(['a', 'b', 'c'], 'x', 'b')).toEqual(['a', 'x', 'b', 'c']);
+      expect(withTabDropped(['a', 'b', 'c'], 'x', 'a')).toEqual(['x', 'a', 'b', 'c']);
+      expect(withTabDropped(['a', 'b', 'c'], 'x')).toEqual(['a', 'b', 'c', 'x']);
+      expect(withTabDropped(['a', 'b', 'c'], 'x', 'gone')).toEqual(['a', 'b', 'c', 'x']);
+      expect(withTabDropped([], 'x')).toEqual(['x']);
+    });
+
+    it("moves there when it's open in that window already", () => {
+      expect(withTabDropped(['a', 'b', 'c'], 'c', 'a')).toEqual(['c', 'a', 'b']);
+      expect(withTabDropped(['a', 'b', 'c'], 'a')).toEqual(['b', 'c', 'a']);
+      expect(withTabDropped(['a', 'b', 'c'], 'b', 'b')).toEqual(['a', 'c', 'b']);
+    });
+
+    it('lets the oldest other tab go when there are too many', () => {
+      expect(withTabDropped(['a', 'b', 'c'], 'x', 'c', 3)).toEqual(['b', 'x', 'c']);
+      expect(withTabDropped(['a', 'b', 'c'], 'x', 'a', 3)).toEqual(['x', 'b', 'c']);
     });
   });
 
