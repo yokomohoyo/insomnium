@@ -19,6 +19,7 @@ import * as log from '../common/log';
 import { appPageUrl } from './ipc/app-senders';
 import LocalStorage from './local-storage';
 import { showUpdateCheck } from './release-check';
+import { isOnADisplay } from './window-bounds';
 
 const { app, Menu, shell, dialog, BrowserWindow } = electron;
 
@@ -50,23 +51,8 @@ export function createWindow() {
   const { x, y, width, height } = bounds;
 
   // const appLogo = 'static/insomnia-core-logo_16x.png';
-  let isVisibleOnAnyDisplay = true;
-
-  for (const d of electron.screen.getAllDisplays()) {
-    const isVisibleOnDisplay =
-      // @ts-expect-error -- TSCONVERSION genuine error
-      x >= d.bounds.x &&
-      // @ts-expect-error -- TSCONVERSION genuine error
-      y >= d.bounds.y &&
-      // @ts-expect-error -- TSCONVERSION genuine error
-      x + width <= d.bounds.x + d.bounds.width &&
-      // @ts-expect-error -- TSCONVERSION genuine error
-      y + height <= d.bounds.y + d.bounds.height;
-
-    if (!isVisibleOnDisplay) {
-      isVisibleOnAnyDisplay = false;
-    }
-  }
+  // where it was, if one of the screens has it there
+  const isVisibleOnAnyDisplay = isOnADisplay(bounds, electron.screen.getAllDisplays().map(display => display.workArea));
 
   newWindow = new BrowserWindow({
     // Make sure we don't initialize the window outside the bounds
