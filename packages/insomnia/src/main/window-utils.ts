@@ -16,6 +16,7 @@ import {
 import { docsBase } from '../common/documentation';
 import { menuLabel } from '../common/i18n';
 import * as log from '../common/log';
+import { type Bounds, TORN_OFF, tornOffBounds, type TornOffTab } from '../common/open-tabs';
 import { appPageUrl } from './ipc/app-senders';
 import LocalStorage from './local-storage';
 import { showUpdateCheck } from './release-check';
@@ -31,7 +32,7 @@ let newWindow: ElectronBrowserWindow | null = null;
 const windows = new Set<ElectronBrowserWindow>();
 let localStorage: LocalStorage | null = null;
 
-interface Bounds {
+interface SavedBounds {
   height?: number;
   width?: number;
   x?: number;
@@ -41,12 +42,30 @@ interface Bounds {
 // the app's windows (not a plugin's sandbox or a sign-in's)
 export const appWindows = () => [...windows].filter(window => !window.isDestroyed());
 
+// The app's window at a place on the screen, other than the one a tab is
+// dragged from (main/tab-windows.ts). That one has the focus, so it's over the
+// others where they overlap: there's none under a place within it. Of several,
+// it's the one that had the focus last, which is over the rest.
+export function windowAt(point: { x: number; y: number }, from: ElectronBrowserWindow) {
+  const within = (window: ElectronBrowserWindow) => {
+    const { x, y, width, height } = window.getBounds();
+    return point.x >= x && point.x < x + width && point.y >= y && point.y < y + height;
+  };
+  if (within(from)) {
+    return undefined;
+  }
+  return appWindows().reverse().find(window => window !== from && window.isVisible() && !window.isMinimized() && within(window));
+}
+
 export function init() {
   initLocalStorage();
 }
 
-export function createWindow() {
-  const { bounds, fullscreen, maximize } = getBounds();
+// A window of the app. One a tab was torn off for (tearOffTab) opens at that
+// request, with it as its only tab, and where it's told: not where the last
+// window was, nor as large as the screen
+export function createWindow(tornOff?: { path: string; bounds: Bounds }) {
+  const { bounds, fullscreen, maximize } = tornOff ? { bounds: tornOff.bounds, fullscreen: false, maximize: false } : getBounds();
   const { x, y, width, height } = bounds;
 
   // const appLogo = 'static/insomnia-core-logo_16x.png';
@@ -70,8 +89,8 @@ export function createWindow() {
 
   newWindow = new BrowserWindow({
     // Make sure we don't initialize the window outside the bounds
-    x: isVisibleOnAnyDisplay ? x : undefined,
-    y: isVisibleOnAnyDisplay ? y : undefined,
+    x: tornOff || isVisibleOnAnyDisplay ? x : undefined,
+    y: tornOff || isVisibleOnAnyDisplay ? y : undefined,
     // Other options
     backgroundColor: '#2C2C2C',
     fullscreen: fullscreen,
@@ -131,8 +150,13 @@ export function createWindow() {
   // Load the html of the app.
   const appUrl = appPageUrl();
 
+  const pageUrl = new URL(appUrl);
+  if (tornOff) {
+    pageUrl.searchParams.set(TORN_OFF, tornOff.path);
+  }
+
   console.log(`[main] Loading ${appUrl}`);
-  newWindow?.loadURL(appUrl);
+  newWindow?.loadURL(tornOff ? pageUrl.href : appUrl);
   // Emitted when the window is closed. It may not be the newest window, so use the one
   // this handler belongs to.
   const createdWindow = newWindow;
@@ -143,9 +167,48 @@ export function createWindow() {
     }
   });
 
+  // in the set in the order of their focus, the latest last
+  createdWindow.on('focus', () => {
+    if (windows.delete(createdWindow)) {
+      windows.add(createdWindow);
+    }
+  });
+
   createMenu();
   windows.add(newWindow);
   return newWindow;
+}
+
+// from a window's corner to the new one's, for a tab moved to a window from its menu
+const BESIDE = 30;
+
+// A request's tab leaves its window for one of its own (ui/components/request-tabs.tsx),
+// as Firefox's does. Dropped off the strip, the new window is where it was
+// dropped: the size of this one, the pointer over its tab as it was over the
+// tab here, and all of it on that screen. From the tab's menu, it's a little
+// beside this one. A window's only tab takes the window there instead.
+export function tearOffTab(source: ElectronBrowserWindow, { path, only, drop }: TornOffTab) {
+  const whole = source.isFullScreen() || source.isMaximized();
+  const size = whole ? source.getNormalBounds() : source.getBounds();
+  let bounds: Bounds;
+  if (drop) {
+    // the strip's pixels are the page's, which may be zoomed: the rest are the screen's
+    const grab = { x: drop.grab.x - drop.along * source.webContents.getZoomFactor(), y: drop.grab.y };
+    const at = { x: Math.round(drop.at.x), y: Math.round(drop.at.y) };
+    bounds = tornOffBounds(at, grab, size, electron.screen.getDisplayNearestPoint(at).workArea);
+  } else {
+    const from = source.getBounds();
+    bounds = tornOffBounds({ x: from.x + BESIDE, y: from.y + BESIDE }, { x: 0, y: 0 }, size, electron.screen.getDisplayMatching(from).workArea);
+  }
+  if (only) {
+    // not one that fills its screen: that stays where it is
+    if (drop && !whole) {
+      source.setBounds(bounds);
+      source.focus();
+    }
+    return null;
+  }
+  return createWindow({ path, bounds });
 }
 
 // a menu label in the app's language; & marks its mnemonic, which macOS doesn't show
@@ -617,7 +680,7 @@ function saveBounds() {
 }
 
 function getBounds() {
-  let bounds: Bounds = {};
+  let bounds: SavedBounds = {};
   let fullscreen = false;
   let maximize = false;
 

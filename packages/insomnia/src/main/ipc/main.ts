@@ -3,6 +3,7 @@ import { app, ipcMain, type IpcRendererEvent, shell } from 'electron';
 import fs from 'fs';
 
 import { credentialStorageStatus } from '../../common/database';
+import type { Bounds, TornOffTab } from '../../common/open-tabs';
 import type { UpdateCheckResult } from '../../common/update-check';
 import * as models from '../../models';
 import type { NativeThemeSource } from '../../plugins/native-theme';
@@ -24,6 +25,7 @@ import type { McpClientBridgeAPI } from '../network/mcp-client';
 import type { WebSocketBridgeAPI } from '../network/websocket';
 import { checkForNewRelease, checkForUpdatesNow } from '../release-check';
 import { getSnapshotsPath, listSnapshots, restoreSnapshotOnRestart, type Snapshot, takeSnapshot } from '../snapshots';
+import { registerTabHandlers } from '../tab-windows';
 import { type TeamBridgeAPI, teamCollections, teamConnect, teamConnectSso, teamCreateCollection, teamDisconnect } from '../team-client';
 import type { gRPCBridgeAPI } from './grpc';
 
@@ -83,6 +85,20 @@ export interface MainBridgeAPI {
     stop: (workspaceId: string) => Promise<void>;
     status: (workspaceId: string) => Promise<MockServerStatus | null>;
   };
+  // a request's tab on its way out of its window (ui/components/request-tabs.tsx, main/tab-windows.ts)
+  tabs: {
+    // dropped off its strip, or moved from its menu: another window's tab if it
+    // was dropped on that one's strip, and else a new window
+    tearOff: (tab: TornOffTab) => void;
+    // what a tab off its strip shows by the pointer (main/tab-drag-image.ts): a
+    // picture of that area of the page, where the pointer is on the screen, as
+    // the tab of that path leaves the strip; then where the pointer has gone;
+    // and none, once it's back or let go. A window under the pointer hears of
+    // it on 'tabs.over'
+    dragImage: (image: { area?: Bounds; path?: string; at: { x: number; y: number } } | null) => void;
+    // this window's answer to a tab dropped on it ('tabs.over', with the drop's name): whether it took it
+    dropped: (drop: string, taken: boolean) => void;
+  };
 }
 // a plugin installed in place of one of its name is new code: it starts
 // sandboxed, whatever the one before was allowed
@@ -118,6 +134,7 @@ export function registerMainHandlers() {
   ipcMain.handle('mockServer.start', (event, { workspaceId, port }: { workspaceId: string; port: number }) => startCollectionMock(workspaceId, port, event.sender));
   ipcMain.handle('mockServer.stop', (_, workspaceId: string) => stopCollectionMock(workspaceId));
   ipcMain.handle('mockServer.status', (_, workspaceId: string) => collectionMockStatus(workspaceId));
+  registerTabHandlers();
   ipcMain.handle('runScript', (_, { code, input, timeoutMs }: { code: string; input: object; timeoutMs: number }) => runInSandbox(code, input, { timeoutMs }));
   ipcMain.handle('checkForNewRelease', () => checkForNewRelease());
   ipcMain.handle('checkForUpdatesNow', () => checkForUpdatesNow());

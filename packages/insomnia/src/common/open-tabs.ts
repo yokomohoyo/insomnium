@@ -46,6 +46,132 @@ export const withTabBefore = (open: string[], id: string, before?: string) => {
   return moved.every((other, at) => other === open[at]) ? open : moved;
 };
 
+// A tab dragged along the strip moves as Firefox's does: it follows the pointer
+// between the ends of the strip, and takes the place nearest to where it is,
+// the tabs between there and where it was a tab's width aside to make room.
+// The boxes are the tabs' as the drag starts, in order and side by side.
+export interface TabBox {
+  left: number;
+  width: number;
+}
+
+// how far the dragged tab is from where it was, for a pointer that far: kept within the tabs' ends
+export const dragOffset = (boxes: TabBox[], index: number, by: number) => {
+  const last = boxes[boxes.length - 1];
+  const { left, width } = boxes[index];
+  return Math.min(Math.max(by, boxes[0].left - left), last.left + last.width - left - width);
+};
+
+// the places it could have among them, as its left edge at each: the others closed up around it
+export const dragSlots = (boxes: TabBox[], index: number) => {
+  const slots = [boxes[0].left];
+  boxes.forEach(({ width }, at) => at !== index && slots.push(slots[slots.length - 1] + width));
+  return slots;
+};
+
+// the place it'd drop at: the nearest one
+export const dragPlace = (boxes: TabBox[], index: number, offset: number) => {
+  const left = boxes[index].left + offset;
+  return dragSlots(boxes, index).reduce(
+    (nearest, slot, at, slots) => Math.abs(slot - left) < Math.abs(slots[nearest] - left) ? at : nearest,
+    0,
+  );
+};
+
+// how far aside another tab is, with the one from index at a place: its width, towards where it was
+export const dragShift = (at: number, index: number, place: number, width: number) =>
+  at < index && at >= place ? width : at > index && at <= place ? -width : 0;
+
+// A tab dragged off the strip is a window of its own, again as Firefox has it.
+// It's off with the pointer beside the window or over its top, or lower than
+// half a strip under the strip: nearer than that, it's still along the strip.
+export const offStrip = (
+  pointer: { screenX: number; screenY: number; clientY: number },
+  window: { screenX: number; screenY: number; outerWidth: number },
+  strip: { top: number; height: number },
+) =>
+  pointer.screenX <= window.screenX
+  || pointer.screenX >= window.screenX + window.outerWidth
+  || pointer.screenY <= window.screenY
+  || pointer.clientY >= strip.top + 1.5 * strip.height;
+
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+// What the page asks of the main process for it (main/tab-windows.ts): the
+// request's path in the app, and whether it's its window's only tab, whose
+// window goes instead. Dropped, it's where on the screen, with the pointer's
+// place in the window as the drag began and how far along the strip the tab
+// was (in the page's pixels); from the tab's menu, there's no drop.
+export interface TornOffTab {
+  path: string;
+  only?: boolean;
+  drop?: {
+    at: { x: number; y: number };
+    grab: { x: number; y: number };
+    along: number;
+  };
+}
+
+// Dropped on another window's strip, it's that window's tab instead. What that
+// window's page is told of a tab over it, and then dropped on it: the path, and
+// where the pointer is, from the left of the page and from its bottom, in the
+// screen's pixels, with how many of those the page has to one of its own. The
+// drop has a name to answer by, whether the page took the tab or not.
+export interface TabOver {
+  path: string;
+  x: number;
+  y: number;
+  zoom: number;
+  drop?: string;
+}
+
+// the place among a strip's tabs for one dropped there: before the first whose middle the pointer isn't past
+export const dropPlace = (boxes: TabBox[], x: number) => {
+  const place = boxes.findIndex(({ left, width }) => x < left + width / 2);
+  return place === -1 ? boxes.length : place;
+};
+
+// a tab dropped in from another window, before one of this one's or at the
+// end: moved there if it's open here already. One too many lets the oldest go
+export const withTabDropped = (open: string[], id: string, before?: string, max = MAX_OPEN_TABS) => {
+  const rest = open.filter(other => other !== id);
+  const index = before === undefined ? -1 : rest.indexOf(before);
+  const dropped = index === -1 ? [...rest, id] : [...rest.slice(0, index), id, ...rest.slice(index)];
+  while (dropped.length > max) {
+    dropped.splice(dropped[0] === id ? 1 : 0, 1);
+  }
+  return dropped;
+};
+
+// in the address of the page such a window loads: that path (ui/window-tabs.ts)
+export const TORN_OFF = 'tornOff';
+
+// Where that window opens: the size of the one the tab is from, with the
+// pointer over its first tab as it was over this one, and all of it on the
+// screen it's dropped on. The grab is the pointer's place in the window as the
+// drag began, less how far along the strip the tab was.
+export const tornOffBounds = (
+  pointer: { x: number; y: number },
+  grab: { x: number; y: number },
+  size: { width: number; height: number },
+  screen: Bounds,
+): Bounds => {
+  const width = Math.min(size.width, screen.width);
+  const height = Math.min(size.height, screen.height);
+  const within = (at: number, from: number, room: number) => Math.round(Math.min(Math.max(at, from), from + room));
+  return {
+    x: within(pointer.x - grab.x, screen.x, screen.width - width),
+    y: within(pointer.y - grab.y, screen.y, screen.height - height),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+};
+
 // the tabs that closed between two lists, each with where it was: the rightmost
 // first, so that reopening them latest first puts them back from the left
 export const closedTabs = (before: string[], after: string[]) =>
