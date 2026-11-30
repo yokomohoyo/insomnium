@@ -12,10 +12,12 @@ import {
   dragShift,
   dragSlots,
   neighborOf,
+  offStrip,
   onlyTab,
   tabAlong,
   type TabBox,
   tabNumbered,
+  type TornOffTab,
   withoutTab,
   withoutTabsAfter,
   withoutTabsBefore,
@@ -33,6 +35,7 @@ import { isWebSocketRequest } from '../../models/websocket-request';
 import { usingKeyboard } from '../keyboard-modality';
 import { debugPath } from '../routes/paths';
 import type { WorkspaceLoaderData } from '../routes/workspace';
+import { keepOwnTabs, ownTabs } from '../window-tabs';
 import { useDocBodyKeyboardShortcuts } from './keydown-binder';
 import { getMethodShortHand } from './tags/method-tag';
 
@@ -43,7 +46,9 @@ const closedIn = (workspaceId: string) => closed.get(workspaceId) || closed.set(
 
 // A tab on its way along the strip: from the press on it, and once the pointer
 // has gone far enough to be a drag, with the tabs' boxes as they were then, how
-// far it is from its own and the place it'd drop at.
+// far it is from its own and the place it'd drop at. For a drop off the strip,
+// which makes it a window: where the pointer was in the window at the press, how
+// far along the strip the tab was, and whether the pointer is off it now.
 interface TabDrag {
   id: string;
   pointerId: number;
@@ -52,6 +57,9 @@ interface TabDrag {
   y: number;
   pointerX: number;
   scroll: number;
+  grab: { x: number; y: number };
+  along: number;
+  off?: boolean;
   ids: string[];
   boxes?: TabBox[];
   index: number;
@@ -80,10 +88,14 @@ const inDialog = () => !!document.querySelector('[role="dialog"], [role="alertdi
 // They're handled as Firefox's are. A press on a tab shows it, and it drags
 // along the strip to another place: it follows the pointer between the ends of
 // the strip, over the others, which slide aside to leave the place it'd drop at,
-// and on the drop it slides into that. Escape puts it back. A right click on one
-// has a menu, worded and ordered as Firefox's: to
-// move it to the start or the end, to close it, the ones to its left or right,
-// the others or all of them, and to open the last one closed again.
+// and on the drop it slides into that. Escape puts it back. Dragged off the
+// strip, it has a picture of its page by the pointer, and dropped there it's a
+// window of its own, where it was dropped: this one shows its neighbour, and
+// a window's only tab takes the window along. That window's tabs are its own
+// (window-tabs.ts). A right click on one has a menu, worded and ordered as
+// Firefox's: to move it to the start, the end or a new window, to close it,
+// the ones to its left or right, the others or all of them, and to open the
+// last one closed again.
 //
 // The keys are a browser's too (Preferences → Keyboard has them): close this
 // tab, open the last one closed again, the next tab and the one before, move
@@ -107,11 +119,17 @@ export const RequestTabs: FC = () => {
 
   useEffect(() => {
     let current = true;
-    models.workspaceMeta.getOrCreateByParentId(workspaceId).then(meta => {
-      if (current) {
-        setLoaded({ workspaceId, ids: meta.openRequestIds || [] });
-      }
-    });
+    // a window torn off another has its own, not the workspace's
+    const own = ownTabs(workspaceId);
+    if (own) {
+      setLoaded({ workspaceId, ids: own });
+    } else {
+      models.workspaceMeta.getOrCreateByParentId(workspaceId).then(meta => {
+        if (current) {
+          setLoaded({ workspaceId, ids: meta.openRequestIds || [] });
+        }
+      });
+    }
     return () => {
       current = false;
     };
@@ -134,7 +152,7 @@ export const RequestTabs: FC = () => {
     }
   }, [open, requestId]);
   useEffect(() => {
-    if (loaded) {
+    if (loaded && !keepOwnTabs(loaded.workspaceId, loaded.ids)) {
       models.workspaceMeta.updateByParentId(loaded.workspaceId, { openRequestIds: loaded.ids });
     }
   }, [loaded]);
@@ -223,6 +241,16 @@ export const RequestTabs: FC = () => {
     const moved = withTabMoved(tabs, id, to);
     if (moved !== tabs) {
       moveBefore(id, moved[moved.indexOf(id) + 1]);
+    }
+  };
+  // to a window of its own, which has it alone: this one shows its neighbour. It
+  // isn't closed, so it's not one to open again
+  const tearOff = (id: string, drop?: TornOffTab['drop']) => {
+    window.main.tabs.tearOff({ path: `${debug}/request/${id}`, drop });
+    setLoaded(current => current && { ...current, ids: withoutTab(current.ids, id) });
+    const next = neighborOf(tabs, id);
+    if (id === requestId && next) {
+      show(next);
     }
   };
   const reopenable = () => closedIn(workspaceId).some(({ id }) => docs.has(id) && !tabs.includes(id));
@@ -341,7 +369,8 @@ export const RequestTabs: FC = () => {
       return;
     }
     const { left, right } = strip.current.getBoundingClientRect();
-    const towards = from.pointerX < left + SCROLL_WITHIN ? -1 : from.pointerX > right - SCROLL_WITHIN ? 1 : 0;
+    // not for a tab that's off the strip: it stays where it was along it
+    const towards = from.off ? 0 : from.pointerX < left + SCROLL_WITHIN ? -1 : from.pointerX > right - SCROLL_WITHIN ? 1 : 0;
     const before = strip.current.scrollLeft;
     // for the time since the last frame, whatever the screen's rate: not for longer than a slow one
     strip.current.scrollLeft += towards * SCROLL_BY * Math.min(now - (from.scrolled ?? now), 50) / 1000;
@@ -408,6 +437,21 @@ export const RequestTabs: FC = () => {
         setMoving({ id: from.id, index: from.index, place: from.place, width: from.boxes[from.index].width, dropping: false });
         from.frame = window.requestAnimationFrame(scrollAtEnds);
       }
+      // off the strip, it'd be a window: it stays where it was along the strip,
+      // and a picture of what's under the tabs goes with the pointer
+      const { screenX, screenY, clientY } = event as PointerEvent;
+      const box = strip.current.getBoundingClientRect();
+      const at = { x: screenX, y: screenY };
+      if (offStrip({ screenX, screenY, clientY }, window, box)) {
+        const area = { x: box.left, y: box.bottom, width: window.innerWidth - box.left, height: window.innerHeight - box.bottom };
+        window.main.tabs.dragImage(from.off ? { at } : { area, at });
+        from.off = true;
+        return;
+      }
+      if (from.off) {
+        from.off = false;
+        window.main.tabs.dragImage(null);
+      }
       followPointer(from);
       return;
     }
@@ -436,7 +480,27 @@ export const RequestTabs: FC = () => {
       event.preventDefault();
       event.stopPropagation();
     }
-    settleAt(from, event.type === 'pointerup' ? from.place : from.index);
+    if (!from.off) {
+      settleAt(from, event.type === 'pointerup' ? from.place : from.index);
+      return;
+    }
+    window.main.tabs.dragImage(null);
+    from.off = false;
+    if (event.type !== 'pointerup') {
+      settleAt(from, from.index);
+      return;
+    }
+    // dropped off the strip: a window of its own, there
+    const { screenX, screenY } = event as PointerEvent;
+    const drop = { at: { x: screenX, y: screenY }, grab: from.grab, along: from.along };
+    if (from.ids.length < 2) {
+      // its window's only tab: the window goes there with it
+      window.main.tabs.tearOff({ path: null, drop });
+      settleAt(from, from.index);
+      return;
+    }
+    endDrag('abort');
+    tearOff(from.id, drop);
   };
   // tabs that change under a drag (one closed, or moved with its keys) end it as they are
   useEffect(() => {
@@ -447,6 +511,9 @@ export const RequestTabs: FC = () => {
   useEffect(() => () => {
     window.clearTimeout(drag.current?.timer);
     window.cancelAnimationFrame(drag.current?.frame ?? 0);
+    if (drag.current?.off) {
+      window.main.tabs.dragImage(null);
+    }
     dragListeners.current?.();
   }, []);
 
@@ -456,6 +523,7 @@ export const RequestTabs: FC = () => {
   const menuActions: Record<string, (id: string) => void> = {
     moveStart: id => move(id, 'start'),
     moveEnd: id => move(id, 'end'),
+    moveWindow: id => tearOff(id),
     close,
     closeLeft: id => closeTabs(ids => withoutTabsBefore(ids, id), id),
     closeRight: id => closeTabs(ids => withoutTabsAfter(ids, id), id),
@@ -467,7 +535,8 @@ export const RequestTabs: FC = () => {
   const menuDisabled = [
     ...(menuAt === 0 ? ['moveStart', 'closeLeft'] : []),
     ...(menuAt === tabs.length - 1 ? ['moveEnd', 'closeRight'] : []),
-    ...(tabs.length < 2 ? ['closeOthers'] : []),
+    // a window's only tab has its window already
+    ...(tabs.length < 2 ? ['moveWindow', 'closeOthers'] : []),
     ...(reopenable() ? [] : ['reopen']),
   ];
   const menuSeparator = 'my-2 border-0 border-t border-solid border-[--hl-sm]';
@@ -531,6 +600,9 @@ export const RequestTabs: FC = () => {
                 y: event.clientY,
                 pointerX: event.clientX,
                 scroll: strip.current?.scrollLeft ?? 0,
+                // in the window, as the screen measures it; and from the strip's start, as the page does
+                grab: { x: event.screenX - window.screenX, y: event.screenY - window.screenY },
+                along: event.currentTarget.getBoundingClientRect().left - (strip.current?.getBoundingClientRect().left ?? 0),
                 ids: [],
                 index: -1,
                 place: -1,
@@ -606,6 +678,7 @@ export const RequestTabs: FC = () => {
         >
           <Item id="moveStart" className={menuItem}>{t('Move to Start')}</Item>
           <Item id="moveEnd" className={menuItem}>{t('Move to End')}</Item>
+          <Item id="moveWindow" className={menuItem}>{t('Move to New Window')}</Item>
           <Separator className={menuSeparator} />
           <Item id="close" className={menuItem}>{t('Close Tab')}</Item>
           <Item id="closeLeft" className={menuItem}>{t('Close Tabs to Left')}</Item>

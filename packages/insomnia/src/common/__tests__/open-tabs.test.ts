@@ -8,9 +8,11 @@ import {
   dragSlots,
   MAX_OPEN_TABS,
   neighborOf,
+  offStrip,
   onlyTab,
   tabAlong,
   tabNumbered,
+  tornOffBounds,
   withoutTab,
   withoutTabsAfter,
   withoutTabsBefore,
@@ -156,6 +158,55 @@ describe('open tabs', () => {
       expect(place).toBe(2);
       expect(lefts).toEqual([10, 250, 110, 310]);
       expect(withTabBefore(['a', 'b', 'c', 'd'], 'b', ['a', 'c', 'd'][place])).toEqual(['a', 'c', 'b', 'd']);
+    });
+  });
+
+  describe('a tab dragged off the strip', () => {
+    // a window at 100, 50 on the screen, 800 wide, whose page starts 8 in and 57 down; the strip is 32 high, 40 down the page
+    const window = { screenX: 100, screenY: 50, outerWidth: 800 };
+    const strip = { top: 40, height: 32 };
+    const at = (clientX: number, clientY: number) => ({ screenX: 108 + clientX, screenY: 107 + clientY, clientY });
+
+    it("is off it from half a strip under it, as Firefox's", () => {
+      expect(offStrip(at(300, 56), window, strip)).toBe(false);
+      // under the strip, by less than half of it
+      expect(offStrip(at(300, 87), window, strip)).toBe(false);
+      expect(offStrip(at(300, 88), window, strip)).toBe(true);
+      expect(offStrip(at(300, 400), window, strip)).toBe(true);
+    });
+
+    it("isn't off it over the strip, up to the window's top", () => {
+      expect(offStrip(at(300, 0), window, strip)).toBe(false);
+      // the window's menu and title bars
+      expect(offStrip(at(300, -50), window, strip)).toBe(false);
+      expect(offStrip(at(300, -57), window, strip)).toBe(true);
+      expect(offStrip(at(300, -200), window, strip)).toBe(true);
+    });
+
+    it('is off it beside the window, at any height', () => {
+      expect(offStrip(at(-7, 56), window, strip)).toBe(false);
+      expect(offStrip(at(-8, 56), window, strip)).toBe(true);
+      expect(offStrip(at(791, 56), window, strip)).toBe(false);
+      expect(offStrip(at(792, 56), window, strip)).toBe(true);
+    });
+
+    const screen = { x: 0, y: 0, width: 1920, height: 1040 };
+    const size = { width: 800, height: 600 };
+
+    it('is a window with the pointer where it was on the tab', () => {
+      // grabbed 308 across the window and 113 down, on a tab 120 along the strip: its window's first tab is 120 further left
+      const grab = { x: 308 - 120, y: 113 };
+      expect(tornOffBounds({ x: 1000, y: 400 }, grab, size, screen)).toEqual({ x: 812, y: 287, width: 800, height: 600 });
+    });
+
+    it('is all on the screen it was dropped on', () => {
+      const grab = { x: 188, y: 113 };
+      expect(tornOffBounds({ x: 1900, y: 1000 }, grab, size, screen)).toEqual({ x: 1120, y: 440, width: 800, height: 600 });
+      expect(tornOffBounds({ x: 20, y: 10 }, grab, size, screen)).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+      // a second screen, to the left of the first and smaller than the window
+      const small = { x: -1280, y: 0, width: 1280, height: 500 };
+      expect(tornOffBounds({ x: -600, y: 300 }, grab, { width: 1600, height: 600 }, small)).toEqual({ x: -1280, y: 0, width: 1280, height: 500 });
+      expect(tornOffBounds({ x: -900.4, y: 300.6 }, grab, size, small)).toEqual({ x: -1088, y: 0, width: 800, height: 500 });
     });
   });
 

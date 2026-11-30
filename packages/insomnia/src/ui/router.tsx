@@ -20,6 +20,7 @@ import { revalidateOnDatabaseChanges } from './revalidate-on-changes';
 import { ErrorRoute } from './routes/error';
 import { projectPath } from './routes/paths';
 import Root from './routes/root';
+import { startTornOff } from './window-tabs';
 
 const Project = lazy(() => import('./routes/project'));
 const Workspace = lazy(() => import('./routes/workspace'));
@@ -34,7 +35,8 @@ document.body.setAttribute('data-platform', process.platform);
 document.title = getProductName();
 
 let locationHistoryEntry = projectPath({ organizationId: DEFAULT_ORGANIZATION_ID, projectId: DEFAULT_PROJECT_ID });
-const prevLocationHistoryEntry = localStorage.getItem('locationHistoryEntry');
+// a window torn off another starts at its own place: the others, where the app was last
+const prevLocationHistoryEntry = startTornOff() || localStorage.getItem('locationHistoryEntry');
 
 if (prevLocationHistoryEntry && matchPath({ path: '/organization/:organizationId', end: false }, prevLocationHistoryEntry)) {
   locationHistoryEntry = prevLocationHistoryEntry;
@@ -803,8 +805,8 @@ export const setupRouterStuff = (beginningPath: string | null = null) => {
     },
   );
 
-  // Store the last location in local storage
-  rememberLocation(router);
+  // Store the last location in local storage, and the window's own, which a torn-off one loads at again
+  rememberLocation(router, localStorage, sessionStorage);
 
   // for as long as the window's router lives
   revalidateOnDatabaseChanges(router);

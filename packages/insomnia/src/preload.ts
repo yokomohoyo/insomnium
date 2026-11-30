@@ -100,6 +100,10 @@ const main: Window['main'] = {
     stop: workspaceId => ipcRenderer.invoke('mockServer.stop', workspaceId),
     status: workspaceId => ipcRenderer.invoke('mockServer.status', workspaceId),
   },
+  tabs: {
+    tearOff: tab => ipcRenderer.send('tabs.tearOff', tab),
+    dragImage: image => ipcRenderer.send('tabs.dragImage', image),
+  },
   authorizeUserInWindow: options => ipcRenderer.invoke('authorizeUserInWindow', options),
   authorizeInSystemBrowser: options => ipcRenderer.invoke('authorizeInSystemBrowser', options),
   spectralRun: options => ipcRenderer.invoke('spectralRun', options),

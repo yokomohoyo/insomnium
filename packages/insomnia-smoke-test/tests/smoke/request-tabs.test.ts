@@ -260,10 +260,10 @@ test('a tab moves from its menu, with the keys and by dragging it @ci', async ({
   await page.mouse.up();
   await order('one', 'four', 'two', 'three');
 
-  // it stays within the tabs: dragged well past the last one, it's the last
+  // it stays within the tabs: dragged well past the last one, and a little under the strip, it's the last
   await page.mouse.move(one.x - two.width + 20, y);
   await page.mouse.down();
-  await page.mouse.move(three.x + three.width + 300, y + 60, { steps: 8 });
+  await page.mouse.move(three.x + three.width + 300, y + two.height * 0.75, { steps: 8 });
   await expect.poll(() => left('pets one')).toBe(Math.round(three.x + three.width - one.width));
   await page.mouse.up();
   await order('four', 'two', 'three', 'one');
@@ -274,4 +274,167 @@ test('a tab moves from its menu, with the keys and by dragging it @ci', async ({
   await expect(tabs).toHaveCount(0);
   await page.getByRole('link', { name: 'requests', exact: true }).click();
   await order('four', 'two', 'three', 'one');
+});
+
+test('a tab dragged off the strip is a window of its own @ci', async ({ app, page }) => {
+  await importIntoCollection(app, page, several);
+
+  const sidebar = page.getByLabel('Request Collection');
+  const strip = page.getByLabel('Open requests');
+  const tabs = strip.getByTestId('request-tab');
+  const tab = (name: string) => tabs.filter({ hasText: name });
+  for (const name of names) {
+    await sidebar.getByRole('row', { name, exact: true }).click();
+    await expect(tab(name)).toHaveAttribute('aria-current', 'page');
+  }
+  const menu = page.getByRole('menu', { name: 'Tab Actions' });
+  const order = (...inOrder: string[]) => expect(tabs).toHaveText(inOrder.map(name => new RegExp(`pets ${name}$`)));
+  await tab('pets one').click({ button: 'right' });
+  await menu.getByRole('menuitem', { name: 'Close Tabs to Left' }).click();
+  await order('one', 'two', 'three', 'four');
+
+  // the windows as the main process has them: the app's, torn off or not, and
+  // the picture that a tab off its strip has by the pointer
+  const windows = () => app.evaluate(({ BaseWindow, BrowserWindow }) => {
+    const pages = BrowserWindow.getAllWindows();
+    return {
+      pages: pages.map(window => ({ tornOff: window.webContents.getURL().includes('tornOff='), ...window.getBounds() })),
+      pictures: BaseWindow.getAllWindows().filter(window => !pages.some(page => page.id === window.id)).map(window => window.getBounds()),
+    };
+  });
+  // where on the screen a window's pointer was last pressed, moved and let go
+  const watchPointer = (of: typeof page) => of.evaluate(() => {
+    const seen: Record<string, number[]> = {};
+    Object.assign(window, { pointerSeen: seen });
+    for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+      window.addEventListener(type, event => {
+        seen[type] = [(event as PointerEvent).screenX, (event as PointerEvent).screenY];
+      }, true);
+    }
+  });
+  const pointer = (of: typeof page, type: string) => of.evaluate(type => (window as unknown as { pointerSeen: Record<string, number[]> }).pointerSeen[type], type);
+  // a window as large as the one it's from, its tab under the pointer as the tab was: all of it on that screen
+  const dropped = async (from: { x: number; y: number; width: number; height: number }, along: number, down: number[], up: number[]) => {
+    const area = await app.evaluate(({ screen }, at) => screen.getDisplayNearestPoint(at).workArea, { x: Math.round(up[0]), y: Math.round(up[1]) });
+    const within = (at: number, start: number, room: number) => Math.round(Math.min(Math.max(at, start), start + room));
+    const width = Math.min(from.width, area.width);
+    const height = Math.min(from.height, area.height);
+    return {
+      x: within(up[0] - (down[0] - from.x - along), area.x, area.width - width),
+      y: within(up[1] - (down[1] - from.y), area.y, area.height - height),
+      width,
+      height,
+    };
+  };
+  const near = (bounds: { x: number; y: number; width: number; height: number }, expected: typeof bounds) =>
+    expect(Math.max(...(['x', 'y', 'width', 'height'] as const).map(side => Math.abs(bounds[side] - expected[side])))).toBeLessThanOrEqual(2);
+  await watchPointer(page);
+
+  const box = async (name: string) => (await tab(name).boundingBox())!;
+  const left = async (name: string) => Math.round((await box(name)).x);
+  const bar = (await strip.boundingBox())!;
+  const two = await box('pets two');
+  const y = two.y + two.height / 2;
+
+  // under the strip by less than half of it, it's still along it: it goes with the pointer
+  await page.mouse.move(two.x + 20, y);
+  await page.mouse.down();
+  await page.mouse.move(two.x + 50, bar.y + bar.height * 1.25, { steps: 4 });
+  await expect(tab('pets two')).toHaveAttribute('data-moving', 'true');
+  await expect.poll(() => left('pets two')).toBe(Math.round(two.x + 30));
+  expect((await windows()).pictures).toHaveLength(0);
+
+  // further down, it's off the strip: it stays where it was along it, and has a picture of the page by the pointer
+  await page.mouse.move(two.x + 120, bar.y + 200, { steps: 6 });
+  await expect.poll(async () => (await windows()).pictures.length).toBe(1);
+  const held = await left('pets two');
+  await page.mouse.move(two.x + 220, bar.y + 220, { steps: 4 });
+  expect(await left('pets two')).toBe(held);
+  const moved = await pointer(page, 'pointermove');
+  await expect.poll(async () => (await windows()).pictures[0]).toEqual({ x: Math.round(moved[0] + 16), y: Math.round(moved[1] + 16), width: 160, height: 90 });
+  // which hasn't taken the window's place: the tab is still in hand
+  await expect(tab('pets two')).toHaveAttribute('data-moving', 'true');
+
+  // back by the strip the picture goes, and off it again it's there
+  await page.mouse.move(two.x + 60, y, { steps: 4 });
+  await expect.poll(async () => (await windows()).pictures.length).toBe(0);
+  await expect.poll(() => left('pets two')).toBe(Math.round(two.x + 40));
+  await page.mouse.move(two.x + 120, bar.y + 200, { steps: 6 });
+  await expect.poll(async () => (await windows()).pictures.length).toBe(1);
+
+  // Escape puts the tab back: no picture, and no window for it
+  await page.keyboard.press('Escape');
+  await expect(tab('pets two')).not.toHaveAttribute('data-moving', 'true');
+  await expect.poll(async () => (await windows()).pictures.length).toBe(0);
+  await page.mouse.up();
+  await order('one', 'two', 'three', 'four');
+  expect(app.windows()).toHaveLength(1);
+
+  // dropped off the strip, it's a window: with it alone, where it was dropped
+  await page.mouse.move(two.x + 20, y);
+  await page.mouse.down();
+  await page.mouse.move(two.x + 120, bar.y + 200, { steps: 6 });
+  await expect.poll(async () => (await windows()).pictures.length).toBe(1);
+  const first = (await windows()).pages[0];
+  const [torn] = await Promise.all([app.waitForEvent('window'), page.mouse.up()]);
+  await torn.waitForLoadState();
+  const tornTabs = torn.getByLabel('Open requests').getByTestId('request-tab');
+  await expect(tornTabs).toHaveText([/pets two$/]);
+  await expect(tornTabs.first()).toHaveAttribute('aria-current', 'page');
+  await expect(torn.getByTestId('request-pane')).toContainText('http://127.0.0.1:4010/pets');
+  expect((await windows()).pictures).toHaveLength(0);
+  const made = (await windows()).pages.find(window => window.tornOff)!;
+  near(made, await dropped(first, two.x - bar.x, await pointer(page, 'pointerdown'), await pointer(page, 'pointerup')));
+
+  // the first window has the others, and shows the one that was next to it
+  await order('one', 'three', 'four');
+  await expect(tab('pets three')).toHaveAttribute('aria-current', 'page');
+
+  // the new window's tabs are its own: a request opened in it isn't the first window's tab
+  await torn.getByLabel('Request Collection').getByRole('row', { name: 'pets four', exact: true }).click();
+  await expect(tornTabs).toHaveText([/pets two$/, /pets four$/]);
+  await order('one', 'three', 'four');
+  // nor the workspace's, which the first window has again on coming back from another screen
+  await page.getByRole('link', { name: 'test', exact: true }).click();
+  await expect(tabs).toHaveCount(0);
+  await page.getByRole('link', { name: 'requests', exact: true }).click();
+  await order('one', 'three', 'four');
+  // and it has them, where it was, when it loads again
+  await torn.reload();
+  await expect(tornTabs).toHaveText([/pets two$/, /pets four$/]);
+  await expect(tornTabs.last()).toHaveAttribute('aria-current', 'page');
+
+  // a window's only tab takes its window along, where it's dropped
+  await torn.getByRole('button', { name: 'Close pets four' }).click();
+  await expect(tornTabs).toHaveText([/pets two$/]);
+  await watchPointer(torn);
+  const only = (await tornTabs.first().boundingBox())!;
+  const tornBar = (await torn.getByLabel('Open requests').boundingBox())!;
+  const before = (await windows()).pages.find(window => window.tornOff)!;
+  await torn.mouse.move(only.x + 20, only.y + only.height / 2);
+  await torn.mouse.down();
+  await torn.mouse.move(only.x + 80, tornBar.y + 180, { steps: 6 });
+  await expect(tornTabs.first()).toHaveAttribute('data-moving', 'true');
+  await torn.mouse.up();
+  await expect(tornTabs.first()).not.toHaveAttribute('data-moving', 'true');
+  const there = await dropped(before, only.x - tornBar.x, await pointer(torn, 'pointerdown'), await pointer(torn, 'pointerup'));
+  await expect.poll(async () => {
+    const now = (await windows()).pages.find(window => window.tornOff)!;
+    return Math.max(Math.abs(now.x - there.x), Math.abs(now.y - there.y)) <= 2;
+  }).toBe(true);
+  await expect(tornTabs).toHaveText([/pets two$/]);
+  expect(app.windows()).toHaveLength(2);
+
+  // from a tab's menu too, as Firefox's has it: not for a window's only tab
+  await tornTabs.first().click({ button: 'right' });
+  const tornMenu = torn.getByRole('menu', { name: 'Tab Actions' });
+  await expect(tornMenu.getByRole('menuitem', { name: 'Move to New Window' })).toHaveAttribute('aria-disabled', 'true');
+  await torn.keyboard.press('Escape');
+  await expect(tornMenu).toBeHidden();
+  await tab('pets four').click({ button: 'right' });
+  const [third] = await Promise.all([app.waitForEvent('window'), menu.getByRole('menuitem', { name: 'Move to New Window' }).click()]);
+  await third.waitForLoadState();
+  await expect(third.getByLabel('Open requests').getByTestId('request-tab')).toHaveText([/pets four$/]);
+  await order('one', 'three');
+  await expect(tab('pets three')).toHaveAttribute('aria-current', 'page');
 });

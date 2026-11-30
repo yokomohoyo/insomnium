@@ -82,6 +82,64 @@ export const dragPlace = (boxes: TabBox[], index: number, offset: number) => {
 export const dragShift = (at: number, index: number, place: number, width: number) =>
   at < index && at >= place ? width : at > index && at <= place ? -width : 0;
 
+// A tab dragged off the strip is a window of its own, again as Firefox has it.
+// It's off with the pointer beside the window or over its top, or lower than
+// half a strip under the strip: nearer than that, it's still along the strip.
+export const offStrip = (
+  pointer: { screenX: number; screenY: number; clientY: number },
+  window: { screenX: number; screenY: number; outerWidth: number },
+  strip: { top: number; height: number },
+) =>
+  pointer.screenX <= window.screenX
+  || pointer.screenX >= window.screenX + window.outerWidth
+  || pointer.screenY <= window.screenY
+  || pointer.clientY >= strip.top + 1.5 * strip.height;
+
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+// What the page asks of the main process for it (main/window-utils.ts): the
+// request's path in the app, or none for a window's only tab, whose window
+// goes instead. Dropped, it's where on the screen, with the pointer's place
+// in the window as the drag began and how far along the strip the tab was (in
+// the page's pixels); from the tab's menu, there's no drop.
+export interface TornOffTab {
+  path: string | null;
+  drop?: {
+    at: { x: number; y: number };
+    grab: { x: number; y: number };
+    along: number;
+  };
+}
+
+// in the address of the page such a window loads: that path (ui/window-tabs.ts)
+export const TORN_OFF = 'tornOff';
+
+// Where that window opens: the size of the one the tab is from, with the
+// pointer over its first tab as it was over this one, and all of it on the
+// screen it's dropped on. The grab is the pointer's place in the window as the
+// drag began, less how far along the strip the tab was.
+export const tornOffBounds = (
+  pointer: { x: number; y: number },
+  grab: { x: number; y: number },
+  size: { width: number; height: number },
+  screen: Bounds,
+): Bounds => {
+  const width = Math.min(size.width, screen.width);
+  const height = Math.min(size.height, screen.height);
+  const within = (at: number, from: number, room: number) => Math.round(Math.min(Math.max(at, from), from + room));
+  return {
+    x: within(pointer.x - grab.x, screen.x, screen.width - width),
+    y: within(pointer.y - grab.y, screen.y, screen.height - height),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
+};
+
 // the tabs that closed between two lists, each with where it was: the rightmost
 // first, so that reopening them latest first puts them back from the left
 export const closedTabs = (before: string[], after: string[]) =>
