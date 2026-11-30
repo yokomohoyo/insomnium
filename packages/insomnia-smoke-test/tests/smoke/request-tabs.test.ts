@@ -29,8 +29,12 @@ test('requests open as tabs, to switch between and close @ci', async ({ app, pag
   await expect(pets).toHaveCount(1);
   await expect(owner).toHaveAttribute('aria-current', 'page');
 
-  // back to the first, from its tab
-  await pets.getByRole('link').click();
+  // back to the first, from its tab: as it's pressed, as a browser's
+  const link = (await pets.getByRole('link').boundingBox())!;
+  await page.mouse.move(link.x + link.width / 2, link.y + link.height / 2);
+  await page.mouse.down();
+  await expect(pets).toHaveAttribute('aria-current', 'page');
+  await page.mouse.up();
   await expect(pets).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('request-pane')).toContainText('http://127.0.0.1:4010/pets');
 
@@ -220,13 +224,50 @@ test('a tab moves from its menu, with the keys and by dragging it @ci', async ({
   await page.keyboard.press('Control+Shift+Home');
   await order('two', 'one', 'four', 'three');
 
-  // dragged onto another's left half, it goes before that one; past the last one's middle, to the end
-  await tab('pets two').dragTo(tab('pets three'), { targetPosition: { x: 5, y: 10 } });
+  // dragged, a tab goes along with the pointer, as Firefox's: the press shows it,
+  // and the ones it passes slide aside for it, by its width
+  const box = async (name: string) => (await tab(name).boundingBox())!;
+  const left = async (name: string) => Math.round((await box(name)).x);
+  const [two, one, four, three] = [await box('pets two'), await box('pets one'), await box('pets four'), await box('pets three')];
+  const y = two.y + two.height / 2;
+  await page.mouse.move(two.x + 20, y);
+  await page.mouse.down();
+  await expect(tab('pets two')).toHaveAttribute('aria-current', 'page');
+  // past the first and half of the second: it'd drop after them
+  const by = one.width + four.width / 2 + 10;
+  await page.mouse.move(two.x + 20 + by, y, { steps: 8 });
+  await expect(tab('pets two')).toHaveAttribute('data-moving', 'true');
+  await expect.poll(() => left('pets two')).toBe(Math.round(two.x + by));
+  await expect.poll(() => left('pets one')).toBe(Math.round(one.x - two.width));
+  await expect.poll(() => left('pets four')).toBe(Math.round(four.x - two.width));
+  expect(await left('pets three')).toBe(Math.round(three.x));
+  // nothing has moved in the list until the drop, which leaves the others where they slid to
+  await order('two', 'one', 'four', 'three');
+  await page.mouse.up();
   await order('one', 'four', 'two', 'three');
-  const last = (await tab('pets three').boundingBox())!;
-  await tab('pets one').dragTo(tab('pets three'), { targetPosition: { x: last.width - 5, y: 10 } });
+  await expect(tab('pets two')).not.toHaveAttribute('data-moving', 'true');
+  expect(await left('pets one')).toBe(Math.round(one.x - two.width));
+  expect(await left('pets two')).toBe(Math.round(four.x - two.width + four.width));
+  await expect(tab('pets two')).toHaveAttribute('aria-current', 'page');
+
+  // Escape puts a tab in hand back, and the click that ends the drag isn't one
+  await page.mouse.move(one.x - two.width + 20, y);
+  await page.mouse.down();
+  await page.mouse.move(three.x + three.width, y, { steps: 8 });
+  await expect(tab('pets one')).toHaveAttribute('data-moving', 'true');
+  await page.keyboard.press('Escape');
+  await expect(tab('pets one')).not.toHaveAttribute('data-moving', 'true');
+  await page.mouse.up();
+  await order('one', 'four', 'two', 'three');
+
+  // it stays within the tabs: dragged well past the last one, it's the last
+  await page.mouse.move(one.x - two.width + 20, y);
+  await page.mouse.down();
+  await page.mouse.move(three.x + three.width + 300, y + 60, { steps: 8 });
+  await expect.poll(() => left('pets one')).toBe(Math.round(three.x + three.width - one.width));
+  await page.mouse.up();
   await order('four', 'two', 'three', 'one');
-  await expect(tab('pets four')).toHaveAttribute('aria-current', 'page');
+  await expect(tab('pets one')).toHaveAttribute('aria-current', 'page');
 
   // the order is kept: it's there on coming back from another screen
   await page.getByRole('link', { name: 'test', exact: true }).click();

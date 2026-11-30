@@ -2,6 +2,10 @@ import { describe, expect, it } from '@jest/globals';
 
 import {
   closedTabs,
+  dragOffset,
+  dragPlace,
+  dragShift,
+  dragSlots,
   MAX_OPEN_TABS,
   neighborOf,
   onlyTab,
@@ -94,6 +98,65 @@ describe('open tabs', () => {
 
     expect(withTabAt(['a', 'b'], 'a', 1)).toEqual(['a', 'b']);
     expect(withTabAt(['a'], 'b', 5)).toEqual(['a', 'b']);
+  });
+
+  describe('a tab dragged along the strip', () => {
+    // side by side, of their own widths: a 100, b 60, c 140, d 100
+    const boxes = [{ left: 10, width: 100 }, { left: 110, width: 60 }, { left: 170, width: 140 }, { left: 310, width: 100 }];
+
+    it('follows the pointer between the ends of the tabs', () => {
+      expect(dragOffset(boxes, 1, 37)).toBe(37);
+      expect(dragOffset(boxes, 1, -37)).toBe(-37);
+      // b's left edge at a's, and its right one at d's
+      expect(dragOffset(boxes, 1, -500)).toBe(-100);
+      expect(dragOffset(boxes, 1, 500)).toBe(240);
+      expect(dragOffset(boxes, 0, -5)).toBe(0);
+      expect(dragOffset(boxes, 3, 5)).toBe(0);
+      expect(dragOffset([{ left: 10, width: 100 }], 0, 50)).toBe(0);
+    });
+
+    it('has a place among the others, closed up around it', () => {
+      // b before a, where it is, after c, after d
+      expect(dragSlots(boxes, 1)).toEqual([10, 110, 250, 350]);
+      expect(dragSlots(boxes, 0)).toEqual([10, 70, 210, 310]);
+      expect(dragSlots(boxes, 3)).toEqual([10, 110, 170, 310]);
+    });
+
+    it('drops at the nearest place: past half of the tab next to it', () => {
+      expect(dragPlace(boxes, 1, 0)).toBe(1);
+      // c is 140 wide: half of it is 70
+      expect(dragPlace(boxes, 1, 69)).toBe(1);
+      expect(dragPlace(boxes, 1, 71)).toBe(2);
+      expect(dragPlace(boxes, 1, 240)).toBe(3);
+      // a is 100 wide
+      expect(dragPlace(boxes, 1, -49)).toBe(1);
+      expect(dragPlace(boxes, 1, -51)).toBe(0);
+      // the same from the other tabs: b is 60 wide, and c 140
+      expect(dragPlace(boxes, 0, 29)).toBe(0);
+      expect(dragPlace(boxes, 0, 31)).toBe(1);
+      expect(dragPlace(boxes, 3, -69)).toBe(3);
+      expect(dragPlace(boxes, 3, -71)).toBe(2);
+    });
+
+    it('moves the tabs between its place and where it was aside by its width', () => {
+      const shifts = (index: number, place: number, width: number) => boxes.map((_, at) => dragShift(at, index, place, width));
+
+      expect(shifts(1, 1, 60)).toEqual([0, 0, 0, 0]);
+      expect(shifts(1, 3, 60)).toEqual([0, 0, -60, -60]);
+      expect(shifts(1, 0, 60)).toEqual([60, 0, 0, 0]);
+      expect(shifts(3, 1, 100)).toEqual([0, 100, 100, 0]);
+      expect(shifts(0, 2, 100)).toEqual([0, -100, -100, 0]);
+    });
+
+    it('leaves each tab where the list then has it', () => {
+      // b after c: a, c, b, d from the left
+      const place = dragPlace(boxes, 1, 120);
+      const lefts = boxes.map(({ left }, at) => at === 1 ? dragSlots(boxes, 1)[place] : left + dragShift(at, 1, place, 60));
+
+      expect(place).toBe(2);
+      expect(lefts).toEqual([10, 250, 110, 310]);
+      expect(withTabBefore(['a', 'b', 'c', 'd'], 'b', ['a', 'c', 'd'][place])).toEqual(['a', 'c', 'b', 'd']);
+    });
   });
 
   it('goes to the next tab and the one before, round the ends', () => {

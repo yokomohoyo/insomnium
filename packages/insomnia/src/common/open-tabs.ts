@@ -46,6 +46,42 @@ export const withTabBefore = (open: string[], id: string, before?: string) => {
   return moved.every((other, at) => other === open[at]) ? open : moved;
 };
 
+// A tab dragged along the strip moves as Firefox's does: it follows the pointer
+// between the ends of the strip, and takes the place nearest to where it is,
+// the tabs between there and where it was a tab's width aside to make room.
+// The boxes are the tabs' as the drag starts, in order and side by side.
+export interface TabBox {
+  left: number;
+  width: number;
+}
+
+// how far the dragged tab is from where it was, for a pointer that far: kept within the tabs' ends
+export const dragOffset = (boxes: TabBox[], index: number, by: number) => {
+  const last = boxes[boxes.length - 1];
+  const { left, width } = boxes[index];
+  return Math.min(Math.max(by, boxes[0].left - left), last.left + last.width - left - width);
+};
+
+// the places it could have among them, as its left edge at each: the others closed up around it
+export const dragSlots = (boxes: TabBox[], index: number) => {
+  const slots = [boxes[0].left];
+  boxes.forEach(({ width }, at) => at !== index && slots.push(slots[slots.length - 1] + width));
+  return slots;
+};
+
+// the place it'd drop at: the nearest one
+export const dragPlace = (boxes: TabBox[], index: number, offset: number) => {
+  const left = boxes[index].left + offset;
+  return dragSlots(boxes, index).reduce(
+    (nearest, slot, at, slots) => Math.abs(slot - left) < Math.abs(slots[nearest] - left) ? at : nearest,
+    0,
+  );
+};
+
+// how far aside another tab is, with the one from index at a place: its width, towards where it was
+export const dragShift = (at: number, index: number, place: number, width: number) =>
+  at < index && at >= place ? width : at > index && at <= place ? -width : 0;
+
 // the tabs that closed between two lists, each with where it was: the rightmost
 // first, so that reopening them latest first puts them back from the left
 export const closedTabs = (before: string[], after: string[]) =>
