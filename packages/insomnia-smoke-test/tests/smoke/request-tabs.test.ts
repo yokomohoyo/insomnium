@@ -260,10 +260,13 @@ test('a tab moves from its menu, with the keys and by dragging it @ci', async ({
   await page.mouse.up();
   await order('one', 'four', 'two', 'three');
 
-  // it stays within the tabs: dragged well past the last one, and a little under the strip, it's the last
+  // it stays within the tabs: dragged well past the last one, and a little under the strip, it's the last.
+  // Not past the side of the window, whatever its width here: there it'd be off the strip, and a window
+  const side = await page.evaluate(() => window.innerWidth) - 10;
+  expect(side).toBeGreaterThan(three.x + three.width + 20);
   await page.mouse.move(one.x - two.width + 20, y);
   await page.mouse.down();
-  await page.mouse.move(three.x + three.width + 300, y + two.height * 0.75, { steps: 8 });
+  await page.mouse.move(Math.min(three.x + three.width + 300, side), y + two.height * 0.75, { steps: 8 });
   await expect.poll(() => left('pets one')).toBe(Math.round(three.x + three.width - one.width));
   await page.mouse.up();
   await order('four', 'two', 'three', 'one');
