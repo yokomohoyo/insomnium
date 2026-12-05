@@ -1,5 +1,6 @@
-# Flatpak manifest for Insomnium. It repackages the release tar.gz, as Flathub
-# does for Electron apps, so the sandboxed app is the binary the release built.
+# Flatpak manifest for Insomnium, for a local build. It repackages the release
+# tar.gz, so the sandboxed app is the binary the release built. Flathub wants
+# open source apps built from source and won't take it as it is (#606).
 #
 #   flatpak-builder --user --install --force-clean build-dir flatpak/io.github.yokomohoyo.Insomnium.yml
 #   flatpak run io.github.yokomohoyo.Insomnium
