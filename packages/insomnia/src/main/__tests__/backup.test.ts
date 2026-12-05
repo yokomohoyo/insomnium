@@ -1,4 +1,4 @@
-import { rename, writeFile } from 'node:fs/promises';
+import { copyFile, rename, writeFile } from 'node:fs/promises';
 
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import fs from 'fs';
@@ -11,9 +11,10 @@ import { backupDataIfVersionChanged } from '../backup';
 
 jest.mock('node:fs/promises', () => {
   const actual = jest.requireActual('node:fs/promises') as typeof import('node:fs/promises');
-  return { ...actual, rename: jest.fn(), writeFile: jest.fn() };
+  return { ...actual, copyFile: jest.fn(), rename: jest.fn(), writeFile: jest.fn() };
 });
 const actualFs = jest.requireActual('node:fs/promises') as typeof import('node:fs/promises');
+const mockCopyFile = copyFile as jest.MockedFunction<typeof copyFile>;
 const mockRename = rename as jest.MockedFunction<typeof rename>;
 const mockWriteFile = writeFile as jest.MockedFunction<typeof writeFile>;
 
@@ -41,6 +42,7 @@ describe('backupDataIfVersionChanged()', () => {
     dataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'insomnia-backup-'));
     process.env.INSOMNIA_DATA_PATH = dataPath;
     // resetMocks clears the implementations before each test
+    mockCopyFile.mockImplementation(actualFs.copyFile);
     mockRename.mockImplementation(actualFs.rename);
     mockWriteFile.mockImplementation(actualFs.writeFile);
     jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -174,8 +176,15 @@ describe('backupDataIfVersionChanged()', () => {
     fs.writeFileSync(path.join(backupPath, 'insomnia.sqlite'), 'good');
     fs.writeFileSync(marker(), '1.0.0');
     fs.writeFileSync(path.join(dataPath, 'insomnia.sqlite'), 'sqlite');
-    // An unreadable write-ahead log makes one of the copies fail
-    fs.writeFileSync(path.join(dataPath, 'insomnia.sqlite-wal'), 'wal', { mode: 0 });
+    // One of the copies fails, as for a write-ahead log that can't be read
+    // (mocked: on Windows a file can't be made unreadable by its mode)
+    fs.writeFileSync(path.join(dataPath, 'insomnia.sqlite-wal'), 'wal');
+    mockCopyFile.mockImplementation(async (from, to) => {
+      if (String(from).endsWith('insomnia.sqlite-wal')) {
+        throw fsError('EACCES');
+      }
+      return actualFs.copyFile(from, to);
+    });
 
     await backupDataIfVersionChanged();
 
@@ -206,7 +215,8 @@ describe('backupDataIfVersionChanged()', () => {
     const error = jest.spyOn(console, 'error').mockImplementation(() => {});
     fs.writeFileSync(marker(), '1.0.0');
     fs.writeFileSync(path.join(dataPath, 'insomnia.sqlite'), 'pre-upgrade');
-    failRename('.unfinished-1.0.0', 'EPERM', 1);
+    // not a code that is retried on Windows
+    failRename('.unfinished-1.0.0', 'EIO', 1);
 
     await backupDataIfVersionChanged();
     expect(error).toHaveBeenCalled();
@@ -228,7 +238,7 @@ describe('backupDataIfVersionChanged()', () => {
     fs.writeFileSync(path.join(backupPath, 'insomnia.sqlite'), 'good');
     fs.writeFileSync(marker(), '1.0.0');
     fs.writeFileSync(path.join(dataPath, 'insomnia.sqlite'), 'pre-upgrade');
-    failRename(`backups${path.sep}1.0.0`, 'EBUSY', 1);
+    failRename(`backups${path.sep}1.0.0`, 'EIO', 1);
 
     await backupDataIfVersionChanged();
     expect(error).toHaveBeenCalled();

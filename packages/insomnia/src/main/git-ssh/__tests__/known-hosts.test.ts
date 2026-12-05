@@ -1,6 +1,8 @@
 /**
  * @jest-environment node
  */
+import path from 'node:path';
+
 import { describe, expect, it } from '@jest/globals';
 import crypto from 'crypto';
 import { type ParsedKey, utils } from 'ssh2';
@@ -75,7 +77,7 @@ describe('hostConfig', () => {
       hostName: 'github.com',
       user: 'git',
       port: 22,
-      identityFiles: ['/home/kim/.ssh/everywhere', '/home/kim/.ssh/work_ed25519'],
+      identityFiles: ['/home/kim/.ssh/everywhere', '/home/kim/.ssh/work_ed25519'].map(file => path.normalize(file)),
       identitiesOnly: true,
     });
     expect(hostConfig(config, 'git.internal', '/home/kim')).toMatchObject({ port: 2222, user: 'fallback' });

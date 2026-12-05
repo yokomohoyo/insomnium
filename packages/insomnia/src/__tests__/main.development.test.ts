@@ -84,6 +84,10 @@ const waitForLaunch = async (ipcMain: EventEmitter) => {
   }
 };
 
+// Each test loads the main process afresh, and the first load compiles it: on
+// a busy machine (the whole suite on Windows) that alone can pass 5 seconds
+jest.setTimeout(30_000);
+
 describe('main.development deep links', () => {
   const { argv } = process;
   beforeEach(() => {
