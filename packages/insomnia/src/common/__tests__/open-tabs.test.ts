@@ -2,17 +2,25 @@ import { describe, expect, it } from '@jest/globals';
 
 import {
   closedTabs,
+  dragOffset,
+  dragPlace,
+  dragShift,
+  dragSlots,
+  dropPlace,
   MAX_OPEN_TABS,
   neighborOf,
+  offStrip,
   onlyTab,
   tabAlong,
   tabNumbered,
+  tornOffBounds,
   withoutTab,
   withoutTabsAfter,
   withoutTabsBefore,
   withTab,
   withTabAt,
   withTabBefore,
+  withTabDropped,
   withTabMoved,
 } from '../open-tabs';
 
@@ -94,6 +102,150 @@ describe('open tabs', () => {
 
     expect(withTabAt(['a', 'b'], 'a', 1)).toEqual(['a', 'b']);
     expect(withTabAt(['a'], 'b', 5)).toEqual(['a', 'b']);
+  });
+
+  describe('a tab dragged along the strip', () => {
+    // side by side, of their own widths: a 100, b 60, c 140, d 100
+    const boxes = [{ left: 10, width: 100 }, { left: 110, width: 60 }, { left: 170, width: 140 }, { left: 310, width: 100 }];
+
+    it('follows the pointer between the ends of the tabs', () => {
+      expect(dragOffset(boxes, 1, 37)).toBe(37);
+      expect(dragOffset(boxes, 1, -37)).toBe(-37);
+      // b's left edge at a's, and its right one at d's
+      expect(dragOffset(boxes, 1, -500)).toBe(-100);
+      expect(dragOffset(boxes, 1, 500)).toBe(240);
+      expect(dragOffset(boxes, 0, -5)).toBe(0);
+      expect(dragOffset(boxes, 3, 5)).toBe(0);
+      expect(dragOffset([{ left: 10, width: 100 }], 0, 50)).toBe(0);
+    });
+
+    it('has a place among the others, closed up around it', () => {
+      // b before a, where it is, after c, after d
+      expect(dragSlots(boxes, 1)).toEqual([10, 110, 250, 350]);
+      expect(dragSlots(boxes, 0)).toEqual([10, 70, 210, 310]);
+      expect(dragSlots(boxes, 3)).toEqual([10, 110, 170, 310]);
+    });
+
+    it('drops at the nearest place: past half of the tab next to it', () => {
+      expect(dragPlace(boxes, 1, 0)).toBe(1);
+      // c is 140 wide: half of it is 70
+      expect(dragPlace(boxes, 1, 69)).toBe(1);
+      expect(dragPlace(boxes, 1, 71)).toBe(2);
+      expect(dragPlace(boxes, 1, 240)).toBe(3);
+      // a is 100 wide
+      expect(dragPlace(boxes, 1, -49)).toBe(1);
+      expect(dragPlace(boxes, 1, -51)).toBe(0);
+      // the same from the other tabs: b is 60 wide, and c 140
+      expect(dragPlace(boxes, 0, 29)).toBe(0);
+      expect(dragPlace(boxes, 0, 31)).toBe(1);
+      expect(dragPlace(boxes, 3, -69)).toBe(3);
+      expect(dragPlace(boxes, 3, -71)).toBe(2);
+    });
+
+    it('moves the tabs between its place and where it was aside by its width', () => {
+      const shifts = (index: number, place: number, width: number) => boxes.map((_, at) => dragShift(at, index, place, width));
+
+      expect(shifts(1, 1, 60)).toEqual([0, 0, 0, 0]);
+      expect(shifts(1, 3, 60)).toEqual([0, 0, -60, -60]);
+      expect(shifts(1, 0, 60)).toEqual([60, 0, 0, 0]);
+      expect(shifts(3, 1, 100)).toEqual([0, 100, 100, 0]);
+      expect(shifts(0, 2, 100)).toEqual([0, -100, -100, 0]);
+    });
+
+    it('leaves each tab where the list then has it', () => {
+      // b after c: a, c, b, d from the left
+      const place = dragPlace(boxes, 1, 120);
+      const lefts = boxes.map(({ left }, at) => at === 1 ? dragSlots(boxes, 1)[place] : left + dragShift(at, 1, place, 60));
+
+      expect(place).toBe(2);
+      expect(lefts).toEqual([10, 250, 110, 310]);
+      expect(withTabBefore(['a', 'b', 'c', 'd'], 'b', ['a', 'c', 'd'][place])).toEqual(['a', 'c', 'b', 'd']);
+    });
+  });
+
+  describe('a tab dragged off the strip', () => {
+    // a window at 100, 50 on the screen, 800 wide, whose page starts 8 in and 57 down; the strip is 32 high, 40 down the page
+    const window = { screenX: 100, screenY: 50, outerWidth: 800 };
+    const strip = { top: 40, height: 32 };
+    const at = (clientX: number, clientY: number) => ({ screenX: 108 + clientX, screenY: 107 + clientY, clientY });
+
+    it("is off it from half a strip under it, as Firefox's", () => {
+      expect(offStrip(at(300, 56), window, strip)).toBe(false);
+      // under the strip, by less than half of it
+      expect(offStrip(at(300, 87), window, strip)).toBe(false);
+      expect(offStrip(at(300, 88), window, strip)).toBe(true);
+      expect(offStrip(at(300, 400), window, strip)).toBe(true);
+    });
+
+    it("isn't off it over the strip, up to the window's top", () => {
+      expect(offStrip(at(300, 0), window, strip)).toBe(false);
+      // the window's menu and title bars
+      expect(offStrip(at(300, -50), window, strip)).toBe(false);
+      expect(offStrip(at(300, -57), window, strip)).toBe(true);
+      expect(offStrip(at(300, -200), window, strip)).toBe(true);
+    });
+
+    it('is off it beside the window, at any height', () => {
+      expect(offStrip(at(-7, 56), window, strip)).toBe(false);
+      expect(offStrip(at(-8, 56), window, strip)).toBe(true);
+      expect(offStrip(at(791, 56), window, strip)).toBe(false);
+      expect(offStrip(at(792, 56), window, strip)).toBe(true);
+    });
+
+    const screen = { x: 0, y: 0, width: 1920, height: 1040 };
+    const size = { width: 800, height: 600 };
+
+    it('is a window with the pointer where it was on the tab', () => {
+      // grabbed 308 across the window and 113 down, on a tab 120 along the strip: its window's first tab is 120 further left
+      const grab = { x: 308 - 120, y: 113 };
+      expect(tornOffBounds({ x: 1000, y: 400 }, grab, size, screen)).toEqual({ x: 812, y: 287, width: 800, height: 600 });
+    });
+
+    it('is all on the screen it was dropped on', () => {
+      const grab = { x: 188, y: 113 };
+      expect(tornOffBounds({ x: 1900, y: 1000 }, grab, size, screen)).toEqual({ x: 1120, y: 440, width: 800, height: 600 });
+      expect(tornOffBounds({ x: 20, y: 10 }, grab, size, screen)).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+      // a second screen, to the left of the first and smaller than the window
+      const small = { x: -1280, y: 0, width: 1280, height: 500 };
+      expect(tornOffBounds({ x: -600, y: 300 }, grab, { width: 1600, height: 600 }, small)).toEqual({ x: -1280, y: 0, width: 1280, height: 500 });
+      expect(tornOffBounds({ x: -900.4, y: 300.6 }, grab, size, small)).toEqual({ x: -1088, y: 0, width: 800, height: 500 });
+    });
+  });
+
+  describe("a tab dropped on another window's strip", () => {
+    // as the page has them: a 100, b 60, c 140
+    const boxes = [{ left: 320, width: 100 }, { left: 420, width: 60 }, { left: 480, width: 140 }];
+
+    it("has the place before the first tab whose middle the pointer isn't past", () => {
+      expect(dropPlace(boxes, 320)).toBe(0);
+      expect(dropPlace(boxes, 369)).toBe(0);
+      expect(dropPlace(boxes, 370)).toBe(1);
+      expect(dropPlace(boxes, 449)).toBe(1);
+      expect(dropPlace(boxes, 451)).toBe(2);
+      // past the last one's middle, and in the strip's room after it
+      expect(dropPlace(boxes, 551)).toBe(3);
+      expect(dropPlace(boxes, 900)).toBe(3);
+      expect(dropPlace([], 400)).toBe(0);
+    });
+
+    it('is a tab there: before one of them, or the last', () => {
+      expect(withTabDropped(['a', 'b', 'c'], 'x', 'b')).toEqual(['a', 'x', 'b', 'c']);
+      expect(withTabDropped(['a', 'b', 'c'], 'x', 'a')).toEqual(['x', 'a', 'b', 'c']);
+      expect(withTabDropped(['a', 'b', 'c'], 'x')).toEqual(['a', 'b', 'c', 'x']);
+      expect(withTabDropped(['a', 'b', 'c'], 'x', 'gone')).toEqual(['a', 'b', 'c', 'x']);
+      expect(withTabDropped([], 'x')).toEqual(['x']);
+    });
+
+    it("moves there when it's open in that window already", () => {
+      expect(withTabDropped(['a', 'b', 'c'], 'c', 'a')).toEqual(['c', 'a', 'b']);
+      expect(withTabDropped(['a', 'b', 'c'], 'a')).toEqual(['b', 'c', 'a']);
+      expect(withTabDropped(['a', 'b', 'c'], 'b', 'b')).toEqual(['a', 'c', 'b']);
+    });
+
+    it('lets the oldest other tab go when there are too many', () => {
+      expect(withTabDropped(['a', 'b', 'c'], 'x', 'c', 3)).toEqual(['b', 'x', 'c']);
+      expect(withTabDropped(['a', 'b', 'c'], 'x', 'a', 3)).toEqual(['x', 'b', 'c']);
+    });
   });
 
   it('goes to the next tab and the one before, round the ends', () => {

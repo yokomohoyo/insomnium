@@ -13,7 +13,8 @@ describe('rememberLocation()', () => {
       return () => {};
     } };
     const storage = { setItem: jest.fn() };
-    rememberLocation(router, storage);
+    const own = { setItem: jest.fn() };
+    rememberLocation(router, storage, own);
 
     const at = (pathname: string) => listener({ location: { pathname } });
     at('/organization/org_1/project/proj_1/workspace/wrk_1/debug/request/req_1');
@@ -29,6 +30,11 @@ describe('rememberLocation()', () => {
       ['requester_locationHistoryEntry', '/organization/org_1/project/proj_1/workspace/wrk_1/debug/request/req_2'],
       ['locationHistoryEntry', '/organization/org_1/project/proj_1/workspace/wrk_1/debug/request/req_2'],
       ['locationHistoryEntry:org_1', '/organization/org_1/project/proj_1/workspace/wrk_1/debug/request/req_2'],
+    ]);
+    // the window's own: where it is, alone
+    expect(own.setItem.mock.calls).toEqual([
+      ['locationHistoryEntry', '/organization/org_1/project/proj_1/workspace/wrk_1/debug/request/req_1'],
+      ['locationHistoryEntry', '/organization/org_1/project/proj_1/workspace/wrk_1/debug/request/req_2'],
     ]);
   });
 });
