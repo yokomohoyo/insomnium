@@ -99,8 +99,12 @@ jobs:
       id-token: write
       attestations: write
     # the macOS build's Apple certificate and notarization key live in
-    # apple-signing, which only runs started from main may use
-    environment: ${{ matrix.environment }}
+    # apple-signing, which only runs started from main may use. The Windows
+    # build signs with Azure Artifact Signing: windows-signing has the account's
+    # names and the Entra app that may use it, which trusts GitHub's OIDC token
+    # for that environment (no secret). A dry run signs nothing, so it gets
+    # neither environment
+    environment: ${{ !inputs.dry_run && matrix.environment || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -108,6 +112,7 @@ jobs:
           - os: macos-latest
             environment: apple-signing
           - os: windows-latest
+            environment: windows-signing
           - os: ubuntu-latest
 
     steps:
@@ -225,12 +230,50 @@ jobs:
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose=4 "$app"
 
+      # Signing is on once the environment has the account (AZURE_SIGNING_*);
+      # until then Windows builds stay unsigned, as before
+      - name: Azure login for code signing (Windows)
+        if: matrix.os == 'windows-latest' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != ''
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
       - name: Package app (Windows / Linux)
         if: matrix.os != 'macos-latest'
         shell: bash
         run: npm run app-package
+        # without a usable login the signing module can wait for an interactive one
+        timeout-minutes: 45
         env:
           NODE_OPTIONS: "--max_old_space_size=6144"
+          # empty on a dry run and outside windows-signing: an unsigned build
+          AZURE_SIGNING_ENDPOINT: ${{ !inputs.dry_run && vars.AZURE_SIGNING_ENDPOINT || '' }}
+          AZURE_SIGNING_ACCOUNT: ${{ !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT || '' }}
+          AZURE_SIGNING_PROFILE: ${{ !inputs.dry_run && vars.AZURE_SIGNING_PROFILE || '' }}
+          AZURE_SIGNING_PUBLISHER: ${{ !inputs.dry_run && vars.AZURE_SIGNING_PUBLISHER || '' }}
+
+      # every executable and native module must be signed and timestamped;
+      # Electron's own DLLs are listed, for the log
+      - name: Verify signatures (Windows)
+        if: matrix.os == 'windows-latest' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != ''
+        shell: pwsh
+        run: |
+          $dist = 'packages/insomnia/dist'
+          $required = @(Get-ChildItem "$dist/*.exe") + @(Get-ChildItem "$dist/win-unpacked" -Recurse -Include *.exe, *.node)
+          $listed = @(Get-ChildItem "$dist/win-unpacked" -Recurse -Include *.dll)
+          $unsigned = 0
+          foreach ($file in $required) {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            Write-Host "$($signature.Status)  $($signature.SignerCertificate.Subject)  $($file.Name)"
+            if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) { $unsigned++ }
+          }
+          foreach ($file in $listed) {
+            $signature = Get-AuthenticodeSignature $file.FullName
+            Write-Host "(dll) $($signature.Status)  $($signature.SignerCertificate.Subject)  $($file.Name)"
+          }
+          if ($required.Count -eq 0 -or $unsigned -gt 0) { throw "$unsigned of $($required.Count) executables and native modules aren't signed and timestamped" }
 
       # A separate pass, after the other Linux targets: the snap target deletes
       # chrome-sandbox from linux-unpacked (see electron-builder.config.js).
