@@ -3,12 +3,39 @@ const BINARY_PREFIX = 'Insomnium.Core';
 // NOTE: USE_HARD_LINKS
 // https://github.com/electron-userland/electron-builder/issues/4594#issuecomment-574653870
 
+// Windows: signed with Azure Artifact Signing when the release workflow passes
+// the account (the windows-signing environment). electron-builder runs
+// Microsoft's TrustedSigning module for every .exe it builds, the installer
+// and its uninstaller included, and for the native modules (node-libcurl's
+// .node): Smart App Control blocks an unsigned one even in a signed app. The
+// Azure login is the workflow's. A build so configured must come out signed.
+const {
+  AZURE_SIGNING_ENDPOINT,
+  AZURE_SIGNING_ACCOUNT,
+  AZURE_SIGNING_PROFILE,
+  AZURE_SIGNING_PUBLISHER,
+} = process.env;
+const windowsSigning =
+  AZURE_SIGNING_ENDPOINT && AZURE_SIGNING_ACCOUNT && AZURE_SIGNING_PROFILE && AZURE_SIGNING_PUBLISHER
+    ? {
+      azureSignOptions: {
+        // the certificate's subject CN, exactly
+        publisherName: AZURE_SIGNING_PUBLISHER,
+        endpoint: AZURE_SIGNING_ENDPOINT,
+        codeSigningAccountName: AZURE_SIGNING_ACCOUNT,
+        certificateProfileName: AZURE_SIGNING_PROFILE,
+      },
+      signExts: ['.node'],
+    }
+    : null;
+
 /**
  * @type {import('electron-builder').Configuration}
  * @see https://www.electron.build/configuration/configuration
  */
 const config = {
   npmRebuild: false,
+  forceCodeSigning: windowsSigning !== null,
   // The released app can't be run as something else under its name (its
   // signature, its keychain item, its macOS permissions): not as plain Node
   // (ELECTRON_RUN_AS_NODE), with code added through NODE_OPTIONS or a
@@ -117,6 +144,7 @@ const config = {
     ],
   },
   win: {
+    ...windowsSigning,
     target: [
       {
         target: 'nsis',
@@ -250,30 +278,6 @@ const config = {
     plugs: ['default', 'password-manager-service'],
   },
 };
-
-// Windows: signed with Azure Artifact Signing when the release workflow passes
-// the account (the windows-signing environment). electron-builder runs
-// Microsoft's TrustedSigning module for every .exe it builds, the installer
-// and its uninstaller included, and for the native modules (node-libcurl's
-// .node): Smart App Control blocks an unsigned one even in a signed app. The
-// Azure login is the workflow's. A build so configured must come out signed.
-const {
-  AZURE_SIGNING_ENDPOINT,
-  AZURE_SIGNING_ACCOUNT,
-  AZURE_SIGNING_PROFILE,
-  AZURE_SIGNING_PUBLISHER,
-} = process.env;
-if (AZURE_SIGNING_ENDPOINT && AZURE_SIGNING_ACCOUNT && AZURE_SIGNING_PROFILE && AZURE_SIGNING_PUBLISHER) {
-  config.win.azureSignOptions = {
-    // the certificate's subject CN, exactly
-    publisherName: AZURE_SIGNING_PUBLISHER,
-    endpoint: AZURE_SIGNING_ENDPOINT,
-    codeSigningAccountName: AZURE_SIGNING_ACCOUNT,
-    certificateProfileName: AZURE_SIGNING_PROFILE,
-  };
-  config.win.signExts = ['.node'];
-  config.forceCodeSigning = true;
-}
 
 const {
   env: { BUILD_TARGETS },
