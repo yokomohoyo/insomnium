@@ -6,9 +6,10 @@ const BINARY_PREFIX = 'Insomnium.Core';
 // Windows: signed with Azure Artifact Signing when the release workflow passes
 // the account (the windows-signing environment). electron-builder runs
 // Microsoft's TrustedSigning module for every .exe it builds, the installer
-// and its uninstaller included, and for the native modules (node-libcurl's
-// .node): Smart App Control blocks an unsigned one even in a signed app. The
-// Azure login is the workflow's. A build so configured must come out signed.
+// and its uninstaller included, for the native modules (node-libcurl's .node)
+// and for the DLLs, which Electron ships unsigned: Smart App Control blocks an
+// unsigned one even in a signed app. The Azure login is the workflow's. A
+// build so configured must come out signed.
 const {
   AZURE_SIGNING_ENDPOINT,
   AZURE_SIGNING_ACCOUNT,
@@ -25,7 +26,7 @@ const windowsSigning =
         codeSigningAccountName: AZURE_SIGNING_ACCOUNT,
         certificateProfileName: AZURE_SIGNING_PROFILE,
       },
-      signExts: ['.node'],
+      signExts: ['.node', '.dll'],
     }
     : null;
 
