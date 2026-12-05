@@ -3,6 +3,8 @@
 // winning. Only the settings Git over SSH uses are read; Match blocks and
 // Include aren't followed.
 
+import path from 'node:path';
+
 interface HostConfig {
   hostName?: string;
   user?: string;
@@ -59,7 +61,10 @@ export function hostConfig(text: string, host: string, home: string): HostConfig
     } else if (keyword === 'identitiesonly' && config.identitiesOnly === undefined) {
       config.identitiesOnly = /^(yes|true)$/i.test(setting);
     } else if (keyword === 'identityfile') {
-      config.identityFiles.push(setting.replace(/^~(?=$|[\\/])/, home).replace(/%d/g, home).replace(/%h/g, config.hostName || host));
+      // normalized: on Windows "~/.ssh/key" is otherwise C:\Users\me/.ssh/key,
+      // which reads oddly in a message and isn't equal to the same key's
+      // default path (so that key would be tried twice)
+      config.identityFiles.push(path.normalize(setting.replace(/^~(?=$|[\\/])/, home).replace(/%d/g, home).replace(/%h/g, config.hostName || host)));
     }
   }
   return config;

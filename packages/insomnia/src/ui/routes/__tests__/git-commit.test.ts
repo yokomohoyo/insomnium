@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
+import path from 'path';
 import type { ActionFunctionArgs } from 'react-router-dom';
 
 import { globalBeforeEach } from '../../../__jest__/before-each';
@@ -10,8 +11,9 @@ import { NeDBClient } from '../../../sync/git/ne-db-client';
 import { routableFSClient } from '../../../sync/git/routable-fs-client';
 import { commitToGitRepoAction } from '../git-actions';
 
-const WORKSPACE = '.insomnium/Workspace/wrk_1.yml';
-const REQUEST = '.insomnium/Request/req_1.yml';
+// as the list of changes names them: with  on Windows
+const WORKSPACE = path.join('.insomnium', 'Workspace', 'wrk_1.yml');
+const REQUEST = path.join('.insomnium', 'Request', 'req_1.yml');
 
 const commit = (fields: [string, string][]) => {
   const formData = new FormData();
