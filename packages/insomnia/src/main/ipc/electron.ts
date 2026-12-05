@@ -82,13 +82,18 @@ export function registerElectronHandlers() {
       nativeTheme.themeSource = source;
     }
   });
-  ipcMain.handle('showOpenDialog', async (_, options: OpenDialogOptions) => {
-    const { filePaths, canceled } = await dialog.showOpenDialog(options);
+  // Over the window that asked: without a parent the dialog is a window of its
+  // own, which a window manager may open behind the app (seen on KDE, through
+  // the file chooser portal).
+  ipcMain.handle('showOpenDialog', async (event, options: OpenDialogOptions) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const { filePaths, canceled } = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
     return { filePaths, canceled };
   });
 
-  ipcMain.handle('showSaveDialog', async (_, options: SaveDialogOptions) => {
-    const { filePath, canceled } = await dialog.showSaveDialog(options);
+  ipcMain.handle('showSaveDialog', async (event, options: SaveDialogOptions) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const { filePath, canceled } = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
     return { filePath, canceled };
   });
 
