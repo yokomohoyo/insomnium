@@ -29,6 +29,7 @@ finish-args:
   - --socket=ssh-auth
   # the key that encrypts stored credentials lives in the desktop's keyring
   - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.kwalletd5
   - --talk-name=org.kde.kwalletd6
 modules:
   - name: insomnium
