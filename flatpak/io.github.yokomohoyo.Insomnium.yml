@@ -1,0 +1,62 @@
+# Flatpak manifest for Insomnium. It repackages the release tar.gz, as Flathub
+# does for Electron apps, so the sandboxed app is the binary the release built.
+#
+#   flatpak-builder --user --install --force-clean build-dir flatpak/io.github.yokomohoyo.Insomnium.yml
+#   flatpak run io.github.yokomohoyo.Insomnium
+#
+# For a release: the tar.gz's url and sha256 below (SHA256SUMS-ubuntu.txt has
+# the sum), and a <release> in the metainfo file.
+id: io.github.yokomohoyo.Insomnium
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+# zypak, which lets Chromium's sandbox work inside Flatpak's
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+command: insomnium
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Collections kept in a folder or a git repository, client certificates,
+  # request bodies from files and ~/.insomnium/mcp.json are all paths the user
+  # picks or types anywhere under their home directory.
+  - --filesystem=home
+  # git over SSH: the agent, beside the keys in ~/.ssh
+  - --socket=ssh-auth
+  # the key that encrypts stored credentials lives in the desktop's keyring
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.kwalletd6
+modules:
+  - name: insomnium
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/insomnium
+      - tar -xzf insomnium.tar.gz --strip-components=1 -C /app/insomnium
+      # zypak stands in for Chromium's setuid helper
+      - rm -f /app/insomnium/chrome-sandbox
+      - install -Dm755 insomnium.sh /app/bin/insomnium
+      - install -Dm644 io.github.yokomohoyo.Insomnium.desktop -t /app/share/applications
+      - install -Dm644 io.github.yokomohoyo.Insomnium.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 256x256.png /app/share/icons/hicolor/256x256/apps/io.github.yokomohoyo.Insomnium.png
+      - install -Dm644 512x512.png /app/share/icons/hicolor/512x512/apps/io.github.yokomohoyo.Insomnium.png
+    sources:
+      - type: file
+        url: https://github.com/yokomohoyo/insomnium/releases/download/0.15.0/Insomnium.Core-0.15.0.tar.gz
+        sha256: 443e620d19b2ab1cb16429decb8d10866e7171f42b6ceebc64422b51db73b60c
+        dest-filename: insomnium.tar.gz
+        only-arches:
+          - x86_64
+      - type: file
+        path: insomnium.sh
+      - type: file
+        path: io.github.yokomohoyo.Insomnium.desktop
+      - type: file
+        path: io.github.yokomohoyo.Insomnium.metainfo.xml
+      - type: file
+        path: ../packages/insomnia/src/icons/256x256.png
+      - type: file
+        path: ../packages/insomnia/src/icons/512x512.png

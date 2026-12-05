@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.yokomohoyo.Insomnium</id>
+  <name>Insomnium</name>
+  <summary>Local, privacy-focused API client</summary>
+  <developer id="io.github.yokomohoyo">
+    <name>yokomohoyo</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Insomnium is an open-source API client for testing REST, GraphQL, gRPC,
+      WebSockets and server-sent events. It works offline and has no login,
+      tracking or analytics: your collections stay on your machine.
+    </p>
+    <ul>
+      <li>Requests for REST, GraphQL, gRPC, WebSocket, Socket.IO, MQTT, event streams and MCP servers</li>
+      <li>Environments, template tags, and scripts that run before and after a request</li>
+      <li>Tests, a collection runner, load tests and flows of requests</li>
+      <li>Mock servers, and OpenAPI design documents with linting and a preview</li>
+      <li>Collections kept in a folder or a git repository, or shared from a team server on your own network</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.yokomohoyo.Insomnium.desktop</launchable>
+  <url type="homepage">https://github.com/yokomohoyo/insomnium</url>
+  <url type="bugtracker">https://github.com/yokomohoyo/insomnium/issues</url>
+  <url type="help">https://github.com/yokomohoyo/insomnium/blob/main/docs/README.md</url>
+  <url type="vcs-browser">https://github.com/yokomohoyo/insomnium</url>
+  <url type="translate">https://github.com/yokomohoyo/insomnium/blob/main/docs/translating.md</url>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <keywords>
+    <keyword>API</keyword>
+    <keyword>REST</keyword>
+    <keyword>GraphQL</keyword>
+    <keyword>gRPC</keyword>
+    <keyword>HTTP</keyword>
+  </keywords>
+  <branding>
+    <color type="primary" scheme_preference="light">#d7c8f5</color>
+    <color type="primary" scheme_preference="dark">#3b2a66</color>
+  </branding>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A request and its response</caption>
+      <image>https://raw.githubusercontent.com/yokomohoyo/insomnium/0.15.0/screenshots/v0.9.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A GraphQL query, its response and the schema documentation</caption>
+      <image>https://raw.githubusercontent.com/yokomohoyo/insomnium/0.15.0/screenshots/graphql.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A collection run, with each request's latency</caption>
+      <image>https://raw.githubusercontent.com/yokomohoyo/insomnium/0.15.0/screenshots/runner.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A mock server, its routes and the requests it answered</caption>
+      <image>https://raw.githubusercontent.com/yokomohoyo/insomnium/0.15.0/screenshots/mock-server.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.15.0" date="2026-11-29">
+      <url type="details">https://github.com/yokomohoyo/insomnium/releases/tag/0.15.0</url>
+    </release>
+  </releases>
+</component>

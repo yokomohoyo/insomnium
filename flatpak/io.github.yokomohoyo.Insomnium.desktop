@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Insomnium
+Comment=Local, privacy-focused API client
+Exec=insomnium %U
+Icon=io.github.yokomohoyo.Insomnium
+Terminal=false
+StartupWMClass=Insomnium
+Categories=Development;
+Keywords=GraphQL;REST;gRPC;SOAP;openAPI;GitOps;
+MimeType=x-scheme-handler/insomnia;
