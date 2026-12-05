@@ -1,12 +1,15 @@
 import { expect, test } from '@playwright/test';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
-import { bundleType, cwd, executablePath, mainPath, randomDataPath } from '../../playwright/paths';
+import { bundleType, cwd, executablePath, mainPath } from '../../playwright/paths';
 
 test('backs up the data on the first launch of a new version @ci', async ({ playwright }) => {
-  // Data left behind by an older version
-  const dataPath = randomDataPath();
+  // Data left behind by an older version, in a folder only this user can
+  // reach (mkdtemp), not at a name in the shared temp folder that anyone could
+  // have made first
+  const dataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'insomnia-smoke-test-'));
   fs.cpSync(path.join(__dirname, '..', '..', 'fixtures', 'inso-nedb'), dataPath, { recursive: true });
   fs.writeFileSync(path.join(dataPath, 'last-run-version'), '0.0.1');
 
