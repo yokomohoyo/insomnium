@@ -41,8 +41,9 @@ installer `Insomnium.Core-X.Y.Z.exe` and the portable `.exe` for Windows;
 published release from the Windows installer's URL and SHA-256, and uploads
 them as an artifact; it submits nothing. It then installs and uninstalls from
 them with winget on a Windows runner, for this user and for everyone. The
-installer is unsigned, so Windows asks before running what winget downloaded;
-the runner has that prompt switched off, a desktop user answers it:
+runner has SmartScreen's prompt switched off, which an unsigned installer
+(0.15.0 and earlier) would otherwise wait at for ever; signed ones don't need
+it:
 
 ```bash
 gh workflow run winget-manifest.yml --ref main -f tag=X.Y.Z

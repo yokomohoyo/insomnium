@@ -25,7 +25,7 @@ Insomnium has no user login, tracking or analytics: it is a 100% local app. (And
 
 ## Download
 
-Insomnium is available for Mac, Windows, Ubuntu, Debian, CentOS, Fedora and [can be downloaded here](https://github.com/yokomohoyo/insomnium/releases). macOS builds are signed and notarized with the maintainer's Apple Developer ID; Windows builds aren't signed. On Arch Linux, use [this project's pacman repository](#arch-linux-pacman): the `insomnium-bin` AUR package is not maintained by this project and is still on 0.2.3 ([#121](https://github.com/yokomohoyo/insomnium/issues/121)).
+Insomnium is available for Mac, Windows, Ubuntu, Debian, CentOS, Fedora and [can be downloaded here](https://github.com/yokomohoyo/insomnium/releases). macOS builds are signed and notarized with the maintainer's Apple Developer ID; Windows builds after 0.15.0 are signed too (see [Windows installer](#windows-installer)). On Arch Linux, use [this project's pacman repository](#arch-linux-pacman): the `insomnium-bin` AUR package is not maintained by this project and is still on 0.2.3 ([#121](https://github.com/yokomohoyo/insomnium/issues/121)).
 
 ### macOS (Homebrew)
 
@@ -78,7 +78,9 @@ the release's `.deb` repackaged: see
 
 - To install without the wizard, run `Insomnium.Core-<version>.exe /S`. That installs for the current user; add `/allusers` to install for everyone.
 - Versions up to 0.8 came with a different installer. Installing over one of those removes the old copy and its shortcuts. Your collections and settings are kept: they are in `%APPDATA%\Insomnium`, which neither installer nor uninstalling touches.
-- The builds aren't signed, so Windows SmartScreen asks before running the installer: choose **More info**, then **Run anyway**. Each release lists the files' SHA-256 sums in `SHA256SUMS-windows.txt`, and `gh attestation verify <file> --repo yokomohoyo/insomnium` checks that a download was built here.
+- Builds after 0.15.0 are signed through Azure Artifact Signing: the installer, the portable build, the app and every library in it, which is what Smart App Control asks for. The publisher Windows shows is the maintainer, **Phillip Miller**; a file's **Properties > Digital Signatures** tab shows it too. Windows SmartScreen can still ask about a new release until enough people have run it: choose **More info**, check the publisher, then **Run anyway**.
+- 0.15.0 and earlier aren't signed, so SmartScreen always asks, and Smart App Control blocks them.
+- Each release lists the files' SHA-256 sums in `SHA256SUMS-windows.txt`, and `gh attestation verify <file> --repo yokomohoyo/insomnium` checks that a download was built here.
 
 Alternatively, you can build Insomnium from source on your local machine using `npm run app-package`.
 
