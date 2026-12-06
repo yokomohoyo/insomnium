@@ -69,6 +69,8 @@ const config = {
       filter: ['**/*', '!opensource-licenses.txt'],
     },
     './package.json',
+    // left by a source build of the binding, which is copied to lib/binding
+    '!**/node_modules/@getinsomnia/node-libcurl/build',
   ],
   publish: null,
   extraResources: [
