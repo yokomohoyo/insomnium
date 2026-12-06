@@ -47,8 +47,8 @@ modules:
       - install -Dm644 512x512.png /app/share/icons/hicolor/512x512/apps/io.github.yokomohoyo.Insomnium.png
     sources:
       - type: file
-        url: https://github.com/yokomohoyo/insomnium/releases/download/0.15.0/Insomnium.Core-0.15.0.tar.gz
-        sha256: 443e620d19b2ab1cb16429decb8d10866e7171f42b6ceebc64422b51db73b60c
+        url: https://github.com/yokomohoyo/insomnium/releases/download/0.16.0/Insomnium.Core-0.16.0.tar.gz
+        sha256: 751d19d2ca7a22208a05bb912ede6426e3634b1884179b04b6516a5cabb3ec89
         dest-filename: insomnium.tar.gz
         only-arches:
           - x86_64
