@@ -11,13 +11,13 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-export const LIBCURL_VERSION = '5.2.0-insomnium.1';
+export const LIBCURL_VERSION = '5.2.0-insomnium.2';
 // for Electron 45.0, by process.platform-process.arch
 export const LIBCURL_BINARIES: Record<string, string> = {
-  'darwin-arm64': 'c38d82b1d1c77f5f414be152de4a53b23dd293abf1759cbd5553e43b4ecb83b1',
-  'darwin-x64': '16e05e36f6b8195bcb2d583fd4e936dcf2f86d60ff5942587eac9e0df0f446c1',
-  'linux-x64': '739e9fae09b831735a136bdc46983bb92582aada2d12bd96c8f8cd879fa9e304',
-  'win32-x64': 'ee4142ad7ce4c3459b9de390338378500cc2ed9fd4c2e2284ed54fe8ab40be2b',
+  'darwin-arm64': '6e521e1c6f495d34814fe5099f3a8b281390e09ea0d4532b86b4d06dc6013e45',
+  'darwin-x64': 'f1d0af0d87d5a31b1329d68e80c3025cffa92f544317ce196d8c143d71d9d107',
+  'linux-x64': 'f32f12848f925c08bddfe1228e876fc5a8c2c812b1ed90d87a9193c0c8cba1c8',
+  'win32-x64': 'c163a947903561828ce32238d8a7c56f8f3b5ea67a73bd282b7594895102c087',
 };
 
 export const LIBCURL_DIR = path.join(__dirname, '..', 'node_modules', '@getinsomnia', 'node-libcurl');
