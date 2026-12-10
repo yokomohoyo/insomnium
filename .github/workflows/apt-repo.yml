@@ -8,6 +8,9 @@ name: APT Repository
 # latest release only, as pacman repositories do, built from the same PKGBUILD
 # as the AUR package and signed with the same key as the APT index.
 #
+# And a signed dnf/zypper repository under /rpm/<arch>, for Fedora, RHEL and
+# openSUSE: metadata only, pointing at the latest release's .rpm assets.
+#
 # The .deb files themselves are NOT committed to git — they are pulled from
 # GitHub Release assets each run and deployed as a Pages artifact.
 #
@@ -130,7 +133,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install tooling
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends apt-utils gnupg
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends apt-utils gnupg createrepo-c rpm
 
       - name: Import signing key
         env:
@@ -270,6 +273,60 @@ jobs:
           gpg --export "$APT_GPG_KEY_ID" > ../insomnium-archive-keyring.gpg
           echo "published for pacman:"
           ls -l
+
+      # A dnf and zypper repository for Fedora, RHEL and openSUSE, under
+      # /rpm/<arch>. Only its metadata is here: each package's location is its
+      # release asset's address (xml:base), so the .rpm files take none of the
+      # site's size. The metadata, which has each package's SHA-256, is signed
+      # with the key the APT index uses; the packages themselves aren't
+      # signed. It holds the latest release only.
+      - name: Build and sign the RPM repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          mkdir -p "$RUNNER_TEMP/rpm/x86_64" "$RUNNER_TEMP/rpm/aarch64"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.rpm' --dir "$RUNNER_TEMP/rpm/x86_64"
+          for rpm in "$RUNNER_TEMP"/rpm/x86_64/*-arm64.rpm; do
+            [ -e "$rpm" ] && mv "$rpm" "$RUNNER_TEMP/rpm/aarch64/"
+          done
+          if ! ls "$RUNNER_TEMP"/rpm/x86_64/*.rpm > /dev/null 2>&1; then
+            echo "::error::$TAG has no x86_64 .rpm"; exit 1
+          fi
+
+          for arch in x86_64 aarch64; do
+            for rpm in "$RUNNER_TEMP/rpm/$arch"/*.rpm; do
+              [ -e "$rpm" ] || continue
+              got=$(rpm -qp --queryformat '%{ARCH}' "$rpm")
+              if [ "$got" != "$arch" ]; then
+                echo "::error::$(basename "$rpm") is $got, not $arch"; exit 1
+              fi
+            done
+            # a release without an .rpm for an architecture gets an empty repository
+            mkdir -p "_site/rpm/$arch"
+            createrepo_c --baseurl "$URL/" --outputdir "_site/rpm/$arch" "$RUNNER_TEMP/rpm/$arch"
+            gpg --batch --yes --pinentry-mode loopback \
+              --passphrase "$APT_GPG_PASSPHRASE" \
+              --local-user "$APT_GPG_KEY_ID" \
+              --detach-sign --armor --output "_site/rpm/$arch/repodata/repomd.xml.asc" "_site/rpm/$arch/repodata/repomd.xml"
+            gpg --verify "_site/rpm/$arch/repodata/repomd.xml.asc" "_site/rpm/$arch/repodata/repomd.xml"
+          done
+
+          gpg --export --armor "$APT_GPG_KEY_ID" > _site/rpm/insomnium-archive-keyring.asc
+          cat > _site/rpm/insomnium.repo <<'EOF'
+          [insomnium]
+          name=Insomnium
+          baseurl=https://yokomohoyo.github.io/insomnium/rpm/$basearch
+          enabled=1
+          gpgcheck=0
+          repo_gpgcheck=1
+          gpgkey=https://yokomohoyo.github.io/insomnium/rpm/insomnium-archive-keyring.asc
+          EOF
+          echo "published for dnf and zypper ($TAG):"
+          find _site/rpm -type f | sort
 
       - name: Check the payload fits the published-site limit
         run: |
