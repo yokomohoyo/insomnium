@@ -274,6 +274,31 @@ jobs:
           AZURE_SIGNING_PROFILE: ${{ !inputs.dry_run && vars.AZURE_SIGNING_PROFILE || '' }}
           AZURE_SIGNING_PUBLISHER: ${{ !inputs.dry_run && vars.AZURE_SIGNING_PUBLISHER || '' }}
 
+      # no test runs the arm64 build: check that the app, its network library
+      # and the packages are arm64 ones, and that the app starts and stays up
+      - name: Check the arm64 build (Linux arm64)
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: |
+          set -euo pipefail
+          cd packages/insomnia/dist
+          app=linux-arm64-unpacked
+          file "$app/insomnium" | grep 'ARM aarch64'
+          file "$(find "$app" -name node_libcurl.node)" | grep 'ARM aarch64'
+          [ "$(dpkg-deb -f Insomnium.Core-*-arm64.deb Architecture)" = arm64 ]
+          [ "$(rpm -qp --queryformat '%{ARCH}' Insomnium.Core-*-arm64.rpm)" = aarch64 ]
+
+          sudo apt-get install --yes --no-install-recommends xvfb
+          log="$RUNNER_TEMP/insomnium-start.log"
+          xvfb-run -a "$app/insomnium" --no-sandbox --user-data-dir="$RUNNER_TEMP/insomnium-data" > "$log" 2>&1 &
+          sleep 30
+          if ! pgrep -f "$app/insomnium" > /dev/null; then
+            cat "$log"
+            echo "::error::The arm64 app didn't stay running"
+            exit 1
+          fi
+          pkill -f "$app/insomnium" || true
+          cat "$log"
+
       # every executable, native module and DLL must be signed and timestamped
       - name: Verify signatures (Windows)
         if: matrix.os == 'windows-latest' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != ''
