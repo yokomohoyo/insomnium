@@ -43,7 +43,7 @@
   },
   "dependencies": {
     "@apidevtools/swagger-parser": "10.1.0",
-    "@getinsomnia/node-libcurl": "https://github.com/yokomohoyo/node-libcurl/releases/download/v5.2.0-insomnium.4/node-libcurl-5.2.0-insomnium.4.tgz",
+    "@getinsomnia/node-libcurl": "https://github.com/yokomohoyo/node-libcurl/releases/download/v5.2.0-insomnium.5/node-libcurl-5.2.0-insomnium.5.tgz",
     "@grpc/grpc-js": "^1.14.5",
     "@grpc/proto-loader": "^0.7.7",
     "@modelcontextprotocol/sdk": "^1.32.1",

@@ -74,6 +74,9 @@ APT_KEYRING_SOURCE='/opt/${sanitizedProductName}/resources/insomnium-archive-key
 APT_KEYRING_TARGET='/usr/share/keyrings/insomnium-archive-keyring.gpg'
 APT_SOURCE_FILE='/etc/apt/sources.list.d/insomnium.list'
 APT_SOURCE_URL='https://yokomohoyo.github.io/insomnium/apt'
+# the repository has amd64 and arm64; name this machine's, so apt doesn't ask
+# it for a foreign architecture (i386) it doesn't carry
+APT_ARCH=$(dpkg --print-architecture 2>/dev/null || echo amd64)
 
 # Respect the opt-out used by Chrome/VS Code so unattended images can skip this.
 if [ "${INSOMNIUM_SKIP_APT_SOURCE:-0}" != "1" ] && [ -f "$APT_KEYRING_SOURCE" ] && [ -d /etc/apt/sources.list.d ]; then
@@ -85,7 +88,7 @@ if [ "${INSOMNIUM_SKIP_APT_SOURCE:-0}" != "1" ] && [ -f "$APT_KEYRING_SOURCE" ] 
     cat > "$APT_SOURCE_FILE" <<EOF
 # This file was added by the insomnium package.
 # Remove or comment the line below to stop receiving Insomnium updates via apt.
-deb [arch=amd64 signed-by=$APT_KEYRING_TARGET] $APT_SOURCE_URL stable main
+deb [arch=$APT_ARCH signed-by=$APT_KEYRING_TARGET] $APT_SOURCE_URL stable main
 EOF
     chmod 0644 "$APT_SOURCE_FILE" || true
   fi

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks a release's assets (a draft's too): a SHA256SUMS-<os>.txt for macOS,
-# Ubuntu and Windows, every other asset listed in one of them with the digest
+# Ubuntu (x64 and arm64) and Windows, every other asset listed in one of them with the digest
 # GitHub has for it, and a build provenance attestation for each.
 #   check-release-assets.sh <tag>      (GH_TOKEN, GITHUB_REPOSITORY set)
 set -euo pipefail
@@ -16,7 +16,7 @@ assets=$(jq -c '[.assets[] | {id, name, digest}]' <<<"$release")
 
 fail=0
 listed=()
-for os in macos ubuntu windows; do
+for os in macos ubuntu ubuntu-arm64 windows; do
   sums=SHA256SUMS-$os.txt
   id=$(jq -r --arg n "$sums" '.[] | select(.name == $n) | .id' <<<"$assets")
   if [ -z "$id" ]; then

@@ -109,11 +109,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # sums: the <os> of this build's SHA256SUMS-<os>.txt
           - os: macos-latest
             environment: apple-signing
+            sums: macos
           - os: windows-latest
             environment: windows-signing
+            sums: windows
           - os: ubuntu-latest
+            sums: ubuntu
+          # Linux arm64, built on an arm64 runner: its files are named
+          # Insomnium.Core-<version>-arm64.<ext> (electron-builder.config.js).
+          # No snap from here
+          - os: ubuntu-24.04-arm
+            sums: ubuntu-arm64
 
     steps:
       - name: Checkout the draft's commit
@@ -240,6 +249,16 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+      # electron-builder's own fpm, which makes the .deb and the .rpm, is an
+      # x86 build: on arm64 it uses the system's, and rpmbuild for the .rpm
+      - name: Install fpm (Linux arm64)
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ruby ruby-dev build-essential rpm
+          sudo gem install fpm --no-document
+          fpm --version
+
       - name: Package app (Windows / Linux)
         if: matrix.os != 'macos-latest'
         shell: bash
@@ -248,11 +267,37 @@ jobs:
         timeout-minutes: 45
         env:
           NODE_OPTIONS: "--max_old_space_size=6144"
+          USE_SYSTEM_FPM: ${{ matrix.os == 'ubuntu-24.04-arm' && 'true' || '' }}
           # empty on a dry run and outside windows-signing: an unsigned build
           AZURE_SIGNING_ENDPOINT: ${{ !inputs.dry_run && vars.AZURE_SIGNING_ENDPOINT || '' }}
           AZURE_SIGNING_ACCOUNT: ${{ !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT || '' }}
           AZURE_SIGNING_PROFILE: ${{ !inputs.dry_run && vars.AZURE_SIGNING_PROFILE || '' }}
           AZURE_SIGNING_PUBLISHER: ${{ !inputs.dry_run && vars.AZURE_SIGNING_PUBLISHER || '' }}
+
+      # no test runs the arm64 build: check that the app, its network library
+      # and the packages are arm64 ones, and that the app starts and stays up
+      - name: Check the arm64 build (Linux arm64)
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: |
+          set -euo pipefail
+          cd packages/insomnia/dist
+          app=linux-arm64-unpacked
+          file "$app/insomnium" | grep 'ARM aarch64'
+          file "$(find "$app" -name node_libcurl.node)" | grep 'ARM aarch64'
+          [ "$(dpkg-deb -f Insomnium.Core-*-arm64.deb Architecture)" = arm64 ]
+          [ "$(rpm -qp --queryformat '%{ARCH}' Insomnium.Core-*-arm64.rpm)" = aarch64 ]
+
+          sudo apt-get install --yes --no-install-recommends xvfb
+          log="$RUNNER_TEMP/insomnium-start.log"
+          xvfb-run -a "$app/insomnium" --no-sandbox --user-data-dir="$RUNNER_TEMP/insomnium-data" > "$log" 2>&1 &
+          sleep 30
+          if ! pgrep -f "$app/insomnium" > /dev/null; then
+            cat "$log"
+            echo "::error::The arm64 app didn't stay running"
+            exit 1
+          fi
+          pkill -f "$app/insomnium" || true
+          cat "$log"
 
       # every executable, native module and DLL must be signed and timestamped
       - name: Verify signatures (Windows)
@@ -320,6 +365,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.resolve.outputs.tag }}
           OS: ${{ matrix.os }}
+          SUMS: ${{ matrix.sums }}
         shell: bash
         run: |
           set -euo pipefail
@@ -339,7 +385,7 @@ jobs:
             exit 0
           fi
           # their SHA-256 sums, by name, one file for each OS's
-          sums="$RUNNER_TEMP/SHA256SUMS-${OS%-latest}.txt"
+          sums="$RUNNER_TEMP/SHA256SUMS-$SUMS.txt"
           for f in "${files[@]}"; do
             if command -v sha256sum >/dev/null; then sum=$(sha256sum "$f"); else sum=$(shasum -a 256 "$f"); fi
             echo "${sum%% *}  $(basename "$f")"

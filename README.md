@@ -43,12 +43,13 @@ Homebrew won't load casks from a third-party tap until you trust it, so the inst
 curl -fsSL https://yokomohoyo.github.io/insomnium/apt/insomnium-archive-keyring.gpg \
   | sudo tee /usr/share/keyrings/insomnium-archive-keyring.gpg > /dev/null
 
-echo "deb [arch=amd64 signed-by=/usr/share/keyrings/insomnium-archive-keyring.gpg] https://yokomohoyo.github.io/insomnium/apt stable main" \
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/insomnium-archive-keyring.gpg] https://yokomohoyo.github.io/insomnium/apt stable main" \
   | sudo tee /etc/apt/sources.list.d/insomnium.list
 
 sudo apt update && sudo apt install insomnium
 ```
 
+The repository has packages for x64 (amd64) and arm64.
 Updates then arrive through `apt upgrade` like any other package. Installing the
 `.deb` directly also registers this repository, so a downloaded `.deb` stays up
 to date too — see [docs/apt-repository.md](docs/apt-repository.md) for details
