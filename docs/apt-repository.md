@@ -156,6 +156,25 @@ database (`<file>.sig`), and serves the public key at
 It holds the latest release only, as pacman repositories do. The README has
 the lines a user adds.
 
+### The RPM repository
+
+The same `publish` job builds a dnf and zypper repository for Fedora, RHEL and
+openSUSE, served from `/rpm/x86_64` and `/rpm/aarch64`, with the file users add
+at `/rpm/insomnium.repo`.
+
+Only the repository's metadata is on the site. `createrepo_c --baseurl` gives
+each package the address of its release asset as its location, so dnf
+downloads the `.rpm` from the GitHub release and the site's size doesn't
+change. It holds the latest release only; a release with no `.rpm` for an
+architecture gets an empty repository for it.
+
+The metadata (`repodata/repomd.xml`) is signed with the key the APT index
+uses, as `repomd.xml.asc`, and the public key is at
+`/rpm/insomnium-archive-keyring.asc`. The `.repo` file sets
+`repo_gpgcheck=1` and `gpgcheck=0`: the packages themselves aren't signed,
+since the release build that makes them doesn't have the key, but the signed
+metadata carries each package's SHA-256, which dnf checks on download.
+
 ---
 
 ## Installing from the repository

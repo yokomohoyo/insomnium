@@ -55,6 +55,21 @@ Updates then arrive through `apt upgrade` like any other package. Installing the
 to date too — see [docs/apt-repository.md](docs/apt-repository.md) for details
 and how to opt out.
 
+### Fedora / RHEL / openSUSE (dnf, zypper)
+
+```sh
+curl -fsSL https://yokomohoyo.github.io/insomnium/rpm/insomnium.repo \
+  | sudo tee /etc/yum.repos.d/insomnium.repo
+
+sudo dnf install insomnium
+```
+
+On openSUSE: `sudo zypper addrepo https://yokomohoyo.github.io/insomnium/rpm/insomnium.repo`,
+then `sudo zypper install insomnium`. The repository has packages for x64 and
+arm64, and updates then arrive with `dnf upgrade` or `zypper update`. Its
+index is signed with the key the APT repository uses, and the package is the
+release's `.rpm`: see [docs/apt-repository.md](docs/apt-repository.md#rpm-repository).
+
 ### Arch Linux (pacman)
 
 ```sh
