@@ -123,6 +123,11 @@ jobs:
           # No snap from here
           - os: ubuntu-24.04-arm
             sums: ubuntu-arm64
+          # Windows arm64, built and signed on an arm64 runner:
+          # Insomnium.Core-<version>-arm64.exe and ...-arm64-portable.exe
+          - os: windows-11-arm
+            environment: windows-signing
+            sums: windows-arm64
 
     steps:
       - name: Checkout the draft's commit
@@ -242,7 +247,7 @@ jobs:
       # Signing is on once the environment has the account (AZURE_SIGNING_*);
       # until then Windows builds stay unsigned, as before
       - name: Azure login for code signing (Windows)
-        if: matrix.os == 'windows-latest' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != ''
+        if: startsWith(matrix.os, 'windows') && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != ''
         uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
@@ -301,11 +306,13 @@ jobs:
 
       # every executable, native module and DLL must be signed and timestamped
       - name: Verify signatures (Windows)
-        if: matrix.os == 'windows-latest' && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != ''
+        if: startsWith(matrix.os, 'windows') && !inputs.dry_run && vars.AZURE_SIGNING_ACCOUNT != ''
         shell: pwsh
         run: |
           $dist = 'packages/insomnia/dist'
-          $required = @(Get-ChildItem "$dist/*.exe") + @(Get-ChildItem "$dist/win-unpacked" -Recurse -Include *.exe, *.node, *.dll)
+          # win-unpacked, or win-arm64-unpacked on the arm64 runner
+          $unpacked = (Get-ChildItem $dist -Directory -Filter 'win-*unpacked' | Select-Object -First 1).FullName
+          $required = @(Get-ChildItem "$dist/*.exe") + @(Get-ChildItem $unpacked -Recurse -Include *.exe, *.node, *.dll)
           $unsigned = 0
           foreach ($file in $required) {
             $signature = Get-AuthenticodeSignature $file.FullName
@@ -313,6 +320,30 @@ jobs:
             if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) { $unsigned++ }
           }
           if ($required.Count -eq 0 -or $unsigned -gt 0) { throw "$unsigned of $($required.Count) executables, native modules and DLLs aren't signed and timestamped" }
+
+      # no test runs the arm64 build: check that the app and its network
+      # library are arm64 ones, then install it silently, start it, send a
+      # request from it and uninstall it (test-windows-installer.ps1)
+      - name: Check the arm64 build (Windows arm64)
+        if: matrix.os == 'windows-11-arm'
+        shell: pwsh
+        run: |
+          $dist = 'packages/insomnia/dist'
+          function Get-Machine([string] $file) {
+            $bytes = [IO.File]::ReadAllBytes($file)
+            $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+            '0x{0:x4}' -f [BitConverter]::ToUInt16($bytes, $pe + 4)
+          }
+          $app = Join-Path $dist 'win-arm64-unpacked/Insomnium.exe'
+          $lib = (Get-ChildItem (Join-Path $dist 'win-arm64-unpacked') -Recurse -Filter node_libcurl.node | Select-Object -First 1).FullName
+          foreach ($file in $app, $lib) {
+            $machine = Get-Machine $file
+            Write-Host "$machine  $file"
+            # IMAGE_FILE_MACHINE_ARM64
+            if ($machine -ne '0xaa64') { throw "$file is not an arm64 binary" }
+          }
+          $installer = Get-ChildItem $dist -Filter 'Insomnium.Core-*-arm64.exe' | Where-Object { $_.Name -notlike '*portable*' } | Select-Object -First 1
+          .github/scripts/test-windows-installer.ps1 -Installer $installer.FullName -Kind nsis
 
       # A separate pass, after the other Linux targets: the snap target deletes
       # chrome-sandbox from linux-unpacked (see electron-builder.config.js).
