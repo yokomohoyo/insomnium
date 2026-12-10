@@ -66,6 +66,9 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.16.1" date="2026-12-09">
+      <url type="details">https://github.com/yokomohoyo/insomnium/releases/tag/0.16.1</url>
+    </release>
     <release version="0.16.0" date="2026-12-06">
       <url type="details">https://github.com/yokomohoyo/insomnium/releases/tag/0.16.0</url>
     </release>
