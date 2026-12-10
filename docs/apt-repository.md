@@ -96,8 +96,10 @@ The workflow triggers on `workflow_run` once **Release On Publish** completes
 successfully, so the `.deb` assets are already uploaded by the time it starts.
 It:
 
-1. Downloads `.deb` assets from the most recent releases (default 4 — see below)
-2. Builds `dists/stable/main/binary-amd64/Packages` with `apt-ftparchive`
+1. Downloads `.deb` assets from the most recent releases (default 2 — see below)
+2. Builds `dists/stable/main/binary-amd64/Packages` and
+   `binary-arm64/Packages` with `apt-ftparchive`, each from its own
+   architecture's `.deb` files
 3. Generates and GPG-signs `Release`, producing `InRelease` and `Release.gpg`
 4. Verifies both signatures, that every file `Release` lists matches its
    recorded hash, and that the index actually lists `insomnium`
@@ -129,8 +131,8 @@ branch-based deploy (`gh-pages`) has to push each `.deb` through git, and every
 one of them is over 100 MB — unfixable by pruning, since a single package
 already exceeds it.
 
-The site limit still applies to the artifact, so the workflow keeps the **4 most
-recent** releases with a `.deb` (≈520 MB), plus the one pacman package
+The site limit still applies to the artifact, so the workflow keeps the **2 most
+recent** releases with a `.deb`, for amd64 and arm64 (≈540 MB), plus the one pacman package
 (≈155 MB), and rebuilds the whole tree each run.
 A guard step fails the build above 900 MB and warns above 700 MB, so raising
 `keep` surfaces the problem before deploy time rather than after. If you need
@@ -165,7 +167,7 @@ automatically. For a fresh install without downloading a `.deb` first:
 curl -fsSL https://yokomohoyo.github.io/insomnium/apt/insomnium-archive-keyring.gpg \
   | sudo tee /usr/share/keyrings/insomnium-archive-keyring.gpg > /dev/null
 
-echo "deb [arch=amd64 signed-by=/usr/share/keyrings/insomnium-archive-keyring.gpg] https://yokomohoyo.github.io/insomnium/apt stable main" \
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/insomnium-archive-keyring.gpg] https://yokomohoyo.github.io/insomnium/apt stable main" \
   | sudo tee /etc/apt/sources.list.d/insomnium.list
 
 sudo apt update && sudo apt install insomnium
