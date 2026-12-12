@@ -56,6 +56,28 @@ jobs:
           sha=$(tr '[:lower:]' '[:upper:]' <<<"${digest#sha256:}")
           date=$(jq -r '.published_at[0:10]' <<<"$release")
 
+          # the arm64 installer, on releases that have one
+          arm_asset="Insomnium.Core-$TAG-arm64.exe"
+          arm_digest=$(jq -r --arg n "$arm_asset" '.assets[] | select(.name == $n) | .digest // ""' <<<"$release")
+          arm_installers=""
+          if [[ "$arm_digest" == sha256:* ]]; then
+            arm_url=$(jq -r --arg n "$arm_asset" '.assets[] | select(.name == $n) | .browser_download_url' <<<"$release")
+            arm_sha=$(tr '[:lower:]' '[:upper:]' <<<"${arm_digest#sha256:}")
+            arm_installers="- Architecture: arm64
+            Scope: user
+            InstallerUrl: $arm_url
+            InstallerSha256: $arm_sha
+            InstallerSwitches:
+              Custom: /currentuser
+          - Architecture: arm64
+            Scope: machine
+            InstallerUrl: $arm_url
+            InstallerSha256: $arm_sha
+            InstallerSwitches:
+              Custom: /allusers
+            ElevationRequirement: elevationRequired"
+          fi
+
           # manifests/<first letter>/<publisher>/<package>/<version>/
           id=$PACKAGE_IDENTIFIER
           dir="manifests/$(tr '[:upper:]' '[:lower:]' <<<"${id:0:1}")/${id%%.*}/${id#*.}/$TAG"
@@ -99,6 +121,7 @@ jobs:
             InstallerSwitches:
               Custom: /allusers
             ElevationRequirement: elevationRequired
+          $arm_installers
           ManifestType: installer
           ManifestVersion: $MANIFEST_VERSION
           EOF

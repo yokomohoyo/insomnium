@@ -90,7 +90,7 @@ the release's `.deb` repackaged: see
 
 ### Windows installer
 
-`Insomnium.Core-<version>.exe` is a setup wizard. It installs for you alone, which needs no administrator rights, or for everyone on the computer, and lets you choose the folder. `Insomnium.Core-<version>-portable.exe` runs without installing anything.
+`Insomnium.Core-<version>.exe` is a setup wizard. It installs for you alone, which needs no administrator rights, or for everyone on the computer, and lets you choose the folder. `Insomnium.Core-<version>-portable.exe` runs without installing anything. On Windows on Arm, take the `-arm64` ones: `Insomnium.Core-<version>-arm64.exe` and `Insomnium.Core-<version>-arm64-portable.exe`.
 
 - To install without the wizard, run `Insomnium.Core-<version>.exe /S`. That installs for the current user; add `/allusers` to install for everyone.
 - Versions up to 0.8 came with a different installer. Installing over one of those removes the old copy and its shortcuts. Your collections and settings are kept: they are in `%APPDATA%\Insomnium`, which neither installer nor uninstalling touches.

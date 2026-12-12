@@ -32,12 +32,13 @@ Publishing starts **Release On Publish**, which checks the assets again, and the
 **Server Image** workflow. The **APT Repository**, **Bump Homebrew Cask**, **AUR
 Package** and **npm Packages** workflows run after Release On Publish passes.
 
-A release has 17 assets: thirteen builds (`.dmg` and `.zip` for macOS; the
-installer `Insomnium.Core-X.Y.Z.exe` and the portable `.exe` for Windows;
-`.AppImage`, `.deb`, `.rpm`, `.snap` and `.tar.gz` for Linux x64; and
+A release has 20 assets: fifteen builds (`.dmg` and `.zip` for macOS; the
+installer `Insomnium.Core-X.Y.Z.exe` and the portable `.exe` for Windows x64,
+and `Insomnium.Core-X.Y.Z-arm64.exe` and `-arm64-portable.exe` for Windows
+arm64; `.AppImage`, `.deb`, `.rpm`, `.snap` and `.tar.gz` for Linux x64; and
 `Insomnium.Core-X.Y.Z-arm64` `.AppImage`, `.deb`, `.rpm` and `.tar.gz` for
 Linux arm64) and a `SHA256SUMS-<os>.txt` for each of `macos`, `windows`,
-`ubuntu` and `ubuntu-arm64`.
+`windows-arm64`, `ubuntu` and `ubuntu-arm64`.
 
 **winget.** The **winget Manifest** workflow writes the manifest files for a
 published release from the Windows installer's URL and SHA-256, and uploads

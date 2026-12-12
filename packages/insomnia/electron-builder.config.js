@@ -1,9 +1,10 @@
 const BINARY_PREFIX = 'Insomnium.Core';
 
-// Linux builds are made on the architecture they're for. The x64 ones keep
-// the names that download links, the APT pool and the AUR package know; an
-// arm64 one says so: Insomnium.Core-<version>-arm64.deb.
-const LINUX_ARCH_SUFFIX = process.arch === 'arm64' ? '-arm64' : '';
+// Linux and Windows builds are made on the architecture they're for. The x64
+// ones keep the names that download links, the APT pool, the AUR package and
+// winget know; an arm64 one says so: Insomnium.Core-<version>-arm64.deb,
+// Insomnium.Core-<version>-arm64.exe. (macOS builds are arm64 only.)
+const ARCH_SUFFIX = process.arch === 'arm64' ? '-arm64' : '';
 
 // NOTE: USE_HARD_LINKS
 // https://github.com/electron-userland/electron-builder/issues/4594#issuecomment-574653870
@@ -167,7 +168,7 @@ const config = {
   // installs silently, for this user unless `/ALLUSERS` is given.
   nsis: {
     // the name the Squirrel installer had, so download links keep working
-    artifactName: `${BINARY_PREFIX}-\${version}.\${ext}`,
+    artifactName: `${BINARY_PREFIX}-\${version}${ARCH_SUFFIX}.\${ext}`,
     oneClick: false,
     perMachine: false,
     allowToChangeInstallationDirectory: true,
@@ -185,10 +186,10 @@ const config = {
     uninstallerSidebar: 'packaging/windows/installerSidebar.bmp',
   },
   portable: {
-    artifactName: `${BINARY_PREFIX}-\${version}-portable.\${ext}`,
+    artifactName: `${BINARY_PREFIX}-\${version}${ARCH_SUFFIX}-portable.\${ext}`,
   },
   linux: {
-    artifactName: `${BINARY_PREFIX}-\${version}${LINUX_ARCH_SUFFIX}.\${ext}`,
+    artifactName: `${BINARY_PREFIX}-\${version}${ARCH_SUFFIX}.\${ext}`,
     icon: 'src/icons',
     executableName: 'insomnium',
     synopsis: 'The Collaborative API Client and Design Tool',
