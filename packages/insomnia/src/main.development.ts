@@ -3,7 +3,6 @@
 
 import electron, { app, ipcMain, nativeTheme, session, BrowserWindow } from 'electron';
 import contextMenu from 'electron-context-menu';
-import installExtension, { REACT_DEVELOPER_TOOLS } from 'electron-devtools-installer';
 import path from 'path';
 
 import { userDataFolder } from '../config/config.json';
@@ -156,8 +155,11 @@ app.on('ready', async () => {
   };
   disableSpellcheckerDownload();
 
-  if (isDevelopment()) {
+  // Checked against process.env.NODE_ENV, which the build replaces, so a
+  // production bundle leaves the installer (a dev dependency) out entirely
+  if (process.env.NODE_ENV === 'development' && isDevelopment()) {
     try {
+      const { default: installExtension, REACT_DEVELOPER_TOOLS } = await import('electron-devtools-installer');
       const extensions = [REACT_DEVELOPER_TOOLS];
       const extensionsPlural = extensions.length > 0 ? 's' : '';
       const names = await Promise.all(extensions.map(extension => installExtension(extension)));

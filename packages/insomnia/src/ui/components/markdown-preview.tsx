@@ -1,5 +1,4 @@
 import classnames from 'classnames';
-import highlight from 'highlight.js/lib/common';
 import React, { type FC, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { markdownToHTML } from '../../common/markdown-to-html';
@@ -42,10 +41,14 @@ export const MarkdownPreview: FC<Props> = ({ markdown, className, heading }) => 
     if (!divRef.current) {
       return;
     }
-    for (const block of divRef.current.querySelectorAll('pre > code')) {
-      if (block instanceof HTMLElement) {
-        highlight.highlightElement(block);
-      }
+    // highlight.js is loaded only for the notes that have code in them,
+    // not with the window's first script
+    const blocks = [...divRef.current.querySelectorAll('pre > code')].filter((block): block is HTMLElement => block instanceof HTMLElement);
+    if (blocks.length) {
+      import('highlight.js/lib/common').then(({ default: highlight }) => {
+        // a block replaced by a newer render is no longer in the page
+        blocks.filter(block => block.isConnected).forEach(block => highlight.highlightElement(block));
+      });
     }
     for (const a of divRef.current.querySelectorAll('a')) {
       a.title = `Open ${a.getAttribute('href')} in browser`;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { shouldIndentWithTabs } from '../code-editor';
+import { shouldIndentWithTabs } from '../code-editor-impl';
 
 describe('shouldIndentWithTabs()', () => {
   it('should return false if mode contains yaml', () => {
