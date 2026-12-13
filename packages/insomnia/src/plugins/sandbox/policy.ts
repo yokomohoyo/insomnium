@@ -97,7 +97,7 @@ const MAX_ENTRIES = 100;
 const NAME = /^[A-Za-z_$][\w$]*$/;
 const THEME_NAME = /^[\w-]{1,100}$/;
 // CSS that fetches, or hides what it is behind escapes
-const UNSAFE_CSS = /url\s*\(|@import|image-set|image\s*\(|\\|expression\s*\(|src\s*:/i;
+const UNSAFE_CSS = /url\s*\(|@import|image-set|image\s*\(|\\|expression\s*\(|src\s*[:(]/i;
 
 const count = (value: unknown) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_ENTRIES;
 const list = (value: unknown) => Array.isArray(value) && value.length <= MAX_ENTRIES;
