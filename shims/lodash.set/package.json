@@ -1,0 +1,11 @@
+{
+  "name": "lodash.set",
+  "version": "4.3.2-insomnium.0",
+  "private": true,
+  "description": "Stands in for the unmaintained lodash.set (prototype pollution, no fixed release) by re-exporting set from the patched lodash. Wired in through the root package.json overrides.",
+  "license": "MIT",
+  "main": "index.js",
+  "dependencies": {
+    "lodash": "^4.18.1"
+  }
+}

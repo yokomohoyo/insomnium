@@ -7,6 +7,7 @@ import YAML from 'yaml';
 
 import { globalBeforeEach } from '../../../__jest__/before-each';
 import { type GitRemote, hasGitHttpBackend, startGitServer } from '../../../__jest__/git-server';
+import { writeRawTree } from '../../../__jest__/raw-git-tree';
 import * as models from '../../../models';
 import { DEFAULT_PROJECT_ID } from '../../../models/project';
 import GitVCS, { GIT_CLONE_DIR, GIT_INSOMNIA_DIR, GIT_INTERNAL_DIR, GitConflictsError, GitLocalChangesError } from '../git-vcs';
@@ -212,11 +213,9 @@ const head = () => git.resolveRef({ ...GitVCS._baseOpts, ref: 'HEAD' });
     it("throws, keeping nothing, when the stash can't be read back", async () => {
       await rename('req_1', 'list all pets');
       // tree entries isomorphic-git won't read back
-      const writeTree = git.writeTree;
-      jest.spyOn(git, 'writeTree').mockImplementation(args => writeTree({
-        ...args,
-        tree: args.tree.map(entry => (entry.type === 'blob' ? { ...entry, path: `x\\${entry.path}` } : entry)),
-      }));
+      jest.spyOn(git, 'writeTree').mockImplementation(args => writeRawTree(args,
+        args.tree.map(entry => (entry.type === 'blob' ? { ...entry, path: `x\\${entry.path}` } : entry)),
+      ));
 
       await expect(GitVCS.stash([file({ _id: 'req_1' })], '')).rejects.toThrow("The changes couldn't be stashed");
       expect(await GitVCS.listStashes()).toEqual([]);
@@ -228,7 +227,7 @@ const head = () => git.resolveRef({ ...GitVCS._baseOpts, ref: 'HEAD' });
       const id = await GitVCS.stash([file({ _id: 'req_1' })], 'readable');
       // as one made from a Windows path was
       const blob = await git.writeBlob({ ...GitVCS._baseOpts, blob: Buffer.from('name: list all pets\n') });
-      const tree = await git.writeTree({ ...GitVCS._baseOpts, tree: [{ mode: '100644', path: '.insomnium\\Request\\req_1.yml', oid: blob, type: 'blob' }] });
+      const tree = await writeRawTree(GitVCS._baseOpts, [{ mode: '100644', path: '.insomnium\\Request\\req_1.yml', oid: blob }]);
       const when = { name: 'Ana', email: 'ana@example.com', timestamp: 1, timezoneOffset: 0 };
       const broken = await git.writeCommit({ ...GitVCS._baseOpts, commit: { message: 'broken\n', tree, parent: [await head()], author: when, committer: when } });
       await git.writeRef({ ...GitVCS._baseOpts, ref: 'refs/insomnium/stash/1', value: broken });

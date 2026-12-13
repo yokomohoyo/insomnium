@@ -58,6 +58,7 @@
     "jest": "^28.1.0",
     "markdownlint-cli2": "0.24.0",
     "lint-staged": "^17.6.0",
+    "lodash.set": "file:shims/lodash.set",
     "ts-jest": "^28.0.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.72.2"
@@ -87,6 +88,7 @@
     "minimatch@^10.0.0": "^11.0.10",
     "re2js": "2.9.1",
     "katex": "^0.18.2",
-    "cross-spawn": "^7.1.1"
+    "cross-spawn": "^7.1.1",
+    "lodash.set": "$lodash.set"
   }
 }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { describe, expect, it } from '@jest/globals';
 import * as git from 'isomorphic-git';
 
+import { writeRawTree } from '../../../__jest__/raw-git-tree';
 import { fsClient } from '../fs-client';
 import GitVCS, { GIT_CLONE_DIR, GIT_INSOMNIA_DIR, GIT_INTERNAL_DIR } from '../git-vcs';
 import { MemClient } from '../mem-client';
@@ -124,10 +125,12 @@ describe('a pulled commit on disk', () => {
     return { root, baseDir, opts: { fs: routed, dir: GIT_CLONE_DIR, gitdir: GIT_INTERNAL_DIR } };
   };
   const blob = (opts: any, text: string) => git.writeBlob({ ...opts, blob: Buffer.from(text) });
-  const pull = async (opts: any, entries: (prev: string) => Promise<any[]>) => {
+  // entries gives the incoming tree's entries, or the oid of a tree it wrote itself
+  const pull = async (opts: any, entries: (prev: string) => Promise<any[] | string>) => {
     await git.init({ ...opts, defaultBranch: 'main' });
     const first = await git.commit({ ...opts, message: 'one', author, tree: await git.writeTree({ ...opts, tree: [] }) });
-    const tree = await git.writeTree({ ...opts, tree: await entries(first) });
+    const made = await entries(first);
+    const tree = typeof made === 'string' ? made : await git.writeTree({ ...opts, tree: made });
     const incoming = await git.writeCommit({ ...opts, commit: { message: 'incoming\n', tree, parent: [first], author, committer: author } });
     await git.writeRef({ ...opts, ref: 'refs/heads/incoming', value: incoming });
     await git.merge({ ...opts, ours: 'main', theirs: 'incoming', author });
@@ -140,11 +143,11 @@ describe('a pulled commit on disk', () => {
       // ../git/config is the real git config; ../../escaped.txt is outside the repo folder
       const config = await git.writeTree({ ...opts, tree: [{ mode: '100644', path: 'config', oid: await blob(opts, PLANTED_CONFIG), type: 'blob' }] });
       const escape = await git.writeTree({ ...opts, tree: [{ mode: '100644', path: 'escaped.txt', oid: await blob(opts, 'pwned'), type: 'blob' }] });
-      const up = await git.writeTree({ ...opts, tree: [
-        { mode: '040000', path: '..', oid: escape, type: 'tree' },
-        { mode: '040000', path: 'git', oid: config, type: 'tree' },
-      ] });
-      return [{ mode: '040000', path: '..', oid: up, type: 'tree' }];
+      const up = await writeRawTree(opts, [
+        { mode: '040000', path: '..', oid: escape },
+        { mode: '040000', path: 'git', oid: config },
+      ]);
+      return writeRawTree(opts, [{ mode: '040000', path: '..', oid: up }]);
     });
     expect(await git.getConfig({ ...opts, path: 'remote.origin.pushurl' })).toBeUndefined();
     expect(fs.existsSync(path.join(root, 'escaped.txt'))).toBe(false);
