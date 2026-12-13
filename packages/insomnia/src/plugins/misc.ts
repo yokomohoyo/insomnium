@@ -434,7 +434,8 @@ export async function setTheme(themeName: string, followSystem = false) {
       themeCSS += '\n\n' + rawCss;
     }
 
-    s.innerHTML = themeCSS;
+    // text, never markup: a theme's CSS can't add elements to the page
+    s.textContent = themeCSS;
   }
 }
 

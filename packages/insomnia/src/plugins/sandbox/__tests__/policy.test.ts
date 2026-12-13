@@ -105,6 +105,18 @@ describe("a sandbox's manifest", () => {
     expect(safeTheme({ ...theme, name: 'x"] * { color: red } [x="' }, 'p')).toEqual([]);
     expect(safeTheme({ ...theme, theme: { ...theme.theme, rawCss: 'input[value^="a"] { background: url(https://example.com/a) }' } }, 'p')).toEqual([theme]);
     expect(safeTheme({ ...theme, theme: { ...theme.theme, rawCss: '.pane { border: 1px solid red; }' } }, 'p')[0].theme).toHaveProperty('rawCss');
+    // every way CSS can fetch, with the rest of the theme kept
+    for (const rawCss of [
+      '@import "https://example.com/a.css";',
+      '.pane { background: URL ( https://example.com/a ) }',
+      '.pane { background: -webkit-image-set("https://example.com/a" 1x) }',
+      '.pane { background: image("https://example.com/a") }',
+      '@font-face { font-family: x; src : url(https://example.com/a) }',
+      '.pane { background: src("https://example.com/a") }',
+      '.pane { background: u\\72l(https://example.com/a) }',
+    ]) {
+      expect(safeTheme({ ...theme, theme: { ...theme.theme, rawCss } }, 'p')).toEqual([theme]);
+    }
     expect(checkManifest(manifest({ themes: [theme, { name: 'bad name' }] }), 'p').themes).toEqual([theme]);
   });
 });
