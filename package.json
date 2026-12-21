@@ -89,6 +89,8 @@
     "re2js": "2.9.1",
     "katex": "^0.18.2",
     "cross-spawn": "^7.1.1",
-    "lodash.set": "$lodash.set"
+    "lodash.set": "$lodash.set",
+    "node-gyp": "^13.2.0",
+    "tar": "^8.0.2"
   }
 }
