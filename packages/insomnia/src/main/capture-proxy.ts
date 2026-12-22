@@ -196,6 +196,20 @@ export class CaptureProxy {
         responseBody.add(chunk);
         response.write(chunk);
       });
+      // the server went away before the end: so does the answer, or its client
+      // would wait for the rest for ever
+      upstreamResponse.on('close', () => {
+        if (upstreamResponse.complete) {
+          return;
+        }
+        exchange.error ??= 'The connection closed before the whole response came';
+        exchange.responseBody = responseBody.text();
+        exchange.truncated = requestBody.truncated || responseBody.truncated;
+        exchange.elapsedMs = Date.now() - started;
+        this.trim();
+        this.onChange();
+        response.destroy();
+      });
       upstreamResponse.on('end', () => {
         response.end();
         exchange.responseBody = responseBody.text();
@@ -205,8 +219,17 @@ export class CaptureProxy {
         this.onChange();
       });
     });
+    // the client went away before its answer: nothing to fetch it for
+    response.on('close', () => {
+      if (!response.writableFinished && !upstream.destroyed) {
+        exchange.error ??= 'The client closed the connection';
+        upstream.destroy();
+        exchange.elapsedMs = Date.now() - started;
+        this.onChange();
+      }
+    });
     upstream.on('error', err => {
-      exchange.error = err.message;
+      exchange.error ??= err.message;
       exchange.elapsedMs = Date.now() - started;
       this.onChange();
       if (!response.headersSent) {

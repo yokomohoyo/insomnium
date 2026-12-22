@@ -48,6 +48,7 @@ interface HoppscotchRequestBody {
     | 'application/vnd.api+json'
     | 'application/xml'
     | 'application/x-www-form-urlencoded'
+    | 'multipart/form-data'
     | 'text/html'
     | 'text/plain';
   body: string | HoppscotchRequestFormData[] | null | undefined;
@@ -124,8 +125,8 @@ const importHoppscotchAuth = (auth: HoppscotchAuth): Authentication => {
     case 'api-key': {
       return {
         type: 'apikey',
-        key: auth.key,
-        value: auth.value,
+        key: replaceHoppscotchTokens(auth.key),
+        value: replaceHoppscotchTokens(auth.value),
         addTo: auth.addTo === 'Headers' ? 'header' : 'queryParams', // Only Headers and Query Params in current Hoppscotch format
       };
     }
@@ -164,6 +165,16 @@ const importHoppscotchParams = (
 
 const importHoppscotchBody = (body: HoppscotchRequestBody): Body => {
   switch (body.contentType) {
+    case 'multipart/form-data':
+      return {
+        mimeType: body.contentType,
+        // (a file's contents aren't in the export, so it's to be chosen again)
+        params: (Array.isArray(body.body) ? body.body : []).map(field => ({
+          name: replaceHoppscotchTokens(field.key),
+          ...(field.isFile ? { type: 'file', fileName: '' } : { value: replaceHoppscotchTokens(field.value as string) }),
+          disabled: !field.active,
+        })),
+      };
     case 'application/x-www-form-urlencoded':
       if (typeof body.body === 'string') {
         const params = body.body

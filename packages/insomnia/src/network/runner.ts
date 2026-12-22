@@ -111,7 +111,20 @@ export async function listRunnableRequests(parentId: string, folders: string[] =
   return runnable;
 }
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+// a wait that a stop cuts short
+export const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
+  if (ms <= 0 || signal?.aborted) {
+    resolve();
+    return;
+  }
+  const timer = setTimeout(done, ms);
+  function done() {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', done);
+    resolve();
+  }
+  signal?.addEventListener('abort', done);
+});
 
 // why a request can't be sent as a run sends it: an event stream never ends
 export const notRunnable = (request: Pick<Request, 'type' | 'headers'>) => isEventStreamRequest(request)
@@ -162,7 +175,7 @@ export async function runRequests(requests: RunnableRequest[], options: RunOptio
     const iterationData = data?.length ? data[(iteration - 1) % data.length] : undefined;
     for (const [index, { request, folders }] of requests.entries()) {
       if (delay > 0 && (iteration > 1 || index > 0)) {
-        await sleep(delay);
+        await sleep(delay, signal);
       }
       if (signal?.aborted) {
         break run;

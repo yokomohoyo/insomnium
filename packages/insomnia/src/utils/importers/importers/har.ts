@@ -1,3 +1,4 @@
+import { formParams } from '../../url/form-params';
 import type { Body, Converter, ImportRequest, PostData, UNKNOWN } from '../entities';
 
 export const id = 'har';
@@ -57,6 +58,9 @@ const importPostData = (postData?: PostData): Body => {
         ...(fileName ? { fileName } : { value }),
       })),
     };
+  } else if (/^application\/x-www-form-urlencoded/i.test(mimeType) && text) {
+    // a form is sent from its params
+    return { mimeType: 'application/x-www-form-urlencoded', params: formParams(text) };
   } else {
     return {
       mimeType,
@@ -66,16 +70,21 @@ const importPostData = (postData?: PostData): Body => {
 };
 
 const importRequest = (request: ImportRequest): ImportRequest => {
-  const cookieHeaderValue = (request.cookies ?? [])
-    .map(({ name, value }) => `${name}=${value}`)
-    .join('; ');
-
-  const headers = request.headers ? request.headers.map(removeComment) : [];
+  // without HTTP/2's own, such as :authority, which aren't headers to send, and
+  // the length of the body as it was recorded: it's worked out on send
+  const headers = (request.headers ?? []).filter(({ name }) => !name.startsWith(':') && name.toLowerCase() !== 'content-length').map(removeComment);
 
   // Convert cookie value to header
   const existingCookieHeader = headers.find(
     header => header.name.toLowerCase() === 'cookie',
   );
+
+  // a browser lists the cookies the header has too
+  const sentCookies = String(existingCookieHeader?.value ?? '').split(';').map(cookie => cookie.trim());
+  const cookieHeaderValue = (request.cookies ?? [])
+    .map(({ name, value }) => `${name}=${value}`)
+    .filter(cookie => !sentCookies.includes(cookie))
+    .join('; ');
 
   if (cookieHeaderValue && existingCookieHeader) {
     // Has existing cookie header, so let's update it
@@ -88,18 +97,19 @@ const importRequest = (request: ImportRequest): ImportRequest => {
     });
   }
 
+  // the query is in the URL and in queryString: kept once, as parameters
+  const [, base, query, hash] = (request.url ?? '').match(/^([^?#]*)(?:\?([^#]*))?(#.*)?$/s) ?? [];
+
   const count = requestCount++;
   return {
     _type: 'request',
     _id: `__REQ_${count}__`,
     name: request.comment || request.url || `HAR Import ${count}`,
     parentId: '__WORKSPACE_ID__',
-    url: request.url,
+    url: query ? `${base}${hash ?? ''}` : request.url,
     method: request.method?.toUpperCase(),
     body: importPostData(request.postData),
-    parameters: request.queryString
-      ? request.queryString.map(removeComment)
-      : [],
+    parameters: query ? formParams(query) : (request.queryString ?? []).map(removeComment),
     headers: headers,
     // Authentication isn't part of HAR, but we should be able to sniff for things like Basic Authentication headers and pull out the auth info
     authentication: {},

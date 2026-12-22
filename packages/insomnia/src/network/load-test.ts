@@ -14,7 +14,7 @@ import {
   tryToInterpolateRequest,
   tryToTransformRequestWithPlugins,
 } from './network';
-import { notRunnable, type RunnableRequest } from './runner';
+import { notRunnable, type RunnableRequest, sleep } from './runner';
 
 // A load test: virtual users, each sending the requests in order, again and
 // again, until the time is up. Every send is a real one (render, scripts,
@@ -39,20 +39,6 @@ interface LoadOptions {
   // the numbers so far, about every second
   onProgress?: (summary: LoadSummary) => void;
 }
-
-const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
-  if (ms <= 0 || signal?.aborted) {
-    resolve();
-    return;
-  }
-  const timer = setTimeout(done, ms);
-  function done() {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', done);
-    resolve();
-  }
-  signal?.addEventListener('abort', done);
-});
 
 type RequestData = Awaited<ReturnType<typeof fetchRequestData>>;
 

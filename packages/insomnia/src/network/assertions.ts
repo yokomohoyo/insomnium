@@ -1,5 +1,6 @@
 import { JSONPath } from 'jsonpath-plus';
 
+import { parseJson } from '../common/precise-json';
 import { findSpecOperation, schemaErrors, specSchemaErrors } from './schema-check';
 
 // Checks on a response without scripting: a request's assertions are rendered
@@ -91,6 +92,21 @@ const whole = (path: string) => {
   return path;
 };
 
+// What a path finds in a JSON body. A number past what a double holds is found
+// as its own text (common/precise-json.ts), not rounded
+const findInJson = (path: string, body: string): unknown[] => {
+  const json = JSON.parse(body);
+  const found: { value: unknown; pointer: string }[] = JSONPath({ path: whole(path), json, wrap: true, resultType: 'all' }) || [];
+  // most bodies have no number that long
+  if (!/[\d.]{16}|\de\+?\d{3}/i.test(body)) {
+    return found.map(({ value }) => value);
+  }
+  const precise = parseJson(body);
+  return found.map(({ value, pointer }) => typeof value === 'number' || (value && typeof value === 'object')
+    ? pointer.split('/').slice(1).reduce<any>((at, key) => at?.[key.replace(/~1/g, '/').replace(/~0/g, '~')], precise) ?? value
+    : value);
+};
+
 const actualValue = ({ source, property = '' }: RequestAssertion, response: ResponseUnderTest): string | undefined => {
   switch (source) {
     case 'status':
@@ -106,13 +122,12 @@ const actualValue = ({ source, property = '' }: RequestAssertion, response: Resp
       if (!property.trim()) {
         throw new Error('give the JSON path, for example $.data.id');
       }
-      let json: unknown;
       try {
-        json = JSON.parse(response.body);
+        JSON.parse(response.body);
       } catch {
         throw new Error('the body is not JSON');
       }
-      const found: unknown[] = JSONPath({ path: whole(property.trim()), json: json as object, wrap: true });
+      const found = findInJson(property.trim(), response.body);
       return found.length === 0 ? undefined : asText(found.length === 1 ? found[0] : found);
     }
     case 'responseTime':
@@ -127,10 +142,33 @@ const actualValue = ({ source, property = '' }: RequestAssertion, response: Resp
 export const responseValue = (source: AssertionSource, property: string | undefined, response: ResponseUnderTest) =>
   actualValue({ id: '', source, property, operator: 'exists' }, response);
 
+// a decimal number as its digits and its exponent, the same for every way to write it
+const canonical = (text: string) => {
+  const match = text.trim().match(/^([+-]?)(\d*)\.?(\d*)(?:e([+-]?\d+))?$/i);
+  if (!match || !(match[2] + match[3])) {
+    return null;
+  }
+  const [, sign, whole, fraction, exponent = '0'] = match;
+  const significant = (whole + fraction).replace(/^0+/, '');
+  const digits = significant.replace(/0+$/, '');
+  return digits ? `${sign === '-' ? '-' : ''}${digits}e${Number(exponent) - fraction.length + significant.length - digits.length}` : '0';
+};
+
+// Number() makes long ids that differ in their last digits the same
+const sameNumber = (a: string, b: string) => {
+  const [first, second] = [canonical(a), canonical(b)];
+  return first !== null && second !== null ? first === second : Number(a) === Number(b);
+};
+
+const isInteger = (text: string) => /^[+-]?\d+$/.test(text.trim());
+const isGreater = (a: string, b: string) => isInteger(a) && isInteger(b)
+  ? BigInt(a.trim().replace(/^\+/, '')) > BigInt(b.trim().replace(/^\+/, ''))
+  : Number(a) > Number(b);
+
 const isNumber = (text: string) => text.trim() !== '' && Number.isFinite(Number(text));
 
 const passes = (operator: AssertionOperator, actual: string | undefined, expected: string) => {
-  const equal = actual !== undefined && (actual === expected || (isNumber(actual) && isNumber(expected) && Number(actual) === Number(expected)));
+  const equal = actual !== undefined && (actual === expected || (isNumber(actual) && isNumber(expected) && sameNumber(actual, expected)));
   switch (operator) {
     case 'equals':
       return equal;
@@ -141,9 +179,9 @@ const passes = (operator: AssertionOperator, actual: string | undefined, expecte
     case 'notContains':
       return actual === undefined || !actual.includes(expected);
     case 'greaterThan':
-      return actual !== undefined && isNumber(actual) && isNumber(expected) && Number(actual) > Number(expected);
+      return actual !== undefined && isNumber(actual) && isNumber(expected) && isGreater(actual, expected);
     case 'lessThan':
-      return actual !== undefined && isNumber(actual) && isNumber(expected) && Number(actual) < Number(expected);
+      return actual !== undefined && isNumber(actual) && isNumber(expected) && isGreater(expected, actual);
     case 'exists':
       return actual !== undefined;
     case 'notExists':

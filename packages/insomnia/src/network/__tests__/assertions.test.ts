@@ -75,4 +75,29 @@ describe('evaluateAssertions()', () => {
     expect(evaluateAssertions([{ id: 'a', source: 'body', operator: 'equals', value: 'x' }], { body: 'y'.repeat(500) })[0].actual).toHaveLength(201);
     expect(long.passed).toBe(false);
   });
+
+  describe('a number too long for a double', () => {
+    const body = '{"id":9007199254740993,"items":[{"n":12345678901234567890}],"text":"12345678901234567890","small":[1.50,1e3]}';
+    const passed = (property: string, operator: 'equals' | 'notEquals' | 'greaterThan' | 'lessThan' | 'contains', value: string) =>
+      evaluateAssertions([{ id: 'a', source: 'jsonpath', property, operator, value }], { body })[0];
+
+    it('is compared by all its digits', () => {
+      expect(passed('$.id', 'equals', '9007199254740993')).toMatchObject({ passed: true, actual: '9007199254740993' });
+      expect(passed('$.id', 'equals', '9007199254740992').passed).toBe(false);
+      expect(passed('$.id', 'greaterThan', '9007199254740992').passed).toBe(true);
+      expect(passed('$.id', 'lessThan', '9007199254740994').passed).toBe(true);
+      expect(passed('$.items[0].n', 'contains', '12345678901234567890').passed).toBe(true);
+      expect(passed('$.items', 'contains', '12345678901234567890').passed).toBe(true);
+      expect(passed('$..n', 'equals', '12345678901234567891').passed).toBe(false);
+      expect(passed('$.text', 'equals', '12345678901234567891').passed).toBe(false);
+    });
+
+    it('leaves the ways to write a short one equal', () => {
+      expect(passed('$.small[0]', 'equals', '1.5').passed).toBe(true);
+      expect(passed('$.small[1]', 'equals', '1000.0').passed).toBe(true);
+      expect(passed('$.small[1]', 'equals', '+1E3').passed).toBe(true);
+      expect(passed('$.small[1]', 'equals', '-1000').passed).toBe(false);
+      expect(passed('$.small[0]', 'greaterThan', '1.25').passed).toBe(true);
+    });
+  });
 });

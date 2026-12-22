@@ -94,4 +94,20 @@ describe('schema assertions', () => {
     expect(schemaErrors({ type: 'object', patternProperties: { '^x-': { type: 'string' } }, additionalProperties: false }, { 'x-a': 1 })).toEqual([]);
     expect(schemaErrors({ type: 'string', format: 'email' }, 'not an email')).toEqual([]);
   });
+
+  it('read what OpenAPI 3.0 and older drafts write their own way', () => {
+    const above = { type: 'integer', minimum: 0, exclusiveMinimum: true, maximum: 10, exclusiveMaximum: false };
+    expect(schemaErrors(above, 5)).toEqual([]);
+    expect(schemaErrors(above, 10)).toEqual([]);
+    expect(schemaErrors(above, 0)).toHaveLength(1);
+    expect(schemaErrors({ id: 'http://example.com/pet', type: 'object' }, {})).toEqual([]);
+    // a property by one of those names is a property
+    expect(schemaErrors({ type: 'object', properties: { id: { type: 'integer' }, nullable: { type: 'boolean' } } }, { id: 'x', nullable: 1 })).toHaveLength(2);
+
+    const nullable = { nullable: true, allOf: [{ type: 'object', required: ['name'] }] };
+    expect(schemaErrors(nullable, null)).toEqual([]);
+    expect(schemaErrors(nullable, { name: 'Rex' })).toEqual([]);
+    expect(schemaErrors(nullable, {})).not.toEqual([]);
+    expect(schemaErrors({ nullable: false, allOf: [{ type: 'object' }] }, null)).not.toEqual([]);
+  });
 });

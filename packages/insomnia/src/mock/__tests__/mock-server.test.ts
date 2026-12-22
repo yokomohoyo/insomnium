@@ -28,6 +28,11 @@ describe('mock routes', () => {
     expect(pathScore('/pets/{{ id }}/toys', '/pets/7/toys')).toBe(2);
     expect(pathScore('/pets/:id', '/pets/7/toys')).toBeNull();
     expect(pathScore('/pets/mine', '/pets/7')).toBeNull();
+    // encoded or not, on either side, and encoded wrong
+    expect(pathScore('/my%20pets', '/my%20pets')).toBe(1);
+    expect(pathScore('/my pets', '/my%20pets')).toBe(1);
+    expect(pathScore('/pets/mine', '/pets/%zz')).toBeNull();
+    expect(pathScore('/pets/:id', '/pets/100%')).toBe(1);
   });
 
   it('choose the example a request asks for, or else the first success', () => {
