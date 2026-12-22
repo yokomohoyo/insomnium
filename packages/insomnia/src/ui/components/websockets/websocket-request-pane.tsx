@@ -96,7 +96,7 @@ interface FormProps {
   workspaceId: string;
 }
 
-const WebSocketRequestForm: FC<FormProps> = ({
+export const WebSocketRequestForm: FC<FormProps> = ({
   request,
   previewMode,
   environmentId,
@@ -108,15 +108,19 @@ const WebSocketRequestForm: FC<FormProps> = ({
   const connectFetcher = useFetcher();
   const { organizationId, projectId } = useParams() as { organizationId: string; projectId: string };
 
+  // What the editor starts from, once it's read. The editor may still be
+  // loading then (see lazy-editor.tsx), so it's a prop, not set through the ref.
+  const [message, setMessage] = useState<string>();
   useEffect(() => {
     const init = async () => {
       const payload = await models.webSocketPayload.getByParentId(request._id);
-      const msg = payload?.value || '';
-      editorRef.current?.setValue(msg);
+      // unless a saved message was chosen meanwhile
+      setMessage(current => current ?? (payload?.value || ''));
     };
 
     init();
   }, [request._id]);
+  const getMessage = () => editorRef.current?.getValue() ?? message ?? '';
 
   // with Socket.IO on, the message is an event's arguments
   const socketIo = request.socketIo?.enabled ? request.socketIo : undefined;
@@ -208,11 +212,12 @@ const WebSocketRequestForm: FC<FormProps> = ({
   const savedMessages = request.savedMessages || [];
   const [chosen, setChosen] = useState<number>();
   const loadMessage = (index: number) => {
-    const message = savedMessages[index];
-    if (message) {
+    const saved = savedMessages[index];
+    if (saved) {
       setChosen(index);
-      editorRef.current?.setValue(message.value);
-      upsertPayloadWithValue(message.value);
+      setMessage(saved.value);
+      editorRef.current?.setValue(saved.value);
+      upsertPayloadWithValue(saved.value);
     }
   };
   const saveMessage = () => showPrompt({
@@ -221,7 +226,7 @@ const WebSocketRequestForm: FC<FormProps> = ({
     defaultValue: `Message ${savedMessages.length + 1}`,
     submitName: 'Save',
     onComplete: name => {
-      patchRequest(request._id, { savedMessages: [...savedMessages, { name: name.trim() || `Message ${savedMessages.length + 1}`, value: editorRef.current?.getValue() || '' }] });
+      patchRequest(request._id, { savedMessages: [...savedMessages, { name: name.trim() || `Message ${savedMessages.length + 1}`, value: getMessage() }] });
       setChosen(savedMessages.length);
     },
   });
@@ -253,7 +258,7 @@ const WebSocketRequestForm: FC<FormProps> = ({
       id="websocketMessageForm"
       onSubmit={event => {
         event.preventDefault();
-        interpolateOpenAndSend(editorRef.current?.getValue() || '');
+        interpolateOpenAndSend(getMessage());
       }}
     >
       {mqtt && (
@@ -318,16 +323,19 @@ const WebSocketRequestForm: FC<FormProps> = ({
         <button type="button" className="btn btn--compact" onClick={saveMessage}>Save Message</button>
         {chosen !== undefined && <button type="button" className="btn btn--compact" onClick={deleteMessage}>Delete</button>}
       </div>
-      <CodeEditor
-        id="websocket-message-editor"
-        ariaLabel="Message"
-        showPrettifyButton={!binary}
-        uniquenessKey={request._id}
-        mode={binary ? 'text/plain' : previewMode}
-        ref={editorRef}
-        onChange={upsertPayloadWithValue}
-        enableNunjucks
-      />
+      {message !== undefined && (
+        <CodeEditor
+          id="websocket-message-editor"
+          ariaLabel="Message"
+          showPrettifyButton={!binary}
+          uniquenessKey={request._id}
+          mode={binary ? 'text/plain' : previewMode}
+          ref={editorRef}
+          defaultValue={message}
+          onChange={upsertPayloadWithValue}
+          enableNunjucks
+        />
+      )}
     </SendMessageForm>
   );
 };
