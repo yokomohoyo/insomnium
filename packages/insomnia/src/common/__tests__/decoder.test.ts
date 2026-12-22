@@ -112,3 +112,7 @@ describe('likelyDecodings()', () => {
     expect(likelyDecodings('just some words')).toEqual([]);
   });
 });
+
+it('reads a token whose time is past the last date there is', () => {
+  expect(convert('jwt-decode', `${b64({ alg: 'HS256' })}.${b64({ iat: 0, exp: 9999999999999 })}.x`)).toContain('iat: 1970-01-01T00:00:00.000Z\nexp: too far off to be a date');
+});

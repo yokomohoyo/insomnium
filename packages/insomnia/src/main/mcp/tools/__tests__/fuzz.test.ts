@@ -83,6 +83,31 @@ describe('the fuzz tools', () => {
       ]);
     });
 
+    it('nor in the URL, or the label of a part of the path', async () => {
+      const token = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbmEifQ.c2ln';
+      list.mockResolvedValue({
+        method: 'GET',
+        url: `http://ana:hunter2@localhost/authors/${token}?api_key=s3cr3t-k3y&page=2`,
+        points: [
+          { id: 'query:u0', kind: 'query', label: 'Query: api_key', original: 's3cr3t-k3y', suggested: true },
+          { id: 'path:1', kind: 'path', label: 'Path: 1st part (authors)', original: 'authors', suggested: false },
+          { id: 'path:2', kind: 'path', label: `Path: 2nd part (${token})`, original: token, suggested: false },
+        ],
+      });
+
+      const { body } = await call('list_fuzz_points', { requestId });
+
+      expect(JSON.stringify(body)).not.toMatch(/hunter2|s3cr3t|eyJ/);
+      expect(body.url).toMatch(/^http:\/\/localhost\/authors\/.*page=2$/);
+      expect(body.positions[1]).toMatchObject({ label: 'Path: 1st part (authors)', value: 'authors' });
+
+      // nor in what a run says of them
+      confirm.mockResolvedValue(true);
+      run.mockResolvedValue(summary([attempt(1, { position: `Path: 2nd part (${token})` }), attempt(2, { position: `Path: 2nd part (${token})`, notable: true })]));
+      expect(JSON.stringify(await call('fuzz_request', { requestId, positions: ['path:2'], lists: ['sql'] }))).not.toContain('eyJ');
+      expect(JSON.stringify(await call('fuzz_request', { requestId, positions: ['nowhere'], lists: ['sql'] }))).not.toContain('eyJ');
+    });
+
     it("has nothing for what isn't an HTTP request, or an environment from another collection", async () => {
       expect((await call('list_fuzz_points', { requestId: 'req_none' })).isError).toBe(true);
       const elsewhere = await models.environment.create({ parentId: (await models.workspace.create({ name: 'Other' }))._id, name: 'theirs' });

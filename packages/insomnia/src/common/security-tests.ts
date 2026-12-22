@@ -31,6 +31,8 @@ export interface ProbeExchange {
   body: string;
   // the request's headers as sent, by lower-case name
   sent: Map<string, string>;
+  // the credentials that went in its URL (urlCredentials)
+  sentInUrl?: string;
   error?: string;
 }
 
@@ -120,8 +122,10 @@ export const sameAnswer = (a: ProbeExchange, b: ProbeExchange) => {
   return shared / (one.size + other.size - shared) >= 0.9;
 };
 
-const credentialsSent = (exchange: ProbeExchange) =>
-  [...exchange.sent].filter(([name]) => CREDENTIAL_HEADER.test(name)).map(([name, value]) => `${name}: ${value}`).sort().join('\n');
+const credentialsSent = (exchange: ProbeExchange) => [
+  ...[...exchange.sent].filter(([name]) => CREDENTIAL_HEADER.test(name)).map(([name, value]) => `${name}: ${value}`).sort(),
+  ...(exchange.sentInUrl ? [exchange.sentInUrl] : []),
+].join('\n');
 
 const parse = (url: string) => {
   try {
@@ -138,6 +142,30 @@ const withoutUrlCredentials = (url: URL) => {
   bare.password = '';
   [...bare.searchParams.keys()].filter(name => SECRET_PARAM.test(name)).forEach(name => bare.searchParams.delete(name));
   return bare;
+};
+
+// the credentials in a URL, to tell two apart by: its user name and password,
+// and the query parameters that carry one, by their names or as its auth's
+export const urlCredentials = (url: string, authParameters: string[] = []) => {
+  const parsed = parse(url);
+  return parsed ? [
+    ...(parsed.username || parsed.password ? [`${parsed.username}:${parsed.password}`] : []),
+    ...[...parsed.searchParams].filter(([name]) => SECRET_PARAM.test(name) || authParameters.includes(name)).map(([name, value]) => `${name}=${value}`).sort(),
+  ].join('\n') : '';
+};
+
+// a URL with the credentials another has in place of its own: what it asks for
+// is still the first one's
+export const withUrlCredentialsOf = (url: string, other: string) => {
+  const [parsed, from] = [parse(url), parse(other)];
+  if (!parsed || !from || urlCredentials(url) === urlCredentials(other)) {
+    return url;
+  }
+  const changed = withoutUrlCredentials(parsed);
+  changed.username = from.username;
+  changed.password = from.password;
+  [...from.searchParams].filter(([name]) => SECRET_PARAM.test(name)).forEach(([name, value]) => changed.searchParams.append(name, value));
+  return changed.toString();
 };
 
 const answered = ({ statusCode, error }: ProbeExchange) => statusCode ? `It answered ${statusCode}.` : `Nothing came back${error ? ` (${error})` : ''}.`;

@@ -286,3 +286,31 @@ describe('judgeAttempt()', () => {
     expect(judge({ statusCode: 0, body: '', bytes: 0, error: 'Empty reply from server' })).toEqual([{ id: 'no-answer', label: 'No answer: Empty reply from server', notable: true }]);
   });
 });
+
+describe('what a request can have in it', () => {
+  it("reads a path with a % that isn't an escape", () => {
+    const labels = fuzzPoints(target({ url: 'https://api.example.com/off/50%/items/7' })).filter(({ kind }) => kind === 'path').map(({ original }) => original);
+    expect(labels).toEqual(['off', '50%', 'items', '7']);
+  });
+
+  it('keeps a number too large for a double as it was, and can put a payload in its place', () => {
+    const big = target({ body: { mimeType: 'application/json', text: '{"account":12345678901234567890,"note":"x"}' } });
+
+    expect(fuzzPoints(big).filter(({ kind }) => kind === 'json').map(({ id, original }) => [id, original])).toEqual([['json:["account"]', '12345678901234567890'], ['json:["note"]', 'x']]);
+    expect(withPayload(big, 'json:["note"]', { value: "'" })?.body.text).toBe('{"account":12345678901234567890,"note":"\'"}');
+    expect(withPayload(big, 'json:["account"]', { value: "'" })?.body.text).toBe('{"account":"\'","note":"x"}');
+    expect(withPayload(big, 'json-new', { value: 'role=1', field: 'role', json: 1 })?.body.text).toBe('{"account":12345678901234567890,"note":"x","role":1}');
+    expect(withPayload(big, 'json:["account"]', customPayloads('98765432109876543210')[0])?.body.text).toBe('{"account":98765432109876543210,"note":"x"}');
+  });
+
+  it("doesn't say a field came back when the request's own answer has it, or has a longer value", () => {
+    const answered = (body: string): FuzzExchange => ({ statusCode: 200, body, bytes: body.length, elapsed: 5 });
+    const accepted = (before: string, after: string, field: string, json: unknown) =>
+      judgeAttempt(answered(before), answered(after), { field, value: `${field}=${JSON.stringify(json)}`, json }).find(({ id }) => id === 'accepted')?.notable;
+
+    expect(accepted('{"active":true}', '{"active":true}', 'active', true)).toBe(false);
+    expect(accepted('{"id":9}', '{"id":123}', 'id', 1)).toBe(false);
+    expect(accepted('{"id":9}', '{"id":1}', 'id', 1)).toBe(true);
+    expect(accepted('{"role":"user"}', '{"role": "admin"}', 'role', 'admin')).toBe(true);
+  });
+});

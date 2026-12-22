@@ -236,6 +236,16 @@ describe('runSecurityTests()', () => {
       expect(same.checks.find(({ id }) => id === 'other-user')?.note).toBe('The other environment sends the same credentials as this one.');
     });
 
+    it('tells credentials in the URL apart', async () => {
+      const send = (other: string) => async (variant: ProbeVariant): Promise<ProbeExchange> =>
+        ({ ...(variant.withoutCredentials ? answer(401) : shared()), sent: new Map(), sentInUrl: variant.withoutCredentials ? '' : variant.asOther || variant.asLower ? other : 'api_key=ana' });
+
+      const different = await run(shared, { hasOther: true, hasLower: true, credentialInQuery: true, send: send('api_key=ben') });
+      expect(different.outcomes).toMatchObject({ 'other-user': 'found', 'lower-privilege': 'found' });
+      const same = await run(shared, { hasOther: true, hasLower: true, credentialInQuery: true, send: send('api_key=ana') });
+      expect(same.outcomes).toMatchObject({ 'other-user': 'skipped', 'lower-privilege': 'skipped' });
+    });
+
     it('passes when the other user is refused, and leaves their own answer to be looked at', async () => {
       const own = (variant: ProbeVariant, sent: Map<string, string>) => sent.get('authorization') === 'Bearer ana' ? shared() : sent.get('authorization') === 'Bearer other' ? answer(variant.asOther ? 404 : 200) : answer(401);
       expect((await run(own, { hasOther: true, sends: { authorization: 'Bearer ana' } })).outcomes['other-user']).toBe('passed');

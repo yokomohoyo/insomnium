@@ -97,9 +97,11 @@ const ERROR_DETAILS: [RegExp, string][] = [
 export const errorDetailsIn = (body: string) => ERROR_DETAILS.find(([pattern]) => pattern.test(body))?.[1];
 
 // a JSON field that shouldn't be in a response, with a value
-const SENSITIVE_FIELD = /"(password|passwd|pass_?word_?hash|password_?digest|pwd_?hash|secret|client_?secret|private_?key|ssn|social_?security_?number|credit_?card(_?number)?|card_?number|cvv|cvc)"\s*:\s*(?!null\b|""|"\*+"|false\b|true\b)/gi;
+const SENSITIVE_FIELD = /"(password|passwd|pass_?word_?hash|password_?digest|pwd_?hash|secret|client_?secret|private_?key|ssn|social_?security_?number|credit_?card(_?number)?|card_?number|cvv|cvc)"\s*:\s*(?!\s|null\b|""|"\*+"|false\b|true\b)/gi;
 
-export const JWT = /\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g;
+// (one starts where a run of its characters does: from anywhere within, a body
+// of nothing but starts takes seconds to look through)
+export const JWT = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*/g;
 
 export const jwtPart = (part: string): Record<string, unknown> | null => {
   try {

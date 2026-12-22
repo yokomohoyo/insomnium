@@ -8,7 +8,7 @@ import clone from 'clone';
 
 import { getRenderedRequestAndContext, type RenderedRequest } from '../common/render';
 import { type AuditFinding, auditResponse, sentRequest } from '../common/response-audit';
-import { CREDENTIAL_HEADER, type ProbeExchange, type ProbeVariant, runSecurityTests, type SecurityTestResult } from '../common/security-tests';
+import { CREDENTIAL_HEADER, type ProbeExchange, type ProbeVariant, runSecurityTests, type SecurityTestResult, urlCredentials, withUrlCredentialsOf } from '../common/security-tests';
 import { isRequest } from '../models/request';
 import { getBoundedBodyBuffer } from '../models/response';
 import { runPreRequestScript } from '../scripting/request-scripts';
@@ -68,8 +68,9 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
   let responseFindings: AuditFinding[] | undefined;
   const send = async (variant: ProbeVariant): Promise<ProbeExchange> => {
     // (another identity's credentials, for the first one's URL)
-    const probe: RenderedRequest = clone(variant.asOther && other ? other : variant.asLower && lower ? lower : base);
-    probe.url = variant.url || url;
+    const identity = variant.asOther && other ? other : variant.asLower && lower ? lower : base;
+    const probe: RenderedRequest = clone(identity);
+    probe.url = variant.url || (identity === base ? url : withUrlCredentialsOf(url, transformUrl(identity.url, identity.parameters, identity.segmentParams, [], identity.settingEncodeUrl).finalUrl));
     probe.parameters = [];
     probe.segmentParams = [];
     // one answer at a time, and nothing kept from it
@@ -94,7 +95,9 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
       ...probe.headers.filter(({ name }) => !replaced.includes(name.toLowerCase())),
       ...Object.entries(variant.headers || {}).map(([name, value]) => ({ name, value })),
     ];
-    checkUrl?.(transformUrl(probe.url, [], [], probe.authentication, probe.settingEncodeUrl).finalUrl);
+    const { finalUrl: sentUrl } = transformUrl(probe.url, [], [], probe.authentication, probe.settingEncodeUrl);
+    checkUrl?.(sentUrl);
+    const sentInUrl = urlCredentials(sentUrl, getAuthQueryParamsList(identity.authentication).map(({ name }) => name));
     if (signal?.aborted) {
       throw new Error('Stopped');
     }
@@ -109,7 +112,7 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
       }
       const { headers: sent } = sentRequest(timeline);
       if ('error' in response && response.error) {
-        return { statusCode: 0, headers: [], body: '', sent, error: response.error };
+        return { statusCode: 0, headers: [], body: '', sent, sentInUrl, error: response.error };
       }
       const answer = response as { statusCode?: number; headers?: { name: string; value: string }[]; bodyPath?: string; bodyCompression?: 'zip' | null };
       const body = answer.bodyPath ? (await getBoundedBodyBuffer(answer, BODY_BYTES)).buffer.toString('utf8') : '';
@@ -123,7 +126,7 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
           timeline,
         });
       }
-      return { statusCode: answer.statusCode || 0, headers: answer.headers || [], body, sent };
+      return { statusCode: answer.statusCode || 0, headers: answer.headers || [], body, sent, sentInUrl };
     } finally {
       await remove(response.timelinePath);
       await remove('bodyPath' in response ? response.bodyPath : undefined);

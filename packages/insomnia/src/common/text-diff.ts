@@ -1,3 +1,5 @@
+import { parseJson } from './precise-json';
+
 // Two texts, line by line: what the Comparer shows. The lines both have are
 // found as the longest run of them in order (a longest common subsequence),
 // so a line that was added or taken out doesn't make everything after it look
@@ -106,11 +108,12 @@ export const diffWithContext = ({ lines }: Pick<TextDiff, 'lines'>, context = 3)
       }
     }
   });
+  const last = keep.lastIndexOf(true);
   const shown: (DiffLine | null)[] = [];
   lines.forEach((line, index) => {
     if (keep[index]) {
       shown.push(line);
-    } else if (shown.length && shown[shown.length - 1] !== null && keep.indexOf(true, index) !== -1) {
+    } else if (shown.length && shown[shown.length - 1] !== null && index < last) {
       shown.push(null);
     }
   });
@@ -121,7 +124,7 @@ export const diffWithContext = ({ lines }: Pick<TextDiff, 'lines'>, context = 3)
 // in spacing or key order of the layout isn't shown as one in the data
 export const comparable = (body: string) => {
   try {
-    const value = JSON.parse(body);
+    const value = parseJson(body);
     return value !== null && typeof value === 'object' ? JSON.stringify(value, null, 2) : body;
   } catch {
     return body;

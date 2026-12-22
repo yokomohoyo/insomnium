@@ -1,4 +1,4 @@
-import React, { type FC, useEffect, useMemo, useRef, useState } from 'react';
+import React, { type FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Item, Menu, Popover, Separator } from 'react-aria-components';
 import { flushSync } from 'react-dom';
 import { Link, useNavigate, useParams, useRouteLoaderData } from 'react-router-dom';
@@ -12,6 +12,7 @@ import {
   dragShift,
   dragSlots,
   dropPlace,
+  MAX_OPEN_TABS,
   neighborOf,
   offStrip,
   onlyTab,
@@ -140,6 +141,9 @@ export const RequestTabs: FC = () => {
       current = false;
     };
   }, [workspaceId]);
+  const docs = useMemo(() => new Map(collection.map(({ doc }) => [doc._id, doc])), [collection]);
+  // a request deleted since has no tab
+  const gone = useCallback((id: string) => !docs.has(id) || isRequestGroup(docs.get(id)!), [docs]);
   // a request gets its tab as it opens (or once the list has loaded), not again
   // as the list changes: one just closed is still open until the navigation lands
   const added = useRef<string>();
@@ -152,11 +156,11 @@ export const RequestTabs: FC = () => {
         if (!current) {
           return current;
         }
-        const ids = withTab(current.ids, requestId);
+        const ids = withTab(current.ids, requestId, MAX_OPEN_TABS, gone);
         return ids === current.ids ? current : { ...current, ids };
       });
     }
-  }, [open, requestId]);
+  }, [open, requestId, gone]);
   useEffect(() => {
     if (loaded && !keepOwnTabs(loaded.workspaceId, loaded.ids)) {
       models.workspaceMeta.updateByParentId(loaded.workspaceId, { openRequestIds: loaded.ids });
@@ -215,9 +219,7 @@ export const RequestTabs: FC = () => {
     return () => window.removeEventListener('contextmenu', onContextMenu, true);
   }, [menu]);
 
-  const docs = useMemo(() => new Map(collection.map(({ doc }) => [doc._id, doc])), [collection]);
-  // a request deleted since has no tab
-  const tabs = (open || []).filter(id => docs.has(id) && !isRequestGroup(docs.get(id)!));
+  const tabs = (open || []).filter(id => !gone(id));
 
   const debug = debugPath({ organizationId, projectId, workspaceId });
   const show = (id: string) => navigate(`${debug}/request/${id}`);
@@ -266,7 +268,7 @@ export const RequestTabs: FC = () => {
     for (let last = stack.pop(); last; last = stack.pop()) {
       const { id, index } = last;
       if (docs.has(id) && !tabs.includes(id)) {
-        setLoaded(current => current && { ...current, ids: withTabAt(current.ids, id, index) });
+        setLoaded(current => current && { ...current, ids: withTabAt(current.ids, id, index, MAX_OPEN_TABS, gone) });
         show(id);
         return;
       }
@@ -555,7 +557,7 @@ export const RequestTabs: FC = () => {
     }
     const before = elements[place]?.dataset.tab;
     setDropLine(undefined);
-    setLoaded(current => current && { ...current, ids: withTabDropped(current.ids, id, before) });
+    setLoaded(current => current && { ...current, ids: withTabDropped(current.ids, id, before, MAX_OPEN_TABS, gone) });
     if (id !== requestId) {
       show(id);
     }

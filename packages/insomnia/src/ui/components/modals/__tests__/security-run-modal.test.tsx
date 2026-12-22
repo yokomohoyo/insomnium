@@ -88,6 +88,21 @@ describe('<SecurityRunModal />', () => {
     expect(getByTestId('security-run-item-Create').textContent).toContain("A POST isn't sent again");
   });
 
+  it("says which requests couldn't be tested, rather than that nothing was found", async () => {
+    const down = item({ outcome: 'skipped', failed: true, requests: 1, note: 'It could not be tested: Nothing came back.' });
+    const { findByRole, findByTestId, getByTestId } = open(jest.fn<typeof runSecurityChecks>(async (_requests, options) => {
+      options?.onItem?.(down);
+      return { ...SUMMARY, items: [down], requests: 1, findings: { high: 0, medium: 0, low: 0, info: 0 } };
+    }));
+
+    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+
+    const summary = await findByTestId('security-run-summary');
+    await waitFor(() => expect(summary.textContent).toBe('Nothing found · 1 request sent · 1 could not be tested'));
+    expect(summary.className).toBe('warning');
+    expect(getByTestId('security-run-item-List').textContent).toContain('could not be tested');
+  });
+
   it('gives the results the room once a run has started, and offers to run again', async () => {
     const { findByRole, findByTestId, getByTestId, queryByTestId, queryByLabelText } = open();
     await findByTestId('security-run-plan');
