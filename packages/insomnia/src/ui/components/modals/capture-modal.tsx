@@ -4,6 +4,7 @@ import { OverlayContainer } from 'react-aria';
 import type { CapturedExchange } from '../../../main/capture-proxy';
 import * as models from '../../../models';
 import type { Workspace } from '../../../models/workspace';
+import { formParams } from '../../../utils/url/form-params';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
 import { ModalFooter } from '../base/modal-footer';
@@ -15,6 +16,16 @@ const LEFT_OUT = new Set(['host', 'content-length']);
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
+// a captured body as a request's: a form is sent from its params
+export const capturedBody = (text: string, contentType = 'text/plain') => {
+  if (!text) {
+    return {};
+  }
+  return /^application\/x-www-form-urlencoded/i.test(contentType)
+    ? { mimeType: 'application/x-www-form-urlencoded', params: formParams(text) }
+    : { mimeType: contentType, text };
+};
+
 // an exchange as a request in the collection: its method, URL, headers and body
 async function saveExchange(exchange: CapturedExchange, parentId: string) {
   const url = new URL(exchange.url);
@@ -25,7 +36,7 @@ async function saveExchange(exchange: CapturedExchange, parentId: string) {
     method: exchange.method,
     url: exchange.url,
     headers: exchange.requestHeaders.filter(({ name }) => !LEFT_OUT.has(name.toLowerCase())),
-    body: exchange.requestBody ? { mimeType: contentType || 'text/plain', text: exchange.requestBody } : {},
+    body: capturedBody(exchange.requestBody, contentType),
   });
 }
 

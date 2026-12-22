@@ -8,10 +8,20 @@
       "_type": "request",
       "authentication": [],
       "body": {
-        "mimeType": "",
-        "text": "id=1234"
+        "mimeType": "application/x-www-form-urlencoded",
+        "params": [
+          {
+            "name": "id",
+            "value": "1234"
+          }
+        ]
       },
-      "headers": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/x-www-form-urlencoded"
+        }
+      ],
       "method": "POST",
       "name": "https://insomnia.rest",
       "parameters": [],

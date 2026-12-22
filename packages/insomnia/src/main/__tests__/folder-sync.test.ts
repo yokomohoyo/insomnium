@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import { globalBeforeEach } from '../../__jest__/before-each';
 import * as models from '../../models';
@@ -232,5 +232,48 @@ describe('FolderSync', () => {
 
     expect(read('Status.yaml')).toBe('services: {}\n');
     expect(read('Status (2).yaml')).toContain('url: https://shop.example.com/status');
+  });
+
+  describe("a folder that can't be read for now", () => {
+    const readdir = fs.promises.readdir;
+    const unreadable = () => jest.spyOn(fs.promises, 'readdir').mockImplementation(((dir: string, options: object) => String(dir) === path.join(root, 'Orders')
+      ? Promise.reject(Object.assign(new Error('operation not permitted'), { code: 'EPERM' }))
+      : readdir(dir, options as never)) as never);
+
+    it('keeps its requests, and its files as they are', async () => {
+      await models.request.update((await models.request.getById(requestId))!, { url: 'https://shop.example.com/changed' });
+      const spy = unreadable();
+      try {
+        await sync.reconcile();
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await models.requestGroup.getById(folderId)).toBeTruthy();
+      expect(await models.request.getById(requestId)).toBeTruthy();
+      expect(read('Orders/List orders.yaml')).toContain('url: https://shop.example.com/orders');
+      expect(sync.problems.join()).toContain("Orders: the folder can't be read");
+
+      // and the change goes out once it reads again
+      await sync.reconcile();
+      expect(read('Orders/List orders.yaml')).toContain('url: https://shop.example.com/changed');
+    });
+
+    it("keeps them when it's so at the start, and at the next one", async () => {
+      const added = (await models.request.create({ name: 'Added', parentId: folderId, url: 'https://shop.example.com/added' }))._id;
+      const spy = unreadable();
+      try {
+        const reopened = new FolderSync(workspaceId, root);
+        await reopened.start();
+        reopened.stop();
+      } finally {
+        spy.mockRestore();
+      }
+      const again = new FolderSync(workspaceId, root);
+      await again.start();
+      again.stop();
+      expect(await models.request.getById(requestId)).toBeTruthy();
+      expect(await models.request.getById(added)).toBeTruthy();
+      expect(read('Orders/Added.yaml')).toContain('url: https://shop.example.com/added');
+    });
   });
 });

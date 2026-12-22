@@ -105,6 +105,22 @@ export function redactSecrets<T>(value: T): T {
 // signature's, a code's
 const SECRET_PARAM = /^(key|apikey|sig|signature|code|auth|session|x-amz-signature|x-amz-credential|x-amz-security-token)$/i;
 
+const isSecretParam = (name: string) => SECRET_PARAM.test(name) || isSecretKey(name.replace(/[_-]/g, '').toLowerCase(), undefined);
+
+// The same for what isn't a whole URL: it starts with a {{ variable }}, or has
+// no scheme. A value that is only a variable or a tag says nothing, and stays
+const redactUrlText = (url: string) => url
+  .replace(/^((?:[^/?#]*:)?\/\/)?[^/?#@]*:[^/?#]*@/, '$1')
+  .replace(/([?&])([^=&#?]+)=([^&#]*)/g, (match, joiner, name, value) => {
+    let plain = name;
+    try {
+      plain = decodeURIComponent(name);
+    } catch {
+      // as it is
+    }
+    return value && isSecretParam(plain) && !/^\s*({{[^}]*}}|{%[^%]*%})\s*$/.test(value) ? `${joiner}${name}=${REDACTED}` : match;
+  });
+
 // A URL as a client may see it: no user name or password in it, and the
 // values of query parameters that look like credentials masked
 export function redactUrl(url: string): string {
@@ -112,7 +128,11 @@ export function redactUrl(url: string): string {
   try {
     parsed = new URL(url);
   } catch {
-    return url;
+    return redactUrlText(url);
+  }
+  // user:password@host, whose user reads as a scheme
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+    return redactUrlText(url);
   }
   let changed = false;
   if (parsed.username || parsed.password) {
@@ -121,7 +141,7 @@ export function redactUrl(url: string): string {
     changed = true;
   }
   for (const [name] of [...parsed.searchParams]) {
-    if (SECRET_PARAM.test(name) || isSecretKey(name.replace(/[_-]/g, '').toLowerCase(), undefined)) {
+    if (isSecretParam(name)) {
       parsed.searchParams.set(name, REDACTED);
       changed = true;
     }
@@ -150,7 +170,7 @@ export function secretValuesOf(request: { authentication?: unknown; headers?: { 
   };
   collect(request.authentication);
   request.headers?.filter(({ name }) => SECRET_HEADER.test(name)).forEach(({ value }) => values.add(value));
-  request.parameters?.filter(({ name }) => SECRET_PARAM.test(name) || isSecretKey(name.replace(/[_-]/g, '').toLowerCase(), undefined)).forEach(({ value }) => values.add(value));
+  request.parameters?.filter(({ name }) => isSecretParam(name)).forEach(({ value }) => values.add(value));
   // too short to mask without masking everything else
   return [...values].filter(value => value.length >= 6);
 }

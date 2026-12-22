@@ -9,27 +9,27 @@ export const description = 'cURL command line tool';
 
 let requestCount = 1;
 
-const SUPPORTED_ARGS = [
-  'url',
-  'u',
-  'user',
-  'header',
-  'H',
-  'cookie',
-  'b',
-  'get',
-  'G',
-  'd',
-  'data',
-  'data-raw',
-  'data-urlencode',
-  'data-binary',
-  'data-ascii',
-  'form',
-  'F',
-  'request',
-  'X',
-];
+// curl's options that take a value, so that the value isn't taken for the URL.
+// The rest are flags. (https://curl.se/docs/manpage.html)
+const SHORT_WITH_VALUE = new Set('AbCdDeEFHKmoPQrtTuUwxXyYz');
+const LONG_WITH_VALUE = new Set([
+  'abstract-unix-socket', 'alt-svc', 'aws-sigv4', 'cacert', 'capath', 'cert', 'cert-type', 'ciphers', 'config', 'connect-timeout', 'connect-to',
+  'continue-at', 'cookie', 'cookie-jar', 'create-file-mode', 'crlfile', 'curves', 'data', 'data-ascii', 'data-binary', 'data-raw', 'data-urlencode',
+  'delegation', 'dns-interface', 'dns-ipv4-addr', 'dns-ipv6-addr', 'dns-servers', 'doh-url', 'dump-header', 'ech', 'egd-file', 'engine', 'etag-compare',
+  'etag-save', 'expect100-timeout', 'form', 'form-string', 'ftp-account', 'ftp-alternative-to-user', 'ftp-method', 'ftp-port', 'ftp-ssl-ccc-mode',
+  'happy-eyeballs-timeout-ms', 'haproxy-clientip', 'header', 'hostpubmd5', 'hostpubsha256', 'hsts', 'interface', 'ip-tos', 'ipfs-gateway', 'json',
+  'keepalive-cnt', 'keepalive-time', 'key', 'key-type', 'krb', 'libcurl', 'limit-rate', 'local-port', 'login-options', 'mail-auth', 'mail-from',
+  'mail-rcpt', 'max-filesize', 'max-redirs', 'max-time', 'netrc-file', 'noproxy', 'oauth2-bearer', 'output', 'output-dir', 'parallel-max', 'pass',
+  'pinnedpubkey', 'preproxy', 'proto', 'proto-default', 'proto-redir', 'proxy', 'proxy-cacert', 'proxy-capath', 'proxy-cert', 'proxy-cert-type',
+  'proxy-ciphers', 'proxy-crlfile', 'proxy-header', 'proxy-key', 'proxy-key-type', 'proxy-pass', 'proxy-pinnedpubkey', 'proxy-service-name',
+  'proxy-tls13-ciphers', 'proxy-tlsauthtype', 'proxy-tlspassword', 'proxy-tlsuser', 'proxy-user', 'proxy1.0', 'pubkey', 'quote', 'random-file',
+  'range', 'rate', 'referer', 'request', 'request-target', 'resolve', 'retry', 'retry-delay', 'retry-max-time', 'sasl-authzid', 'service-name',
+  'socks4', 'socks4a', 'socks5', 'socks5-gssapi-service', 'socks5-hostname', 'speed-limit', 'speed-time', 'stderr', 'telnet-option', 'tftp-blksize',
+  'time-cond', 'tls-max', 'tls13-ciphers', 'tlsauthtype', 'tlspassword', 'tlsuser', 'trace', 'trace-ascii', 'trace-config', 'unix-socket',
+  'upload-file', 'url', 'url-query', 'user', 'user-agent', 'variable', 'vlan-priority', 'write-out',
+]);
+
+const FORM_URLENCODED = 'application/x-www-form-urlencoded';
 
 type Pair = string | boolean;
 
@@ -43,39 +43,44 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
   // ~~~~~~~~~~~~~~~~~~~~~ //
   const pairsByName: PairsByName = {};
   const singletons: ParseEntry[] = [];
+  // every -d, --data… and --json, in the order given: curl joins them in it
+  const dataArguments: DataArgument[] = [];
+  const add = (name: string, value: Pair) => {
+    pairsByName[name] = [...(pairsByName[name] || []), value];
+    if (dataFlags.includes(name)) {
+      dataArguments.push({ flag: name, value });
+    }
+  };
 
   // Start at 1 so we can skip the ^curl part
   for (let i = 1; i < parseEntries.length; i++) {
     const parseEntry = parseEntries[i];
 
     if (typeof parseEntry === 'string' && parseEntry.match(/^-{1,2}[\w-]+/)) {
-      const isSingleDash = parseEntry[0] === '-' && parseEntry[1] !== '-';
-      let name = parseEntry.replace(/^-{1,2}/, '');
-
-      if (!SUPPORTED_ARGS.includes(name)) {
+      const next = (): Pair => {
+        const nextEntry = parseEntries[i + 1];
+        if (typeof nextEntry !== 'string') {
+          return true;
+        }
+        i++; // Skip next one
+        return nextEntry;
+      };
+      const long = parseEntry.match(/^--([\w.-]{2,})(?:=(.*))?$/s);
+      if (long) {
+        const [, name, value] = long;
+        add(name, value ?? (LONG_WITH_VALUE.has(name) ? next() : true));
         continue;
       }
-
-      let value;
-      const nextEntry = parseEntries[i + 1];
-      if (isSingleDash && name.length > 1) {
-        // Handle squished arguments like -XPOST
-        value = name.slice(1);
-        name = name.slice(0, 1);
-      } else if (typeof nextEntry === 'string' && !nextEntry.startsWith('-')) {
-        // Next arg is not a flag, so assign it as the value
-        value = nextEntry;
-        i++; // Skip next one
-      } else {
-        value = true;
+      // short ones can share a dash, the last with its value: -sSL, -XPOST, -sXPOST
+      const letters = parseEntry.replace(/^-{1,2}/, '');
+      for (let at = 0; at < letters.length; at++) {
+        if (SHORT_WITH_VALUE.has(letters[at])) {
+          add(letters[at], letters.slice(at + 1) || next());
+          break;
+        }
+        add(letters[at], true);
       }
-
-      if (!pairsByName[name]) {
-        pairsByName[name] = [value];
-      } else {
-        pairsByName[name].push(value);
-      }
-    } else if (parseEntry) {
+    } else if (parseEntry && !(typeof parseEntry === 'string' && parseEntry.startsWith('-'))) {
       singletons.push(parseEntry);
     }
   }
@@ -94,14 +99,21 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
       (singletons[0] as string) || '',
       ['url'],
     );
-    const { searchParams, href, search } = new URL(urlValue);
+    // curl takes a URL without a scheme as http
+    const withScheme = !urlValue || /^[a-z][a-z0-9+.-]*:\/\//i.test(urlValue) ? urlValue : `http://${urlValue}`;
+    // what isn't a URL yet (it has a {{ variable }}) is kept as it is
+    url = urlValue;
+    const { searchParams, href, search, pathname } = new URL(withScheme);
     parameters = Array.from(searchParams.entries()).map(([name, value]) => ({
       name,
       value,
       disabled: false,
     }));
 
-    url = href.replace(search, '').replace(/\/$/, '');
+    url = href.replace(search, '');
+    if (pathname === '/') {
+      url = url.replace(/\/$/, '');
+    }
   } catch (error) {}
 
   /// /////// Authentication //////////
@@ -138,6 +150,19 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
     };
   });
 
+  // options that are a header by another name, unless it's given itself
+  const addHeader = (name: string, value: Pair) => {
+    if (typeof value === 'string' && value && !headers.some(header => header.name.toLowerCase() === name.toLowerCase())) {
+      headers.push({ name, value });
+    }
+  };
+  addHeader('User-Agent', getPairValue(pairsByName, '', ['A', 'user-agent']));
+  addHeader('Referer', getPairValue(pairsByName, '', ['e', 'referer']));
+  if (pairsByName.json) {
+    addHeader('Content-Type', 'application/json');
+    addHeader('Accept', 'application/json');
+  }
+
   /// /////// Cookies //////////
   const cookieHeaderValue = [
     ...((pairsByName.cookie as string[] | undefined) || []),
@@ -167,7 +192,11 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
   }
 
   /// /////// Body (Text or Blob) //////////
-  const dataParameters = pairsToDataParameters(pairsByName);
+  const bodyAsGET = getPairValue(pairsByName, false, ['G', 'get']);
+  // curl sends -d as a form unless told otherwise: said so when it reads as one
+  if (dataArguments.length && !bodyAsGET && dataArguments.every(({ value }) => typeof value === 'string' && /^[\w.~%+[\]-]+=[^&\s]*(&[\w.~%+[\]-]+=[^&\s]*)*$/.test(value))) {
+    addHeader('Content-Type', FORM_URLENCODED);
+  }
   const contentTypeHeader = headers.find(
     header => header.name.toLowerCase() === 'content-type',
   );
@@ -180,13 +209,14 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
     ...((pairsByName.form as string[] | undefined) || []),
     ...((pairsByName.F as string[] | undefined) || []),
   ].map(str => {
-    const [name, value] = str.split('=');
+    const [name, value] = splitPair(str);
     const item: Parameter = {
       name,
     };
 
     if (value.indexOf('@') === 0) {
-      item.fileName = value.slice(1);
+      // (without what follows it: ;type=image/png)
+      item.fileName = value.slice(1).split(';')[0];
       item.type = 'file';
     } else {
       item.value = value;
@@ -198,20 +228,17 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
 
   /// /////// Body //////////
   const body: PostData = mimeType ? { mimeType } : {};
-  const bodyAsGET = getPairValue(pairsByName, false, ['G', 'get']);
 
-  if (dataParameters.length !== 0 && bodyAsGET) {
-    parameters.push(...dataParameters);
-  } else if (dataParameters && mimeType === 'application/x-www-form-urlencoded') {
-    body.params = dataParameters.map(parameter => {
-      return {
-        ...parameter,
-        name: decodeURIComponent(parameter.name || ''),
-        value: decodeURIComponent(parameter.value || ''),
-      };
-    });
-  } else if (dataParameters.length !== 0) {
-    body.text = dataParameters.map(parameter => `${parameter.name}${parameter.value}`).join('&');
+  if (dataArguments.length && bodyAsGET) {
+    parameters.push(...dataArguments.flatMap(toFormParameters).map(({ name, value }) => ({ name, value })));
+  } else if (dataArguments.length && mimeType === FORM_URLENCODED) {
+    body.params = dataArguments.flatMap(toFormParameters);
+  } else if (dataArguments.length === 1 && fileOf(dataArguments[0])) {
+    (body as { fileName?: string }).fileName = fileOf(dataArguments[0])?.fileName;
+    body.mimeType = mimeType || 'application/octet-stream';
+  } else if (dataArguments.length) {
+    // as it was given: only a form is made of names and values
+    body.text = dataArguments.map(toText).join(pairsByName.json ? '' : '&');
     body.mimeType = mimeType || '';
   } else if (formDataParams.length) {
     body.params = formDataParams;
@@ -222,10 +249,10 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
   let method = getPairValue(pairsByName, '__UNSET__', [
     'X',
     'request',
-  ]).toUpperCase();
+  ]).toString().toUpperCase();
 
   if (method === '__UNSET__') {
-    method = body.text || body.params ? 'POST' : 'GET';
+    method = pairsByName.I || pairsByName.head ? 'HEAD' : dataArguments.length && !bodyAsGET || body.params ? 'POST' : 'GET';
   }
 
   const count = requestCount++;
@@ -247,6 +274,11 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
  * cURL supported -d, and --date[suffix] flags.
  */
 const dataFlags = [
+  /**
+   * https://curl.se/docs/manpage.html#--json
+   */
+  'json',
+
   /**
    * https://curl.se/docs/manpage.html#-d
    */
@@ -274,77 +306,63 @@ const dataFlags = [
   'data-ascii',
 ];
 
-/**
- * Parses pairs supporting only flags dictated by {@link dataFlags}
- *
- * @param keyedPairs pairs with cURL flags as keys.
- */
-const pairsToDataParameters = (keyedPairs: PairsByName): Parameter[] => {
-  let dataParameters: Parameter[] = [];
+interface DataArgument {
+  flag: string;
+  value: Pair;
+}
 
-  for (const flagName of dataFlags) {
-    const pairs = keyedPairs[flagName];
+// a name and its value, which can have an = of its own (base64's padding)
+const splitPair = (text: string): [string, string] => {
+  const at = text.indexOf('=');
+  return at === -1 ? [text, ''] : [text.slice(0, at), text.slice(at + 1)];
+};
 
-    if (!pairs || pairs.length === 0) {
-      continue;
-    }
-
-    switch (flagName) {
-      case 'd':
-      case 'data':
-      case 'data-ascii':
-      case 'data-binary':
-        dataParameters = dataParameters.concat(pairs.flatMap(pair => pairToParameters(pair, true)));
-        break;
-      case 'data-raw':
-        dataParameters = dataParameters.concat(pairs.flatMap(pair => pairToParameters(pair)));
-        break;
-      case 'data-urlencode':
-        dataParameters = dataParameters.concat(pairs.flatMap(pair => pairToParameters(pair, true))
-          .map(parameter => {
-            if (parameter.type === 'file') {
-              return parameter;
-            }
-
-            return {
-              ...parameter,
-              value: encodeURIComponent(parameter.value ?? ''),
-            };
-          }));
-        break;
-      default:
-        throw new Error(`unhandled data flag ${flagName}`);
-    }
+// as a server reads a form: + is a space. What isn't encoded right stays as it is
+const decodeForm = (text: string) => {
+  const spaced = text.replace(/\+/g, ' ');
+  try {
+    return decodeURIComponent(spaced);
+  } catch {
+    return spaced;
   }
-
-  return dataParameters;
 };
 
 /**
- * Converts pairs (that could include multiple via `&`) into {@link Parameter}s. This
- * method supports both `@filename` and `name@filename`.
- *
- * @param pair command line value
- * @param allowFiles whether to allow the `@` to support include files
+ * The file an argument names: @file, or name@file for --data-urlencode. An @
+ * anywhere else (an email address) is part of the data, and --data-raw has none.
  */
-const pairToParameters = (pair: Pair, allowFiles = false): Parameter[] => {
-  if (typeof pair === 'boolean') {
-    return [{ name: '', value: pair.toString() }];
+const fileOf = ({ flag, value }: DataArgument): { name: string; fileName: string } | null => {
+  if (typeof value !== 'string' || flag === 'data-raw') {
+    return null;
   }
+  const match = value.match(flag === 'data-urlencode' ? /^([^=@]*)@(.+)$/s : /^()@(.+)$/s);
+  return match ? { name: match[1], fileName: match[2] } : null;
+};
 
-  return pair.split('&').map(pair => {
-    if (pair.includes('@') && allowFiles) {
-      const [name, fileName] = pair.split('@');
-      return { name, fileName, type: 'file' };
-    }
-
-    const [name, value] = pair.split('=');
-    if (!value || !pair.includes('=')) {
-      return { name: '', value: pair };
-    }
-
-    return { name, value };
+const toFormParameters = (argument: DataArgument): Parameter[] => {
+  const file = fileOf(argument);
+  if (file) {
+    return [{ ...file, type: 'file' }];
+  }
+  const text = String(argument.value);
+  // --data-urlencode takes one name and value, and the value isn't encoded yet
+  if (argument.flag === 'data-urlencode') {
+    const [name, value] = text.includes('=') ? splitPair(text) : ['', text];
+    return [{ name: decodeForm(name), value }];
+  }
+  return text.split('&').filter(Boolean).map(pair => {
+    const [name, value] = pair.includes('=') ? splitPair(pair) : ['', pair];
+    return { name: decodeForm(name), value: decodeForm(value) };
   });
+};
+
+const toText = (argument: DataArgument): string => {
+  const text = String(argument.value);
+  if (argument.flag !== 'data-urlencode' || fileOf(argument)) {
+    return text;
+  }
+  const [name, value] = text.includes('=') ? splitPair(text) : ['', text];
+  return `${name ? `${name}=` : ''}${encodeURIComponent(value)}`;
 };
 
 const getPairValue = <T extends string | boolean>(
@@ -429,7 +447,8 @@ export const convert: Converter = rawData => {
   }
 
   // Parse the whole thing into one big tokenized list
-  const parseEntries = parse(normalizeAnsiCQuotes(rawData));
+  // (without -#, a progress bar, which shell-quote takes for a comment)
+  const parseEntries = parse(normalizeAnsiCQuotes(rawData.replace(/^(\s*curl(?:\s+-{1,2}[\w-]+)*)\s+-#(?=\s)/, '$1')));
 
   // ~~~~~~~~~~~~~~~~~~~~~~ //
   // Aggregate the commands //

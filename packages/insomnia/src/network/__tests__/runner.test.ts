@@ -136,4 +136,17 @@ describe('runner', () => {
       cancel.mockRestore();
     }
   });
+
+  it("doesn't wait out the delay between requests when it's stopped", async () => {
+    await request('one', 1);
+    await request('two', 2);
+    const controller = new AbortController();
+    const summary = await runRequests(await listRunnableRequests(workspaceId), {
+      delay: 60_000,
+      signal: controller.signal,
+      onResult: () => setTimeout(() => controller.abort(), 10),
+    });
+    expect(summary.stopped).toBe(true);
+    expect(summary.results.map(({ name }) => name)).toEqual(['one']);
+  });
 });

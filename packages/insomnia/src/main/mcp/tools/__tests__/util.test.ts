@@ -8,6 +8,13 @@ describe('what a client sees of a request', () => {
     expect(redactUrl('https://api.example.com/v1?api_key=abc123&page=2&sig=zzz&access_token=t'))
       .toBe('https://api.example.com/v1?api_key=***REDACTED***&page=2&sig=***REDACTED***&access_token=***REDACTED***');
     expect(redactUrl('not a url')).toBe('not a url');
+    // one that starts with a variable, or has no scheme
+    expect(redactUrl('{{ base }}/v1?api_key=abc123&page=2')).toBe('{{ base }}/v1?api_key=***REDACTED***&page=2');
+    expect(redactUrl('{{ base }}/v1?api_key={{ key }}&token={% env \'T\' %}#a')).toBe('{{ base }}/v1?api_key={{ key }}&token={% env \'T\' %}#a');
+    expect(redactUrl('{{ scheme }}://bob:hunter22@example.com/a')).toBe('{{ scheme }}://example.com/a');
+    expect(redactUrl('bob:hunter22@example.com/a?sig=zzz')).toBe('example.com/a?sig=***REDACTED***');
+    expect(redactUrl('localhost:3000/a?access%5Ftoken=t')).toBe('localhost:3000/a?access%5Ftoken=***REDACTED***');
+    expect(redactUrl('git@example.com:team/api.git')).toBe('git@example.com:team/api.git');
   });
 
   it("masks the request's secrets wherever they turn up", () => {

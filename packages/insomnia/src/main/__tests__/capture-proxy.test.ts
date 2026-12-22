@@ -127,4 +127,50 @@ describe('CaptureProxy', () => {
     expect((await viaProxy(proxyPort, `http://127.0.0.1:${port}/`)).status).toBe(502);
     expect(proxy.exchanges[0].error).toContain('ECONNREFUSED');
   });
+
+  it('ends the answer when the server goes away in the middle of it', async () => {
+    const dying = net.createServer(socket => {
+      socket.on('error', () => {});
+      socket.once('data', () => {
+        socket.write('HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial');
+        setTimeout(() => socket.destroy(), 50);
+      });
+    });
+    await new Promise<void>(resolve => dying.listen(0, '127.0.0.1', resolve));
+    try {
+      const outcome = await new Promise(resolve => {
+        const request = http.request({ host: '127.0.0.1', port: proxyPort, path: `http://127.0.0.1:${(dying.address() as AddressInfo).port}/` }, response => {
+          response.resume();
+          response.on('close', () => resolve(response.complete ? 'complete' : 'cut short'));
+        });
+        request.on('error', () => resolve('cut short'));
+        request.end();
+      });
+      expect(outcome).toBe('cut short');
+      expect(proxy.exchanges[0]).toMatchObject({ statusCode: 200, responseBody: 'partial', error: expect.stringContaining('before the whole response'), elapsedMs: expect.any(Number) });
+    } finally {
+      dying.close();
+    }
+  });
+
+  it('lets go of the server when the client goes away', async () => {
+    let arrived: () => void;
+    let left: () => void;
+    const arrives = new Promise<void>(resolve => (arrived = resolve));
+    const leaves = new Promise<void>(resolve => (left = resolve));
+    // never answers
+    const slow = http.createServer(request => {
+      request.socket.on('close', () => left());
+      arrived();
+    });
+    await new Promise<void>(resolve => slow.listen(0, '127.0.0.1', resolve));
+    const request = http.request({ host: '127.0.0.1', port: proxyPort, path: `http://127.0.0.1:${(slow.address() as AddressInfo).port}/` });
+    request.on('error', () => {});
+    request.end();
+    await arrives;
+    request.destroy();
+    await leaves;
+    expect(proxy.exchanges[0].error).toBe('The client closed the connection');
+    await new Promise(resolve => slow.close(resolve));
+  });
 });

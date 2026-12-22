@@ -116,14 +116,15 @@ describe('curl', () => {
         }, { name: '', value: 'third' }],
       },
       {
+        // one name and value: curl encodes the &
         flag: '--data-urlencode',
         inputs: ['first=1&second=2'],
-        expected: [{ name: 'first', value: '1' }, { name: 'second', value: '2' }],
+        expected: [{ name: 'first', value: '1&second=2' }],
       },
       { flag: '--data-urlencode', inputs: ['=value'], expected: [{ name: '', value: 'value' }] },
 
       // --data-urlencode URI encoding
-      { flag: '--data-urlencode', inputs: ['a='], expected: [{ name: '', value: 'a=' }] },
+      { flag: '--data-urlencode', inputs: ['a='], expected: [{ name: 'a', value: '' }] },
       { flag: '--data-urlencode', inputs: [' '], expected: [{ name: '', value: ' ' }] },
       { flag: '--data-urlencode', inputs: ['<'], expected: [{ name: '', value: '<' }] },
       { flag: '--data-urlencode', inputs: ['>'], expected: [{ name: '', value: '>' }] },
@@ -133,7 +134,7 @@ describe('curl', () => {
       { flag: '--data-urlencode', inputs: ['|'], expected: [{ name: '', value: '|' }] },
       { flag: '--data-urlencode', inputs: ['^'], expected: [{ name: '', value: '^' }] },
       { flag: '--data-urlencode', inputs: ['"'], expected: [{ name: '', value: '"' }] },
-      { flag: '--data-urlencode', inputs: ['='], expected: [{ name: '', value: '=' }] },
+      { flag: '--data-urlencode', inputs: ['='], expected: [{ name: '', value: '' }] },
       { flag: '--data-urlencode', inputs: ['%3D'], expected: [{ name: '', value: '%3D' }] },
     ])('handles %p correctly', async ({
       flag,
@@ -199,5 +200,79 @@ describe('curl', () => {
         { name: 'B', value: 'two' },
       ]);
     });
+  });
+
+  const importOne = (rawData: string) => (convert(rawData) as ImportRequest[])[0];
+
+  describe('a body', () => {
+    const JSON_TYPE = "-H 'Content-Type: application/json'";
+
+    it.each([
+      '{"email":"a@b.com"}',
+      '{"q":"a=b=c&d=1","next":"https://x.example.com/?a=1&b=2"}',
+      '-5',
+    ])('that is not a form is kept as it was given: %s', data => {
+      for (const flag of ['-d', '--data-raw', '--data-binary']) {
+        expect(importOne(`curl https://example.com ${JSON_TYPE} ${flag} '${data}'`)).toMatchObject({ method: 'POST', body: { mimeType: 'application/json', text: data } });
+      }
+    });
+
+    it.each([
+      ['token=abc==', [{ name: 'token', value: 'abc==' }]],
+      ['email=a@b.com&x=', [{ name: 'email', value: 'a@b.com' }, { name: 'x', value: '' }]],
+      ['discount=100%', [{ name: 'discount', value: '100%' }]],
+      ['name=Ann+Lee%2B', [{ name: 'name', value: 'Ann Lee+' }]],
+    ])('that is a form, said to be or not, keeps its values: %s', (data, params) => {
+      for (const header of ['', "-H 'Content-Type: application/x-www-form-urlencoded'"]) {
+        const request = importOne(`curl https://example.com ${header} -d '${data}'`);
+        expect(request.body).toEqual({ mimeType: 'application/x-www-form-urlencoded', params });
+        expect(request.headers).toEqual([{ name: 'Content-Type', value: 'application/x-www-form-urlencoded' }]);
+      }
+    });
+
+    it('comes from a file, or from --json', () => {
+      expect(importOne(`curl https://example.com ${JSON_TYPE} -d @body.json`).body).toEqual({ mimeType: 'application/json', fileName: 'body.json' });
+      expect(importOne('curl https://example.com --json \'{"a":1}\'')).toMatchObject({
+        method: 'POST',
+        body: { mimeType: 'application/json', text: '{"a":1}' },
+        headers: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Accept', value: 'application/json' }],
+      });
+    });
+
+    it('of multipart fields keeps their values, and takes one without', () => {
+      expect(importOne("curl https://example.com -F 'a=b=c' -F empty -F 'pic=@me.png;type=image/png'").body).toMatchObject({
+        params: [{ name: 'a', value: 'b=c' }, { name: 'empty', value: '' }, { name: 'pic', fileName: 'me.png', type: 'file' }],
+      });
+    });
+  });
+
+  describe('options', () => {
+    it.each([
+      ['curl -XPOST https://example.com', 'POST'],
+      ['curl -sSXPUT https://example.com', 'PUT'],
+      ['curl --request=PATCH https://example.com', 'PATCH'],
+      ['curl -I https://example.com', 'HEAD'],
+      ['curl -G https://example.com -d a=1', 'GET'],
+    ])('%s is a %s', (command, method) => {
+      expect(importOne(command)).toMatchObject({ method, url: 'https://example.com' });
+    });
+
+    it.each(['-o out.json', '-sSLo out.json', '--max-time 10', '-m10', '-w "%{http_code}"', '--retry 3 -k --compressed', '-#', '-x http://proxy:3128'])("%s doesn't take the URL's place", options => {
+      expect(importOne(`curl ${options} https://example.com/a`).url).toBe('https://example.com/a');
+    });
+
+    it('-A and -e are headers', () => {
+      expect(importOne("curl -A 'my agent' -e https://from.example.com https://example.com").headers)
+        .toEqual([{ name: 'User-Agent', value: 'my agent' }, { name: 'Referer', value: 'https://from.example.com' }]);
+    });
+  });
+
+  it.each([
+    ['example.com/a?b=1', 'http://example.com/a'],
+    ['localhost:3000/a', 'http://localhost:3000/a'],
+    ['https://example.com/a/', 'https://example.com/a/'],
+    ["'{{ base }}/a'", '{{ base }}/a'],
+  ])('takes the URL %s', (url, expected) => {
+    expect(importOne(`curl ${url}`).url).toBe(expected);
   });
 });

@@ -43,6 +43,15 @@ export const mockPathOf = (url: string) => {
 
 const segmentsOf = (path: string) => path.split('/').filter(Boolean);
 
+// (as it is, when it isn't encoded right)
+const decoded = (segment: string) => {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+};
+
 // How well a saved path fits the path asked for: null when it doesn't, and
 // otherwise the number of literal segments that matched (more wins)
 export const pathScore = (template: string, path: string): number | null => {
@@ -56,7 +65,7 @@ export const pathScore = (template: string, path: string): number | null => {
     if (isTemplate(wanted[i])) {
       continue;
     }
-    if (decodeURIComponent(asked[i]) !== wanted[i]) {
+    if (decoded(asked[i]) !== decoded(wanted[i])) {
       return null;
     }
     literal++;

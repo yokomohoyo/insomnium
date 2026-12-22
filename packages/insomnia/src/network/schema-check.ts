@@ -12,8 +12,9 @@ import YAML from 'yaml';
 
 type Json = unknown;
 
-// The schema without regular expressions, and with OpenAPI 3.0's nullable as
-// a type JSON Schema knows
+// The schema without regular expressions, and with what OpenAPI 3.0 and older
+// JSON Schema drafts write another way as Ajv knows it: nullable, a boolean
+// exclusiveMinimum or exclusiveMaximum, and a schema's id
 const prepared = (schema: Json): Json => {
   if (Array.isArray(schema)) {
     return schema.map(prepared);
@@ -37,10 +38,30 @@ const prepared = (schema: Json): Json => {
     if (key === 'additionalProperties' && value === false && 'patternProperties' in source) {
       continue;
     }
+    // values, not schemas
+    if (key === 'enum' && Array.isArray(value)) {
+      result[key] = value;
+      continue;
+    }
+    if ((key === 'nullable' && typeof value === 'boolean') || (key === 'id' && typeof value === 'string')) {
+      continue;
+    }
+    if ((key === 'exclusiveMinimum' || key === 'exclusiveMaximum') && typeof value === 'boolean') {
+      const limit = source[key === 'exclusiveMinimum' ? 'minimum' : 'maximum'];
+      if (value && typeof limit === 'number') {
+        result[key] = limit;
+      }
+      continue;
+    }
     result[key] = prepared(value);
   }
-  if (result.nullable === true && typeof result.type === 'string') {
-    result.type = [result.type, 'null'];
+  if (source.nullable === true) {
+    if (typeof result.type === 'string') {
+      result.type = [result.type, 'null'];
+    } else if (result.type === undefined) {
+      // with no type of its own (a $ref, an allOf): null, or what it says
+      return { anyOf: [{ type: 'null' }, result] };
+    }
   }
   return result;
 };

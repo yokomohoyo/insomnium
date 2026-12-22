@@ -37,13 +37,26 @@ interface FolderContents {
   // what isn't a plain file or folder (links, devices), lowercase: the
   // collection's files are named around them, and never written through them
   blocked: Set<string>;
+  // the folders that couldn't be read: what's in them isn't known, so none of
+  // it is taken as deleted, or written over
+  unreadable: string[];
 }
+
+const isUnder = (rel: string, folders: string[]) => folders.some(folder => rel.startsWith(`${folder}/`));
 
 async function readFolder(root: string): Promise<FolderContents> {
   const files = new Map<string, string>();
   const blocked = new Set<string>();
+  const unreadable: string[] = [];
   const walk = async (dir: string, relative: string) => {
-    for (const entry of await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(err => {
+      // one that's gone has nothing in it; any other (no permission, busy) may have
+      if (relative && err?.code !== 'ENOENT') {
+        unreadable.push(relative);
+      }
+      return [];
+    });
+    for (const entry of entries) {
       if (entry.name.startsWith('.') || entry.name === 'node_modules') {
         continue;
       }
@@ -60,7 +73,7 @@ async function readFolder(root: string): Promise<FolderContents> {
     }
   };
   await walk(root, '');
-  return { files, blocked };
+  return { files, blocked, unreadable };
 }
 
 const isWithin = (root: string, target: string) => target === root || target.startsWith(root + path.sep);
@@ -71,6 +84,7 @@ export class FolderSync {
   written = new Map<string, string>();
   held = new Map<string, string[]>();
   ids = new Set<string>();
+  private recorded = '';
   // what couldn't be read or written, the last time it tried
   problems: string[] = [];
   private watcher?: fs.FSWatcher;
@@ -89,7 +103,7 @@ export class FolderSync {
 
   async start() {
     await fs.promises.mkdir(this.root, { recursive: true });
-    const { files } = await readFolder(this.root);
+    const { files, unreadable } = await readFolder(this.root);
     if (files.has(COLLECTION_FILE)) {
       const parsed = folderDocs(files, newId);
       const workspace = parsed.docs.find(doc => doc.type === 'Workspace');
@@ -100,8 +114,8 @@ export class FolderSync {
       // all of it is new to this run: what changed while the app was closed comes in
       const taken = await this.takeIn(files, new Set(files.keys()), new Set(), parsed);
       // and what was deleted then, of what the folder held before; unless a
-      // file couldn't be read, when what it held isn't known
-      if (taken && !parsed.failed.size) {
+      // file or a folder couldn't be read, when what it held isn't known
+      if (taken && !parsed.failed.size && !unreadable.length) {
         await this.removeMissing(new Set(meta.folderSyncIds || []), parsed);
       }
       // the collection's files it couldn't read (and those in a folder whose
@@ -141,9 +155,9 @@ export class FolderSync {
   }
 
   async reconcile() {
-    const { files } = await readFolder(this.root);
+    const { files, unreadable } = await readFolder(this.root);
     const changed = new Set([...files.keys()].filter(rel => files.get(rel) !== this.written.get(rel)));
-    const deleted = new Set([...this.written.keys()].filter(rel => !files.has(rel)));
+    const deleted = new Set([...this.written.keys()].filter(rel => !files.has(rel) && !isUnder(rel, unreadable)));
     if (changed.size || deleted.size) {
       await this.takeIn(files, changed, deleted);
     }
@@ -297,7 +311,7 @@ export class FolderSync {
   // the files of what's gone
   async writeOut() {
     const docs = await this.docs();
-    const { files: onDisk, blocked } = await readFolder(this.root);
+    const { files: onDisk, blocked, unreadable } = await readFolder(this.root);
     // what's in the folder and isn't the sync's: never written over
     const reserved = new Set([...blocked, ...[...onDisk.keys()].filter(rel => !this.written.has(rel)).map(rel => rel.toLowerCase())]);
     const files = collectionFiles(docs, reserved);
@@ -312,8 +326,13 @@ export class FolderSync {
       await fs.promises.writeFile(schemaPath, SCHEMA_TEXT).catch(err => this.problem(`${SCHEMA_DIR}/${SCHEMA_FILE}: ${err.message}`));
     }
 
+    unreadable.forEach(folder => this.problem(`${folder}: the folder can't be read`));
+
     const written = new Map<string, string>();
     for (const [rel, content] of files) {
+      if (isUnder(rel, unreadable)) {
+        continue;
+      }
       if (pending(rel)) {
         written.set(rel, this.written.get(rel)!);
         continue;
@@ -329,7 +348,11 @@ export class FolderSync {
         this.problem(`${rel}: ${err instanceof Error ? err.message : err}`);
       }
     }
-    for (const rel of this.written.keys()) {
+    for (const [rel, content] of this.written) {
+      if (isUnder(rel, unreadable)) {
+        written.set(rel, content);
+        continue;
+      }
       if (files.has(rel) || !onDisk.has(rel)) {
         continue;
       }
@@ -358,11 +381,14 @@ export class FolderSync {
     const parsed = folderDocs(files, newId);
     this.held = new Map();
     parsed.docs.forEach((doc, index) => this.held.set(parsed.paths[index], [...(this.held.get(parsed.paths[index]) || []), doc._id]));
-    const ids = new Set(parsed.docs.map(doc => doc._id));
-    if ([...ids].sort().join() !== [...this.ids].sort().join()) {
-      this.ids = ids;
+    this.ids = new Set(parsed.docs.map(doc => doc._id));
+    // what's kept for the next start is what the folder does have: a document
+    // whose file wasn't written isn't one deleted from it
+    const inFolder = parsed.docs.filter((_doc, index) => written.has(parsed.paths[index])).map(doc => doc._id).sort();
+    if (inFolder.join() !== this.recorded) {
+      this.recorded = inFolder.join();
       const meta = await models.workspaceMeta.getOrCreateByParentId(this.workspaceId);
-      await models.workspaceMeta.update(meta, { folderSyncIds: [...ids] });
+      await models.workspaceMeta.update(meta, { folderSyncIds: inFolder });
     }
   }
 }
