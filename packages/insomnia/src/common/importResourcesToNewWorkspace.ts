@@ -12,11 +12,17 @@ import { isApiSpecImport, isSubEnvironmentResource, remapTemplateIds, ResourceCa
 import { generateId } from './misc';
 import { ignoredRules } from './security-rules';
 
-export const importResourcesToNewWorkspace = async (projectId: string, _resources?: BaseModel[], workspaceToImport?: Workspace) => {
+// a new id for each resource, by the one it has in the import
+export const newIds = (resources: BaseModel[]) => new Map(resources.flatMap(resource => {
+  const model = isWorkspace(resource) || isApiSpec(resource) ? null : getModel(resource.type);
+  return model ? [[resource._id, generateId(model.prefix)] as const] : [];
+}));
+
+export const importResourcesToNewWorkspace = async (projectId: string, _resources?: BaseModel[], workspaceToImport?: Workspace, ids?: Map<string, string>) => {
 
   const resources = _resources || ResourceCache?.resources;
   guard(resources, 'No resources to import');
-  const ResourceIdMap = new Map();
+  const ResourceIdMap = new Map<any, any>(ids || newIds(resources));
   // in order to support import from api spec yaml
   if (ResourceCache?.type?.id && isApiSpecImport(ResourceCache.type)) {
     const newWorkspace = await models.workspace.create({
@@ -64,13 +70,6 @@ export const importResourcesToNewWorkspace = async (projectId: string, _resource
   const resourcesWithoutWorkspaceAndApiSpec = resources.filter(
     resource => !isWorkspace(resource) && !isApiSpec(resource)
   );
-
-  for (const resource of resourcesWithoutWorkspaceAndApiSpec) {
-    const model = getModel(resource.type);
-    if (model) {
-      ResourceIdMap.set(resource._id, generateId(model.prefix));
-    }
-  }
 
   // environments an importer gave the base environment as their parent (Bruno's,
   // Postman environment files): the import's own base, or else the new workspace's

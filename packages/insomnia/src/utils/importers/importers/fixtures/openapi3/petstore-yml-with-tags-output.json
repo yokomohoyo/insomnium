@@ -40,6 +40,14 @@
       "parentId": "__WORKSPACE_ID__"
     },
     {
+      "_id": "fld___WORKSPACE_ID__b7c8ffb8",
+      "_type": "request_group",
+      "description": "",
+      "environment": {},
+      "name": "another",
+      "parentId": "__WORKSPACE_ID__"
+    },
+    {
       "_id": "req___WORKSPACE_ID__26e3ae98",
       "_type": "request",
       "authentication": [],
@@ -72,7 +80,7 @@
           "value": "0"
         }
       ],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__b7c8ffb8",
       "url": "{{ _.base_url }}/pets"
     },
     {

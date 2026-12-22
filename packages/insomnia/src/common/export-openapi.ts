@@ -45,7 +45,8 @@ const resolve = (text: string, data: Record<string, any>) => {
 // the server part of a URL, as written, and its path
 export const splitUrl = (url: string): { server: string; path: string } => {
   const raw = (url || '').trim().split(/[?#]/)[0];
-  const variableFirst = raw.match(/^({{\s*(?:_\.)?[\w.$-]+\s*}})(.*)$/);
+  // (a variable can be the scheme alone, or have a port or a domain after it)
+  const variableFirst = raw.match(/^({{\s*(?:_\.)?[\w.$-]+\s*}}(?:(?::\/\/|[:.])(?:{{[^{}]*}}|[^/{])*)?)(.*)$/);
   if (variableFirst) {
     return { server: variableFirst[1], path: variableFirst[2] || '/' };
   }
@@ -147,6 +148,18 @@ const strategies = (authentication: unknown): any[] => {
     return authentication;
   }
   return authentication && typeof authentication === 'object' && Object.keys(authentication).length ? [authentication] : [];
+};
+
+// The headers a request is sent with: its own, and its folders' (outermost
+// first) that it doesn't set. One it has off doesn't count as set.
+export const withFolderHeaders = (own: any[] = [], folders: any[]): any[] => {
+  const same = (a: any, b: any) => (a.name || '').trim().toLowerCase() === (b.name || '').trim().toLowerCase();
+  const enabled = (headers: any[] = []) => headers.filter(header => header.name?.trim() && !header.disabled);
+  const inherited = folders.reduce((headers: any[], folder) => {
+    const nearer = enabled(folder.headers);
+    return [...headers.filter(header => !nearer.some(other => same(header, other))), ...nearer];
+  }, []).filter((header: any) => !enabled(own).some(mine => same(mine, header)));
+  return [...inherited, ...own];
 };
 
 const scopesOf = (scope?: string) => Object.fromEntries((scope || '').split(/[\s,]+/).filter(Boolean).map(name => [name, '']));
@@ -260,6 +273,23 @@ export function toOpenApi(resources: Resource[], name: string) {
   const paths: Record<string, Record<string, any>> = {};
   const tags = new Map<string, string | undefined>();
   const securitySchemes: Record<string, Record<string, unknown>> = {};
+  // a scheme's name in the document: the one it has there, with the scopes of
+  // both, or else the next free one (requests can have different OAuth 2 setups)
+  const registerScheme = (name: string, definition: Record<string, any>) => {
+    const withoutScopes = (scheme: unknown) => JSON.stringify(scheme, (key, value) => key === 'scopes' ? undefined : value);
+    for (let count = 1; ; count++) {
+      const candidate = count === 1 ? name : `${name}_${count}`;
+      const existing = securitySchemes[candidate] as Record<string, any> | undefined;
+      if (!existing) {
+        securitySchemes[candidate] = definition;
+        return candidate;
+      }
+      if (withoutScopes(existing) === withoutScopes(definition)) {
+        Object.keys(existing.flows || {}).forEach(flow => Object.assign(existing.flows[flow].scopes, definition.flows[flow].scopes));
+        return candidate;
+      }
+    }
+  };
   const operationIds = new Set<string>();
   for (const { request, folders, workspace } of requests) {
     const method = (request.method || 'GET').toLowerCase();
@@ -282,7 +312,7 @@ export function toOpenApi(resources: Resource[], name: string) {
     const queryParameters = [...queryInUrl, ...(request.parameters || [])].filter((param: any) => param.name).map((param: any) => ({
       name: param.name, in: 'query', schema: { type: 'string' }, ...exampleOf(param.value), ...(param.description ? { description: param.description } : {}),
     }));
-    const headerParameters = (request.headers || [])
+    const headerParameters = withFolderHeaders(request.headers, folders)
       .filter((header: any) => header.name && !LEFT_OUT_HEADERS.includes(header.name.toLowerCase()))
       .map((header: any) => ({ name: header.name, in: 'header', schema: { type: 'string' }, ...exampleOf(header.value), ...(header.description ? { description: header.description } : {}) }));
     const parameters = [...pathParameters, ...queryParameters, ...headerParameters]
@@ -290,9 +320,7 @@ export function toOpenApi(resources: Resource[], name: string) {
 
     const auth = authOf(request, folders);
     const scheme = auth && auth.type !== 'none' ? toSecurityScheme(auth) : undefined;
-    if (scheme) {
-      securitySchemes[scheme[0]] = scheme[1];
-    }
+    const schemeName = scheme && registerScheme(...scheme);
     const scopes = auth?.type === 'oauth2' ? Object.keys(scopesOf(auth.scope)) : [];
 
     let operationId = operationIdOf(request.name || `${method} ${path}`);
@@ -313,7 +341,7 @@ export function toOpenApi(resources: Resource[], name: string) {
         ...(parameters.length ? { parameters } : {}),
         ...(requestBody ? { requestBody } : {}),
         responses: toResponses(sorted(request._id).filter(child => child._type === 'response_example')),
-        ...(scheme ? { security: [{ [scheme[0]]: scopes }] } : auth?.type === 'none' ? { security: [] } : {}),
+        ...(schemeName ? { security: [{ [schemeName]: scopes }] } : auth?.type === 'none' ? { security: [] } : {}),
       },
     };
   }

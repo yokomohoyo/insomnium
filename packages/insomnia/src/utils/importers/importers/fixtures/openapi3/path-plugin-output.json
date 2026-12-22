@@ -41,7 +41,8 @@
       "name": "/path",
       "parameters": [],
       "parentId": "__WORKSPACE_ID__",
-      "url": "{{ _.base_url }}/path"
+      "url": "{{ _.base_url }}/path",
+      "description": "test"
     }
   ]
 }

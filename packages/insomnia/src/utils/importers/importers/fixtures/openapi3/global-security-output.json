@@ -71,7 +71,7 @@
       "headers": [],
       "authentication": [
         {
-          "addTo": "query",
+          "addTo": "queryParams",
           "key": "apiKeyHere",
           "type": "apikey",
           "value": "{{ _.apiKeyHere }}"

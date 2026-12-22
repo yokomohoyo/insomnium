@@ -183,3 +183,17 @@ export async function use() {
     expect(typeErrors(client)).toEqual([]);
   });
 });
+
+describe('names that would not compile', () => {
+  it('are changed: an operation starting with a digit, and parameters with the same name', async () => {
+    const parameter = (place: string) => ({ name: 'id', in: place, required: place === 'path', schema: { type: 'string' } });
+    const code = typescriptClient({
+      openapi: '3.0.3', info: { title: 'T', version: '1' }, servers: [{ url: 'https://a' }],
+      paths: { '/u/{id}': { get: { operationId: '2faStatus', parameters: [parameter('query'), parameter('path')], responses: {} } } },
+    });
+    expect(typeErrors(code)).toEqual([]);
+    const { client, sent } = run(code, { status: 200 });
+    await client.op2faStatus({ id: 'p', queryId: 'q' });
+    expect(sent[0].url).toBe('https://a/u/p?id=q');
+  });
+});

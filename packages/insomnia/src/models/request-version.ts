@@ -6,8 +6,8 @@ import * as requestOperations from '../models/helpers/request-operations';
 import type { GrpcRequest } from './grpc-request';
 import type { BaseModel } from './index';
 import type { McpRequest } from './mcp-request';
-import { isRequest, type Request } from './request';
-import { isWebSocketRequest, type WebSocketRequest } from './websocket-request';
+import { isRequest, optionalKeys as requestOptionalKeys, type Request } from './request';
+import { isWebSocketRequest, optionalKeys as webSocketOptionalKeys, type WebSocketRequest } from './websocket-request';
 
 export const name = 'Request Version';
 
@@ -34,7 +34,24 @@ const FIELDS_TO_IGNORE = [
   'description',
   'parentId',
   'name',
+  // what the request is to its spec and to the security checks, not what was sent
+  'specRequestId',
+  'securityRestricted',
 ] as const;
+
+// not removed by restoring a version from before there were any
+const KEPT_KEYS = ['savedMessages'];
+
+// The request as a version keeps it: an optional field it doesn't have is null,
+// so restoring the version can tell it had none from a version made before
+// that field was compared, which says nothing about it
+const asVersioned = (request: Request | WebSocketRequest) => {
+  const optional = (isRequest(request) ? requestOptionalKeys : webSocketOptionalKeys)
+    .filter(key => !KEPT_KEYS.includes(key) && !FIELDS_TO_IGNORE.some(ignored => ignored === key));
+  return { ...Object.fromEntries(optional.map(key => [key, null])), ...withoutUndefined(request) } as Request | WebSocketRequest;
+};
+
+const withoutUndefined = (request: object) => Object.fromEntries(Object.entries(request).filter(([, value]) => value !== undefined));
 
 export const isRequestVersion = (model: Pick<BaseModel, 'type'>): model is RequestVersion => (
   model.type === type
@@ -70,11 +87,12 @@ export async function create(request: Request | WebSocketRequest | GrpcRequest |
     ? decompressObject<Request | WebSocketRequest>(latestRequestVersion.compressedRequest)
     : null;
 
-  const hasChanged = _diffRequests(latestRequest, request);
+  const versioned = asVersioned(request);
+  const hasChanged = _diffRequests(latestRequest, versioned);
 
   if (hasChanged || !latestRequestVersion) {
     // Create a new version if the request has been modified
-    const compressedRequest = compressObject(request);
+    const compressedRequest = compressObject(versioned);
     return db.docCreate<RequestVersion>(type, {
       parentId,
       compressedRequest,
@@ -120,23 +138,26 @@ export async function restore(requestVersionId: string) {
   // Only restore fields that aren't blacklisted
   for (const field of FIELDS_TO_IGNORE) {
     if (field in requestPatch) {
-      delete requestPatch[field];
+      delete (requestPatch as Partial<Record<typeof field, unknown>>)[field];
     }
   }
 
-  return requestOperations.update(originalRequest, requestPatch);
+  // (null is a field the request didn't have, which undefined removes)
+  const patch = Object.fromEntries(Object.entries(requestPatch).map(([key, value]) =>
+    [key, value === null && [...requestOptionalKeys, ...webSocketOptionalKeys].includes(key) ? undefined : value]));
+  return requestOperations.update(originalRequest, patch);
 }
 function _diffRequests(rOld: Request | WebSocketRequest | null, rNew: Request | WebSocketRequest) {
   if (!rOld) {
     return true;
   }
 
-  for (const key of Object.keys(rOld) as (keyof typeof rOld)[]) {
+  for (const key of new Set([...Object.keys(rOld), ...Object.keys(rNew)] as (keyof typeof rOld)[])) {
     // Skip fields that aren't useful
     if (FIELDS_TO_IGNORE.find(field => field === key)) {
       continue;
     }
-    if (!deepEqual(rOld[key], rNew[key])) {
+    if (key in rOld !== key in rNew || !deepEqual(rOld[key], rNew[key])) {
       return true;
     }
   }

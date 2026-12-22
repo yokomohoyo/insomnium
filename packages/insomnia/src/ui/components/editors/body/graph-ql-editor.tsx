@@ -193,7 +193,7 @@ export const GraphQLEditor: FC<Props> = ({
     try {
       requestBody.variables = JSON.parse(requestBody.variables);
     } catch (err) {
-      requestBody.variables = '';
+      // not JSON until it's rendered: shown, and kept, as it is
     }
   }
   let documentAST;
@@ -655,7 +655,7 @@ export const GraphQLEditor: FC<Props> = ({
           enableNunjucks
           uniquenessKey={uniquenessKey ? uniquenessKey + '::variables' : undefined}
           showPrettifyButton={false}
-          defaultValue={jsonPrettify(JSON.stringify(requestBody.variables))}
+          defaultValue={typeof requestBody.variables === 'string' ? requestBody.variables : jsonPrettify(JSON.stringify(requestBody.variables))}
           className={className}
           getAutocompleteConstants={() => Object.keys(variableTypes)}
           lintOptions={{

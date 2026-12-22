@@ -54,10 +54,10 @@ describe('bruno', () => {
     expect((await request({})).authentication).toEqual({});
   });
 
-  it('sends a file body, and GraphQL whose variables are not JSON without them', async () => {
+  it('sends a file body, and GraphQL whose variables are JSON only once rendered with them as text', async () => {
     expect((await request({ body: { mode: 'file', file: [{ filePath: '/a.bin', contentType: 'image/png', selected: false }, { filePath: '/b.bin', selected: true }] } })).body)
       .toEqual({ mimeType: 'application/octet-stream', fileName: '/b.bin' });
     expect((await request({ body: { mode: 'graphql', graphql: { query: '{ a }', variables: '{ "x": {{x}} }' } } })).body)
-      .toEqual({ mimeType: 'application/graphql', text: '{"query":"{ a }"}' });
+      .toEqual({ mimeType: 'application/graphql', text: JSON.stringify({ query: '{ a }', variables: '{ "x": {{x}} }' }) });
   });
 });

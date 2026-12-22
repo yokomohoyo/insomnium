@@ -231,7 +231,8 @@ export const isRequestId = (id: string | null) => (
 );
 
 export const isEventStreamRequest = (model: Pick<BaseModel, 'type'>) => (
-  isRequest(model) && model.headers?.find(h => h.name === 'Accept')?.value === 'text/event-stream'
+  isRequest(model) && (model.headers || []).some(({ name, value, disabled }) =>
+    !disabled && name?.trim().toLowerCase() === 'accept' && value?.trim().toLowerCase() === 'text/event-stream')
 );
 
 export function init(): BaseRequest {

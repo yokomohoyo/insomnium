@@ -138,3 +138,47 @@ describe('toOpenApi()', () => {
     expect(requests.map((request: any) => request.name)).toEqual(['Create order', 'Sign in', 'Health']);
   });
 });
+
+describe('requests of other shapes', () => {
+  const documentOf = (requests: object[], others: object[] = [], data: object = {}) => toOpenApi([
+    { _id: 'wrk', _type: 'workspace', parentId: null, name: 'W' },
+    { _id: 'env', _type: 'environment', parentId: 'wrk', name: 'Base', data },
+    ...others as any[],
+    ...requests.map((request, index) => ({ _id: `req_${index}`, _type: 'request', parentId: 'wrk', name: `r${index}`, method: 'GET', metaSortKey: index, url: 'https://a/x', ...request })),
+  ], 'W') as any;
+
+  it('splits a URL whose scheme, host or port are apart', () => {
+    expect(splitUrl('{{ scheme }}://{{ host }}/orders?a=1')).toEqual({ server: '{{ scheme }}://{{ host }}', path: '/orders' });
+    expect(splitUrl('{{ base_url }}:8080/orders')).toEqual({ server: '{{ base_url }}:8080', path: '/orders' });
+    expect(splitUrl('{{ sub }}.a.test:{{ port }}/orders')).toEqual({ server: '{{ sub }}.a.test:{{ port }}', path: '/orders' });
+    expect(splitUrl('{{ base_url }}{{ path }}')).toEqual({ server: '{{ base_url }}', path: '{{ path }}' });
+    expect(splitUrl('{{ base_url }}')).toEqual({ server: '{{ base_url }}', path: '/' });
+    // one made to be slow to split isn't
+    const started = Date.now();
+    splitUrl(`{{a}}.{{${'}}{{'.repeat(5000)}`);
+    expect(Date.now() - started).toBeLessThan(1000);
+    const document = documentOf([{ url: '{{ scheme }}://{{ host }}/orders' }], [], { scheme: 'https', host: 'h.test' });
+    expect(document.servers[0].url).toBe('https://h.test');
+    expect(Object.keys(document.paths)).toEqual(['/orders']);
+  });
+
+  it("has a folder's headers, unless the request sets them", () => {
+    const folder = { _id: 'fld', _type: 'request_group', parentId: 'wrk', name: 'F', headers: [{ name: 'X-Tenant', value: 'acme' }, { name: 'X-Off', value: '1', disabled: true }] };
+    const tenant = (headers: object[]) => documentOf([{ parentId: 'fld', headers }], [folder]).paths['/x'].get.parameters;
+    expect(tenant([])).toEqual([{ name: 'X-Tenant', in: 'header', schema: { type: 'string' }, example: 'acme' }]);
+    expect(tenant([{ name: 'x-tenant', value: 'own' }])).toEqual([{ name: 'x-tenant', in: 'header', schema: { type: 'string' }, example: 'own' }]);
+    expect(tenant([{ name: 'X-Tenant', value: 'off', disabled: true }])[0].example).toBe('acme');
+  });
+
+  it('keeps each OAuth 2 setup, one with the scopes of all that share it', () => {
+    const oauth = (accessTokenUrl: string, scope: string) => ({ type: 'oauth2', grantType: 'client_credentials', accessTokenUrl, scope });
+    const document = documentOf([
+      { url: 'https://a/1', authentication: oauth('https://t1', 'read') }, { url: 'https://a/2', authentication: oauth('https://t1', 'write') }, { url: 'https://a/3', authentication: oauth('https://t2', 'read') },
+    ]);
+    expect(document.components.securitySchemes).toEqual({
+      oauth2: { type: 'oauth2', flows: { clientCredentials: { tokenUrl: 'https://t1', scopes: { read: '', write: '' } } } },
+      oauth2_2: { type: 'oauth2', flows: { clientCredentials: { tokenUrl: 'https://t2', scopes: { read: '' } } } },
+    });
+    expect(['/1', '/2', '/3'].map(path => document.paths[path].get.security)).toEqual([[{ oauth2: ['read'] }], [{ oauth2: ['write'] }], [{ oauth2_2: ['read'] }]]);
+  });
+});

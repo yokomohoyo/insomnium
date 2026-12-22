@@ -87,3 +87,15 @@ describe('a change since the last commit', () => {
     expect(await GitVCS.readWorkingFile(path.join(GIT_INSOMNIA_DIR, 'Request', 'gone.yml'))).toBeNull();
   });
 });
+
+describe('a repeated name', () => {
+  const headers = (...values: string[]) => request({ headers: values.map(value => ({ name: 'X-Tag', value })) });
+
+  it('is changed when one of its values is, and added or removed when there are more or fewer', () => {
+    const detail = (before: string, after: string) => docDiff(before, after).changes[0].detail;
+    expect(detail(headers('a', 'b'), headers('c', 'b'))).toBe('changed X-Tag');
+    expect(detail(headers('a', 'b'), headers('b', 'a'))).toBe('reordered');
+    expect(detail(headers('a'), headers('a', 'b'))).toBe('added X-Tag');
+    expect(detail(headers('a', 'b'), headers('a'))).toBe('removed X-Tag');
+  });
+});

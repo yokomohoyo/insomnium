@@ -215,10 +215,8 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
   // Map new IDs
   ResourceIdMap.set(workspaceId, existingWorkspace._id);
   ResourceIdMap.set('__WORKSPACE_ID__', existingWorkspace._id);
-  const toImport = resources.find(isWorkspace);
-  if (toImport) {
-    ResourceIdMap.set(toImport._id, existingWorkspace._id);
-  }
+  // (an import can have several collections, which all go in this one)
+  resources.filter(isWorkspace).forEach(({ _id }) => ResourceIdMap.set(_id, existingWorkspace._id));
 
   const optionalResources = resources.filter(
     resource =>
@@ -246,15 +244,16 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
   const baseEnvironment = await models.environment.getOrCreateForParentId(workspaceId);
   guard(baseEnvironment, 'Could not create base environment');
 
-  // the imported collection's own variables (its base environment): those this
+  // the imported collections' own variables (their base environments): those this
   // workspace doesn't have yet, so an import adds them without changing a
   // value set here
-  const importedBase = remapTemplateIds(resources.filter(isEnvironment).find(environment => !isSubEnvironmentResource(environment)), ResourceIdMap);
-  const added = Object.keys(importedBase?.data || {}).filter(key => !(key in (baseEnvironment.data || {})));
-  if (importedBase && added.length) {
+  const importedBases = resources.filter(isEnvironment).filter(environment => !isSubEnvironmentResource(environment));
+  const importedData = Object.assign({}, ...importedBases.reverse().map(environment => remapTemplateIds(environment, ResourceIdMap).data));
+  const added = Object.keys(importedData).filter(key => !(key in (baseEnvironment.data || {})));
+  if (added.length) {
     const order = baseEnvironment.dataPropertyOrder;
     await models.environment.update(baseEnvironment, {
-      data: { ...importedBase.data, ...baseEnvironment.data },
+      data: { ...importedData, ...baseEnvironment.data },
       // the editor's key order, when it keeps one, with the new keys after
       ...(order?.['&'] ? { dataPropertyOrder: { ...order, '&': [...order['&'], ...added] } } : {}),
     });
