@@ -96,4 +96,24 @@ describe('MqttSession', () => {
     expect(mqtt.receive(Buffer.from('20020004', 'hex'))).toBe('CONNACK: refused, the user name or password was wrong');
     expect(sent).toHaveLength(1);
   });
+
+  it.each([
+    ['3000', 3],
+    ['3003000561', 3],
+    ['320300016a', 3],
+    ['400100', 4],
+    ['30ffffffff01', 3],
+  ])('closes on a packet that is not whole: %s', (bytes, type) => {
+    const { mqtt } = session();
+    expect(mqtt.receive(Buffer.from(bytes, 'hex'))).toBe(`Malformed MQTT packet, type ${type}`);
+  });
+
+  it('waits for the rest of a packet, and its length', () => {
+    const { mqtt, logged } = session();
+    const whole = publishPacket({ topic: 'a', qos: 0, retain: false }, Buffer.from('x'.repeat(200)));
+    expect(mqtt.receive(whole.subarray(0, 2))).toBeUndefined();
+    expect(mqtt.receive(whole.subarray(2, 50))).toBeUndefined();
+    expect(mqtt.receive(whole.subarray(50))).toBeUndefined();
+    expect(logged).toEqual([['INCOMING', `a: ${'x'.repeat(200)}`]]);
+  });
 });

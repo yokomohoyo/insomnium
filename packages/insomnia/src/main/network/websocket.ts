@@ -30,7 +30,7 @@ import { urlMatchesCertHost } from '../../network/url-matches-cert-host';
 import { setDefaultProtocol } from '../../utils/url/protocol';
 import { buildQueryStringFromParams, joinUrlAndQueryString } from '../../utils/url/querystring';
 import { getCaBundle } from './ca-bundle';
-import { ConnectionLogs, findEvents, findEventsSince, saveErrorResponse, saveResponse, storeSetCookies } from './connection-log';
+import { ConnectionLogs, findEvents, findEventsSince, headerList, saveErrorResponse, saveResponse, storeSetCookies } from './connection-log';
 import { connectionInit, type GraphqlSubscription, graphqlWsReplies, withGraphqlProtocol } from './graphql-ws';
 import { MQTT_PROTOCOL, type MqttOptions, type MqttPublish, MqttSession } from './mqtt';
 import { describeProxy, proxyFor } from './proxy';
@@ -134,7 +134,7 @@ const parseResponseAndBuildTimeline = (url: string, incomingMessage: IncomingMes
   const statusMessage = incomingMessage.statusMessage || '';
   const statusCode = incomingMessage.statusCode || 0;
   const httpVersion = incomingMessage.httpVersion;
-  const responseHeaders = Object.entries(incomingMessage.headers).map(([name, value]) => ({ name, value: value?.toString() || '' }));
+  const responseHeaders = headerList(incomingMessage.headers);
   const headersIn = responseHeaders.map(({ name, value }) => `${name}: ${value}`).join('\n');
   const timeline = [
     { value: `Preparing request to ${url}`, name: 'Text', timestamp: Date.now() },
@@ -212,7 +212,7 @@ const openWebSocketConnection = async (
       ({ ...acc, [name.toLowerCase() || '']: value || '' });
     const headers = options.headers;
     let url = options.url;
-    let authCookie = null;
+    const authCookies: string[] = [];
     // the headers auth adds, which a redirect to another host doesn't get
     const authHeaders: string[] = [];
     const wsAuthStrategies = getAuthStrategies(options.authentication).filter(s => !s.disabled);
@@ -231,10 +231,10 @@ const openWebSocketConnection = async (
           headers.push({ name: auth.headerName || key, value });
           authHeaders.push((auth.headerName || key).toLowerCase());
         } else if (addTo === COOKIE) {
-          authCookie = `${key}=${value}`;
+          authCookies.push(`${key}=${value}`);
         } else if (addTo === QUERY_PARAMS) {
           const qs = buildQueryStringFromParams([{ name: key, value }]);
-          url = joinUrlAndQueryString(options.url, qs);
+          url = joinUrlAndQueryString(url, qs);
         }
       } else if (auth.type === AUTH_BEARER) {
         const { token, prefix } = auth;
@@ -272,17 +272,17 @@ const openWebSocketConnection = async (
 
       if (pfx) {
         logs.text(options.requestId, `Adding SSL P12 certificate: ${pfx}`);
-        pfxCertificates.push({ buf: fs.readFileSync(pfx, 'utf-8'), passphrase: passphrase ?? undefined });
+        pfxCertificates.push({ buf: fs.readFileSync(pfx), passphrase: passphrase ?? undefined });
       }
     });
 
-    if (request.settingSendCookies && options.cookieJar.cookies.length) {
-      const jar = jarFromCookies(options.cookieJar.cookies);
-      const cookieHeader = jar.getCookieStringSync(options.url);
-      const cookieHeaderWithAuth = cookieHeader ? `${cookieHeader};${authCookie ?? ''}` : `${authCookie};`;
-      if (cookieHeaderWithAuth) {
-        lowerCasedEnabledHeaders['cookie'] = cookieHeaderWithAuth;
-      }
+    // the request's own Cookie header, the jar's for this URL, and the auth's
+    const jarCookies = request.settingSendCookies && options.cookieJar.cookies.length
+      ? jarFromCookies(options.cookieJar.cookies).getCookieStringSync(options.url)
+      : '';
+    const cookies = [lowerCasedEnabledHeaders['cookie'], jarCookies, ...authCookies].filter(Boolean).join('; ');
+    if (cookies) {
+      lowerCasedEnabledHeaders['cookie'] = cookies;
     }
 
     const followRedirects = {
@@ -365,8 +365,8 @@ const openWebSocketConnection = async (
       }
 
       if (request.settingStoreCookies && getSetCookieHeaders(responseHeaders).length) {
-        // the stored URL, not the one connected to
-        await storeSetCookies({ headers: responseHeaders, currentUrl: request.url, cookieJar: options.cookieJar, timeline });
+        // the URL as rendered, without what the auth adds to it
+        await storeSetCookies({ headers: responseHeaders, currentUrl: options.url, cookieJar: options.cookieJar, timeline });
       }
 
       timeline.forEach(entry => logs.timeline(options.requestId, entry));
@@ -633,8 +633,10 @@ const closeWebSocketConnection = (
     broadcastReadyState(options.requestId);
     return;
   }
-  // an MQTT client says it's leaving
-  MqttSessions.get(options.requestId)?.close();
+  // an MQTT client says it's leaving, once it's connected
+  if (ws.readyState === WebSocket.OPEN) {
+    MqttSessions.get(options.requestId)?.close();
+  }
   closeOnPurpose(options.requestId, ws);
 };
 

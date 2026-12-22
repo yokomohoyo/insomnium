@@ -8,6 +8,8 @@ import { CookieJar } from 'tough-cookie';
 import * as uuid from 'uuid';
 import type { SelectedValue } from 'xpath';
 
+import { findInJson } from '../../../common/json-path';
+import { isRawNumber } from '../../../common/precise-json';
 import * as models from '../../../models';
 import type { Request, RequestParameter } from '../../../models/request';
 import type { Response } from '../../../models/response';
@@ -583,16 +585,15 @@ const localTemplatePlugins: { templateTag: PluginTemplateTag }[] = [
         },
       ],
       run(_context, jsonString, filter) {
-        let body;
         try {
-          body = JSON.parse(jsonString);
+          JSON.parse(jsonString);
         } catch (err) {
           throw new Error(`Invalid JSON: ${err.message}`);
         }
 
         let results;
         try {
-          results = JSONPath({ json: body, path: filter });
+          results = findInJson(filter, jsonString);
         } catch (err) {
           throw new Error(`Invalid JSONPath query: ${filter}`);
         }
@@ -601,7 +602,8 @@ const localTemplatePlugins: { templateTag: PluginTemplateTag }[] = [
           throw new Error(`JSONPath query returned no results: ${filter}`);
         }
 
-        return results[0];
+        // a number kept as its text is written as it was
+        return isRawNumber(results[0]) ? JSON.stringify(results[0]) : results[0];
       },
     },
   },
@@ -998,17 +1000,16 @@ const localTemplatePlugins: { templateTag: PluginTemplateTag }[] = [
           }
 
           if (sanitizedFilter.indexOf('$') === 0) {
-            let bodyJSON;
             let results;
 
             try {
-              bodyJSON = JSON.parse(body);
+              JSON.parse(body);
             } catch (err) {
               throw new Error(`Invalid JSON: ${err.message}`);
             }
 
             try {
-              results = JSONPath({ json: bodyJSON, path: sanitizedFilter });
+              results = findInJson(sanitizedFilter, body);
             } catch (err) {
               throw new Error(`Invalid JSONPath query: ${sanitizedFilter}`);
             }

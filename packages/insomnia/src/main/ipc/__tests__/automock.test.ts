@@ -209,4 +209,30 @@ describe('generateRequestTemplate', () => {
     `);
     expect(() => generateRequestTemplate(s, 'DoesNotExist')).toThrow(/not found/);
   });
+
+  it("keeps a nested message's fields beside its oneof and optional ones", () => {
+    const s = svc(`
+      syntax = "proto3";
+      message Who { string name = 1; optional int32 age = 2; oneof contact { string email = 3; string phone = 4; } string city = 5; }
+      message Req { Who who = 1; map<string, Who> people = 2; }
+      message Res {}
+      service S { rpc M (Req) returns (Res); }
+    `);
+    expect(generateRequestTemplate(s, 'M')).toStrictEqual({ who: { name: '', age: 0, email: '', city: '' }, people: {} });
+    const { plain } = mockRequestMethods(s).M();
+    expect(plain.who).toStrictEqual({ name: 'Hello', age: 10, email: 'Hello', city: 'Hello' });
+    expect(plain.people.Hello).toStrictEqual(plain.who);
+  });
+
+  it('fills in a field name that many messages have', () => {
+    const names = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+    const s = svc(`
+      syntax = "proto3";
+      ${names.map(name => `message ${name} { string name = 1; }`).join('\n')}
+      message Req { ${names.map((name, index) => `${name} ${name.toLowerCase()} = ${index + 1};`).join(' ')} }
+      message Res {}
+      service S { rpc M (Req) returns (Res); }
+    `);
+    expect(generateRequestTemplate(s, 'M')).toStrictEqual(Object.fromEntries(names.map(name => [name.toLowerCase(), { name: '' }])));
+  });
 });

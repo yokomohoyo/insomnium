@@ -111,6 +111,11 @@ export const saveErrorResponse = async (
   }, settings.maxHistoryResponses);
 };
 
+// A response's headers as a list, one for each value: a server sends a
+// Set-Cookie for every cookie, which come as an array
+export const headerList = (headers: Record<string, unknown>): { name: string; value: string }[] =>
+  Object.entries(headers).flatMap(([name, value]) => (Array.isArray(value) ? value : [value]).map(one => ({ name, value: one?.toString() || '' })));
+
 // The response's Set-Cookie headers into the jar, as cookies set by
 // `currentUrl`, with what happened added to the timeline
 export const storeSetCookies = async ({ headers, currentUrl, cookieJar, timeline }: {

@@ -6,13 +6,13 @@ import CodeMirror, { type CodeMirrorLinkClickCallback, type EditorConfiguration,
 import type { GraphQLInfoOptions } from 'codemirror-graphql/info';
 import type { ModifiedGraphQLJumpOptions } from 'codemirror-graphql/jump';
 import deepEqual from 'deep-equal';
-import { JSONPath } from 'jsonpath-plus';
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useRouteLoaderData } from 'react-router-dom';
 import { useMount, useUnmount } from 'react-use';
 import vkBeautify from 'vkbeautify';
 
 import { isMac } from '../../../common/constants';
+import { findInJson } from '../../../common/json-path';
 import * as misc from '../../../common/misc';
 import type { KeyCombination } from '../../../common/settings';
 import { getTagDefinitions } from '../../../templating/index';
@@ -231,9 +231,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
       let jsonString = code;
       if (updateFilter && filter) {
         try {
-          const codeObj = JSON.parse(code);
-          const results = JSONPath({ json: codeObj, path: filter.trim() });
-          jsonString = JSON.stringify(results);
+          jsonString = JSON.stringify(findInJson(filter.trim(), code));
         } catch (err) {
           console.log('[jsonpath] Error: ', err);
           jsonString = '[]';

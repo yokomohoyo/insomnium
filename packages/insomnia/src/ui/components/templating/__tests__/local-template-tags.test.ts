@@ -141,6 +141,18 @@ describe('the tags in a template', () => {
   });
 });
 
+describe('jsonpath', () => {
+  it('gives a long number with all its digits', async () => {
+    const { run } = localTemplateTags.find(({ templateTag }) => templateTag.name === 'jsonpath')!.templateTag;
+    const json = '{"id":9007199254740993,"n":1.5,"s":"x"}';
+    expect(await run({} as any, json, '$.id')).toBe('9007199254740993');
+    expect(await run({} as any, json, '$.n')).toBe(1.5);
+    expect(await run({} as any, json, '$.s')).toBe('x');
+    expect(() => run({} as any, '{', '$.id')).toThrow('Invalid JSON');
+    expect(() => run({} as any, json, '$.nothing')).toThrow('no results');
+  });
+});
+
 describe('response', () => {
   it("reads only this collection's requests' responses", async () => {
     const tag = localTemplateTags.find(({ templateTag }) => templateTag.name === 'response')!.templateTag;

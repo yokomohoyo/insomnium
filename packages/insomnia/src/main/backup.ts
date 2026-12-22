@@ -1,9 +1,10 @@
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import electron from 'electron';
 
 import { version } from '../../package.json';
+import { renameWithRetry } from '../common/rename-with-retry';
 
 // Holds the version that last ran, so a launch can tell the app was upgraded
 const LAST_VERSION_FILE = 'last-run-version';
@@ -54,34 +55,17 @@ async function copyDataFiles(dataPath: string, files: string[], unfinishedPath: 
   await writeFile(path.join(unfinishedPath, COPIED_BEFORE_FILE), version);
 }
 
-// Windows can refuse to rename a folder for a while after files were written into it,
-// for example while antivirus scans them. graceful-fs retries for the same reason.
-async function renameWithRetry(from: string, to: string) {
-  const start = Date.now();
-  for (let wait = 10; ; wait = Math.min(wait + 10, 100)) {
-    try {
-      return await rename(from, to);
-    } catch (err) {
-      const busy = process.platform === 'win32' && ['EPERM', 'EACCES', 'EBUSY'].includes(err.code);
-      if (!busy || Date.now() - start >= RENAME_RETRY_MS) {
-        throw err;
-      }
-    }
-    await new Promise(resolve => setTimeout(resolve, wait));
-  }
-}
-
 // Replaced, not merged, so an old write-ahead log is never paired with a newer database.
 // Every step is a rename, so a failure leaves each copy whole, and the next launch finishes.
 async function moveIntoPlace(unfinishedPath: string, backupPath: string) {
   const replacedPath = path.join(path.dirname(backupPath), REPLACED_PREFIX + path.basename(backupPath));
   await rm(replacedPath, { recursive: true, force: true });
-  await renameWithRetry(backupPath, replacedPath).catch(err => {
+  await renameWithRetry(backupPath, replacedPath, RENAME_RETRY_MS).catch(err => {
     if (err.code !== 'ENOENT') {
       throw err;
     }
   });
-  await renameWithRetry(unfinishedPath, backupPath);
+  await renameWithRetry(unfinishedPath, backupPath, RENAME_RETRY_MS);
   await rm(replacedPath, { recursive: true, force: true });
 }
 

@@ -6,11 +6,11 @@ import * as models from '../models';
 import type { Request } from '../models/request';
 import type { Response } from '../models/response';
 import { isWorkspace } from '../models/workspace';
-import { getAuthHeaders } from '../network/authentication';
+import { getAuthHeaders, getAuthQueryParamsList } from '../network/authentication';
 import * as plugins from '../plugins';
 import * as pluginContexts from '../plugins/context/index';
 import { RenderError } from '../templating/index';
-import { smartEncodeUrl } from '../utils/url/querystring';
+import { addSegValuesToUrl, buildQueryStringFromParams, joinUrlAndQueryString, smartEncodeUrl } from '../utils/url/querystring';
 import { getAppVersion } from './constants';
 import { jarFromCookies } from './cookies';
 import { database } from './database';
@@ -364,7 +364,10 @@ async function exportHarWithRenderedRequest(
   renderedRequest: RenderedRequest,
   addContentLength = false,
 ) {
-  const url = smartEncodeUrl(renderedRequest.url, renderedRequest.settingEncodeUrl);
+  // the :name parts of the path filled in, as they are on send
+  const url = smartEncodeUrl(addSegValuesToUrl(renderedRequest.url, renderedRequest.segmentParams), renderedRequest.settingEncodeUrl);
+  const queryString = getRequestQueryString(renderedRequest);
+  const postData = getRequestPostData(renderedRequest);
 
   if (addContentLength) {
     const hasContentLengthHeader =
@@ -372,7 +375,7 @@ async function exportHarWithRenderedRequest(
 
     if (!hasContentLengthHeader) {
       const name = 'Content-Length';
-      const value = Buffer.byteLength((renderedRequest.body || {}).text || '').toString();
+      const value = Buffer.byteLength(postData?.text || '').toString();
       renderedRequest.headers.push({
         name,
         value,
@@ -381,7 +384,8 @@ async function exportHarWithRenderedRequest(
   }
 
   // Push every emitted auth header (multi-strategy aware).
-  const authHeaders = await getAuthHeaders(renderedRequest, url);
+  // Those that sign the URL sign all of it.
+  const authHeaders = await getAuthHeaders(renderedRequest, smartEncodeUrl(joinUrlAndQueryString(url, buildQueryStringFromParams(queryString)), renderedRequest.settingEncodeUrl));
   for (const header of authHeaders) {
     renderedRequest.headers.push({ name: header.name, value: header.value });
   }
@@ -392,8 +396,8 @@ async function exportHarWithRenderedRequest(
     httpVersion: 'HTTP/1.1',
     cookies: getRequestCookies(renderedRequest),
     headers: getRequestHeaders(renderedRequest),
-    queryString: getRequestQueryString(renderedRequest),
-    postData: getRequestPostData(renderedRequest),
+    queryString,
+    postData,
     headersSize: -1,
     bodySize: -1,
     settingEncodeUrl: renderedRequest.settingEncodeUrl,
@@ -402,6 +406,9 @@ async function exportHarWithRenderedRequest(
 }
 
 function getRequestCookies(renderedRequest: RenderedRequest) {
+  if (renderedRequest.settingSendCookies === false) {
+    return [];
+  }
   const jar = jarFromCookies(renderedRequest.cookieJar.cookies);
   const domainCookies = renderedRequest.url ? jar.getCookiesSync(renderedRequest.url) : [];
   const harCookies: HarCookie[] = domainCookies.map(mapCookie);
@@ -472,16 +479,17 @@ function mapCookie(cookie: ToughCookie) {
   return harCookie;
 }
 
-function getResponseContent(response: Response) {
-  let body = models.response.getBodyBuffer(response);
+const isText = (bytes: Buffer, text: string) => Buffer.from(text, 'utf8').equals(bytes);
 
-  if (body === null) {
-    body = Buffer.alloc(0);
-  }
+function getResponseContent(response: Response) {
+  const found = models.response.getBodyBuffer(response);
+  const body = typeof found === 'string' ? Buffer.from(found) : found || Buffer.alloc(0);
+  const text = body.toString('utf8');
   const harContent: HarContent = {
     size: Buffer.byteLength(body),
     mimeType: response.contentType,
-    text: body.toString('utf8'),
+    // bytes that aren't text (an image) would be lost as it
+    ...(isText(body, text) ? { text } : { text: body.toString('base64'), encoding: 'base64' }),
   };
   return harContent;
 }
@@ -505,7 +513,8 @@ function getRequestHeaders(renderedRequest: RenderedRequest) {
 }
 
 function getRequestQueryString(renderedRequest: RenderedRequest): HarQueryString[] {
-  return renderedRequest.parameters.map<HarQueryString>(parameter => ({
+  // with the API key or token that the auth sends in the query
+  return [...renderedRequest.parameters, ...getAuthQueryParamsList(renderedRequest.authentication)].map<HarQueryString>(parameter => ({
     name: parameter.name,
     value: parameter.value,
   }));
@@ -515,8 +524,12 @@ function getRequestPostData(renderedRequest: RenderedRequest): HarPostData | und
   let body;
   if (renderedRequest.body.fileName) {
     try {
+      const bytes = fs.readFileSync(renderedRequest.body.fileName);
+      const text = bytes.toString('utf8');
+      // (HAR has no way to hold other bytes here: Base64, for want of better)
       body = {
-        text: fs.readFileSync(renderedRequest.body.fileName, 'base64'),
+        mimeType: renderedRequest.body.mimeType,
+        text: isText(bytes, text) ? text : bytes.toString('base64'),
       };
     } catch (error) {
       console.warn('[code gen] Failed to read file', error);

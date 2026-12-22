@@ -147,15 +147,17 @@ ${each}
 
 // A CSV file with a header row, or a JSON array of objects
 export const parseDataFile = (file: string, text: string): Record<string, unknown>[] => {
+  // a byte order mark, as Windows' editors put first
+  const content = text.replace(/^\ufeff/, '');
   if (/\.json$/i.test(file)) {
-    const parsed = JSON.parse(text);
+    const parsed = JSON.parse(content);
     const rows = Array.isArray(parsed) ? parsed : [parsed];
     if (!rows.every(row => row && typeof row === 'object' && !Array.isArray(row))) {
       throw new Error(`${file} must hold an object, or an array of objects`);
     }
     return rows;
   }
-  const { data, errors } = Papa.parse<Record<string, string>>(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text, { header: true, skipEmptyLines: true });
+  const { data, errors } = Papa.parse<Record<string, string>>(content, { header: true, skipEmptyLines: true });
   // a file with one column has no delimiter to find, and the default is right
   const problems = errors.filter(error => error.code !== 'UndetectableDelimiter');
   if (problems.length) {
