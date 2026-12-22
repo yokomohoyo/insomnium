@@ -102,6 +102,19 @@ describe('open tabs', () => {
 
     expect(withTabAt(['a', 'b'], 'a', 1)).toEqual(['a', 'b']);
     expect(withTabAt(['a'], 'b', 5)).toEqual(['a', 'b']);
+    // one too many lets the oldest of the others go, not the one reopened
+    expect(withTabAt(['b', 'c', 'd'], 'a', 0, 3)).toEqual(['a', 'c', 'd']);
+  });
+
+  it('lets a deleted request go before one that still shows', () => {
+    const gone = (id: string) => id.startsWith('gone');
+
+    expect(withTab(['a', 'gone1', 'b', 'gone2'], 'c', 4, gone)).toEqual(['a', 'b', 'gone2', 'c']);
+    expect(withTab(['a', 'b'], 'c', 2, gone)).toEqual(['b', 'c']);
+    // (a request just made may not be in the list yet)
+    expect(withTab(['a', 'b'], 'gone', 2, gone)).toEqual(['b', 'gone']);
+    expect(withTabAt(['a', 'gone1'], 'c', 0, 2, gone)).toEqual(['c', 'a']);
+    expect(withTabDropped(['a', 'gone1'], 'c', 'a', 2, gone)).toEqual(['c', 'a']);
   });
 
   describe('a tab dragged along the strip', () => {

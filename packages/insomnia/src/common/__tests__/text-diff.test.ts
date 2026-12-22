@@ -79,3 +79,22 @@ describe('comparable()', () => {
     expect(comparable('')).toBe('');
   });
 });
+
+describe('large numbers', () => {
+  it('shows two that differ past what a double holds as different', () => {
+    const [before, after] = ['{"id":9007199254740992}', '{"id":9007199254740993}'].map(comparable);
+
+    expect(marks(before, after)).toEqual([' {', '-  "id": 9007199254740992', '+  "id": 9007199254740993', ' }']);
+    // (the same number written another way is still the same)
+    expect(comparable('{"n":1.0,"m":1e3}')).toBe(comparable('{"n":1,"m":1000}'));
+  });
+});
+
+it('leaves out a long unchanged end without looking through it again for each line', () => {
+  const same = Array.from({ length: 300_000 }, (_, index) => String(index)).join('\n');
+  const diff = diffLines(`x\n${same}`, `y\n${same}`);
+  const began = Date.now();
+
+  expect(diffWithContext(diff)).toHaveLength(5);
+  expect(Date.now() - began).toBeLessThan(2000);
+});

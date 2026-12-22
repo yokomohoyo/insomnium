@@ -60,7 +60,7 @@ site, with a quote in a parameter, ${RATE_LIMIT_REQUESTS} times in a row), and i
 at. Any other request is never sent. Nothing sent is kept.
 
 Exits 1 when a finding is as severe as --fail-on, or a request that should have
-been tested couldn't be; 2 when the run can't start. With --baseline, only a
+been tested couldn't be (it got no successful answer to compare with, say); 2 when the run can't start. With --baseline, only a
 finding the baseline doesn't have fails the run.
 
 Run it only against an API you're allowed to test. ${ALLOW_FLAG} says

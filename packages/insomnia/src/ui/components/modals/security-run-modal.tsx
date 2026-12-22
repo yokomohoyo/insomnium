@@ -55,7 +55,7 @@ const ItemRow: FC<{ item: SecurityRunItem; onOpen: (requestId: string) => void }
   const worst = SEVERITIES.find(severity => item.findings.some(finding => finding.severity === severity));
   return (
     <li className="py-2 border-b border-solid border-[--hl-sm]" data-testid={`security-run-item-${item.requestId}`}>
-      <details open={item.findings.length > 0}>
+      <details open={item.findings.length > 0 || item.failed}>
         <summary className="cursor-pointer">
           <span className="txt-sm faint">{[...item.folders, ''].join(' / ')}</span>
           <button
@@ -69,12 +69,14 @@ const ItemRow: FC<{ item: SecurityRunItem; onOpen: (requestId: string) => void }
           </button>
           {item.restricted ? <i className="fa fa-user-shield warning margin-left-sm" title={t('Only some API users may call it')} aria-label={t('Only some API users may call it')} /> : null}
           <span className="txt-sm faint margin-left-sm">{item.method} {item.url}</span>
-          <span className={`txt-sm margin-left-sm ${worst ? SEVERITY_CLASSES[worst] : item.outcome === 'skipped' ? 'faint' : 'success'}`}>
-            {item.outcome === 'skipped'
-              ? t('not checked')
-              : item.findings.length
-                ? t('{count, plural, one {# finding} other {# findings}}', { count: item.findings.length })
-                : t('nothing found')}
+          <span className={`txt-sm margin-left-sm ${item.failed ? 'warning' : worst ? SEVERITY_CLASSES[worst] : item.outcome === 'skipped' ? 'faint' : 'success'}`}>
+            {item.failed
+              ? t('could not be tested')
+              : item.outcome === 'skipped'
+                ? t('not checked')
+                : item.findings.length
+                  ? t('{count, plural, one {# finding} other {# findings}}', { count: item.findings.length })
+                  : t('nothing found')}
           </span>
         </summary>
         <div className="pad-left">
@@ -184,6 +186,8 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
   };
 
   const found = summary ? SEVERITIES.filter(severity => summary.findings[severity]) : [];
+  // the ones that should have been tested and weren't: "nothing found" isn't said of those
+  const failed = items.filter(item => item.failed).length;
   const started = running || items.length > 0;
 
   return (
@@ -253,9 +257,9 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
           {error && <p className="notice error">{error}</p>}
           {started && (
             <section>
-              <p data-testid="security-run-summary" className={summary ? (summary.findings.high ? 'danger' : summary.findings.medium ? 'warning' : 'success') : 'faint'}>
+              <p data-testid="security-run-summary" className={summary ? (summary.findings.high ? 'danger' : summary.findings.medium || failed ? 'warning' : 'success') : 'faint'}>
                 {summary
-                  ? `${found.length ? found.map(severity => `${summary.findings[severity]} ${severityLabel(severity)}`).join(', ') : t('Nothing found')} · ${t('{count, plural, one {# request sent} other {# requests sent}}', { count: summary.requests })}${summary.stopped ? ` · ${t('stopped')}` : ''}`
+                  ? `${found.length ? found.map(severity => `${summary.findings[severity]} ${severityLabel(severity)}`).join(', ') : t('Nothing found')} · ${t('{count, plural, one {# request sent} other {# requests sent}}', { count: summary.requests })}${failed ? ` · ${t('{count} could not be tested', { count: failed })}` : ''}${summary.stopped ? ` · ${t('stopped')}` : ''}`
                   : t('Checking: {done} of {total}', { done: items.length, total: requests?.length || 0 })}
               </p>
               <ul aria-label={t('Security check results')} className="list-none m-0 p-0">

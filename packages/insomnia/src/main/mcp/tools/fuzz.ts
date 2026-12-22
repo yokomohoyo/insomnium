@@ -1,12 +1,12 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { chooseFuzz, FUZZ_LISTS, FUZZ_MODES, type FuzzMode, fuzzPlanSize } from '../../../common/fuzz';
+import { chooseFuzz, FUZZ_LISTS, FUZZ_MODES, type FuzzMode, fuzzPlanSize, type FuzzPoint } from '../../../common/fuzz';
 import { isSafeToRepeat } from '../../../common/security-tests';
 import * as models from '../../../models';
 import { isRequest } from '../../../models/request';
 import { FUZZ_MAX_ATTEMPTS, type FuzzAttemptResult, listFuzzPoints, runFuzz } from '../../../network/fuzz-run';
-import { assertSafeRequestUrl, fail, findWorkspaceForRequest, foreignEnvironment, json, notFound } from './util';
+import { assertSafeRequestUrl, fail, findWorkspaceForRequest, foreignEnvironment, json, maskValues, notFound, redactUrl } from './util';
 
 // What the user is asked before a fuzz: it sends the request once for each
 // attempt, each with a value swapped for a payload made to break things, and
@@ -38,8 +38,18 @@ const QUIET_ATTEMPTS = 100;
 // one whose name or shape says so is not handed over
 const CREDENTIAL_NAME = /auth|token|key|secret|passw|cookie|session|credential|signature/i;
 const CREDENTIAL_VALUE = /^(bearer|basic)\s|^eyJ[\w-]+\.[\w-]+\./i;
-const shownValue = ({ label, original }: { label: string; original: string }) =>
-  CREDENTIAL_NAME.test(label) || CREDENTIAL_VALUE.test(original) ? '(hidden: it looks like a credential)' : original.length > 200 ? `${original.slice(0, 200)}…` : original;
+// (a part of the path has no name: its label is its value, and /authors isn't a credential)
+const isCredential = ({ kind, label, original }: FuzzPoint) => (kind !== 'path' && CREDENTIAL_NAME.test(label)) || CREDENTIAL_VALUE.test(original);
+const shownValue = ({ original }: FuzzPoint, hidden: boolean) =>
+  hidden ? '(hidden: it looks like a credential)' : original.length > 200 ? `${original.slice(0, 200)}…` : original;
+
+// the credentials among them, as they're written in a URL too: hidden wherever
+// else they'd show, such as the URL and a path position's label. Not one too
+// short to hide without hiding everything
+const credentialsIn = (points: FuzzPoint[]) => points
+  .filter(({ kind, original }) => (kind === 'path' || kind === 'query') && original.length >= 6)
+  .filter(isCredential)
+  .flatMap(({ original }) => [original, encodeURIComponent(original)]);
 
 const brief = ({ index, position, payload, statusCode, bytes, elapsed, error, flags }: FuzzAttemptResult) =>
   ({ attempt: index, position, payload: payload.length > 200 ? `${payload.slice(0, 200)}… (${payload.length} characters)` : payload, statusCode, bytes, ms: Math.round(elapsed), ...(error ? { error } : {}), flags: flags.map(({ label }) => label) });
@@ -64,11 +74,12 @@ export function registerFuzzTools(server: McpServer, confirm: ConfirmFuzz, { lis
       }
       try {
         const { points, method, url } = await list(requestId, environmentId);
+        const secrets = credentialsIn(points);
         return json({
           requestId,
           method,
-          url,
-          positions: points.map(({ id, label, original, suggested }) => ({ id, label, value: shownValue({ label, original }), suggested })),
+          url: maskValues(redactUrl(url), secrets),
+          positions: points.map(point => ({ id: point.id, label: maskValues(point.label, secrets), value: shownValue(point, isCredential(point)), suggested: point.suggested })),
           lists: FUZZ_LISTS.map(({ id, name, about, payloads }) => ({ id, name, about, payloads: payloads.length })),
         });
       } catch (err) {
@@ -101,12 +112,14 @@ export function registerFuzzTools(server: McpServer, confirm: ConfirmFuzz, { lis
       }
       let chosen;
       let url;
+      let secrets: string[] = [];
       try {
         const listed = await list(requestId, environmentId);
         url = listed.url;
+        secrets = credentialsIn(listed.points);
         chosen = chooseFuzz(listed.points, { positions, lists, payloads: payloads?.join('\n') });
       } catch (err) {
-        return fail((err as Error).message);
+        return fail(maskValues((err as Error).message, secrets));
       }
       const attempts = Math.min(FUZZ_MAX_ATTEMPTS, fuzzPlanSize(chosen.points, chosen.payloads, mode as FuzzMode | undefined));
       if (!attempts) {
@@ -138,6 +151,7 @@ export function registerFuzzTools(server: McpServer, confirm: ConfirmFuzz, { lis
           signal,
           checkUrl: assertSafeRequestUrl,
         });
+        const told = (attempt: FuzzAttemptResult) => ({ ...brief(attempt), position: maskValues(attempt.position, secrets) });
         const quiet = summary.attempts.filter(({ notable }) => !notable);
         return json({
           requestId,
@@ -145,8 +159,8 @@ export function registerFuzzTools(server: McpServer, confirm: ConfirmFuzz, { lis
           requests: summary.requests,
           attempts: summary.attempts.length,
           stopped: summary.stopped,
-          worthALook: summary.attempts.filter(({ notable }) => notable).map(attempt => ({ ...brief(attempt), answer: attempt.snippet.slice(0, SNIPPET_CHARS) })),
-          others: quiet.slice(0, QUIET_ATTEMPTS).map(brief),
+          worthALook: summary.attempts.filter(({ notable }) => notable).map(attempt => ({ ...told(attempt), answer: attempt.snippet.slice(0, SNIPPET_CHARS) })),
+          others: quiet.slice(0, QUIET_ATTEMPTS).map(told),
           ...(quiet.length > QUIET_ATTEMPTS ? { othersLeftOut: quiet.length - QUIET_ATTEMPTS } : {}),
         });
       } catch (err) {

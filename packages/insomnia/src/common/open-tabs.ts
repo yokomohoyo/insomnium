@@ -1,10 +1,20 @@
 // The requests open as tabs in a workspace, in order (WorkspaceMeta, so they
 // stay on this computer): opening one adds it at the end, and the oldest go
-// when there are too many.
+// when there are too many: first those that no longer show, their request
+// deleted, and never the one just opened.
 export const MAX_OPEN_TABS = 30;
 
-export const withTab = (open: string[], id: string, max = MAX_OPEN_TABS) =>
-  open.includes(id) ? open : [...open, id].slice(-max);
+const capped = (open: string[], id: string, max: number, gone: (id: string) => boolean = () => false) => {
+  const kept = [...open];
+  while (kept.length > max) {
+    const deleted = kept.findIndex(other => other !== id && gone(other));
+    kept.splice(deleted !== -1 ? deleted : kept[0] === id ? 1 : 0, 1);
+  }
+  return kept;
+};
+
+export const withTab = (open: string[], id: string, max = MAX_OPEN_TABS, gone?: (id: string) => boolean) =>
+  open.includes(id) ? open : capped([...open, id], id, max, gone);
 
 export const withoutTab = (open: string[], id: string) => open.filter(other => other !== id);
 
@@ -138,14 +148,11 @@ export const dropPlace = (boxes: TabBox[], x: number) => {
 
 // a tab dropped in from another window, before one of this one's or at the
 // end: moved there if it's open here already. One too many lets the oldest go
-export const withTabDropped = (open: string[], id: string, before?: string, max = MAX_OPEN_TABS) => {
+export const withTabDropped = (open: string[], id: string, before?: string, max = MAX_OPEN_TABS, gone?: (id: string) => boolean) => {
   const rest = open.filter(other => other !== id);
   const index = before === undefined ? -1 : rest.indexOf(before);
   const dropped = index === -1 ? [...rest, id] : [...rest.slice(0, index), id, ...rest.slice(index)];
-  while (dropped.length > max) {
-    dropped.splice(dropped[0] === id ? 1 : 0, 1);
-  }
-  return dropped;
+  return capped(dropped, id, max, gone);
 };
 
 // in the address of the page such a window loads: that path (ui/window-tabs.ts)
@@ -181,8 +188,8 @@ export const closedTabs = (before: string[], after: string[]) =>
     .reverse();
 
 // a closed tab opens again where it was
-export const withTabAt = (open: string[], id: string, index: number, max = MAX_OPEN_TABS) =>
-  open.includes(id) ? open : [...open.slice(0, index), id, ...open.slice(index)].slice(-max);
+export const withTabAt = (open: string[], id: string, index: number, max = MAX_OPEN_TABS, gone?: (id: string) => boolean) =>
+  open.includes(id) ? open : capped([...open.slice(0, index), id, ...open.slice(index)], id, max, gone);
 
 // the next tab along (or the one before), round the ends: from no tab, the first (or the last)
 export const tabAlong = (open: string[], id: string | undefined, step: 1 | -1) => {

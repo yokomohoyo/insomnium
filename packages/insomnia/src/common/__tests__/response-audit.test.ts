@@ -211,6 +211,16 @@ describe('auditResponse()', () => {
       expect(finding).toMatchObject({ id: 'sensitive-fields', severity: 'medium', evidence: 'password, passwordHash, ssn' });
       expect(JSON.stringify(finding)).not.toMatch(/hunter2|078-05/);
       expect(ids({ body: '{"password":"********","hasPassword":true}' })).toEqual([]);
+      // however it's laid out
+      expect(ids({ body: JSON.stringify({ password: null, secret: '', cvv: false }, null, 2) })).toEqual([]);
+      expect(ids({ body: JSON.stringify({ password: 'hunter2' }, null, 2) })).toEqual(['sensitive-fields']);
+    });
+
+    it("isn't held up by a body made to be slow to look through", () => {
+      const began = Date.now();
+      audit({ body: 'eyJAAAA-'.repeat(32 * 1024) });
+      // (it took eight seconds)
+      expect(Date.now() - began).toBeLessThan(1000);
     });
   });
 

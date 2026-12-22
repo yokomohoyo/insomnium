@@ -18,14 +18,15 @@ export interface SecurityRunItem {
   // the folders it's in, outermost first
   folders: string[];
   method: string;
-  // as sent, for a request that was; a credential in it is named by a finding, never shown here
+  // as sent, for a request that was, and else as written; a credential in it is named by a finding, never shown here
   url: string;
   // tested: sent again and again, and its answer looked at; audited: its last
   // kept response looked at, nothing sent; skipped: neither, and note says why
   outcome: 'tested' | 'audited' | 'skipped';
   note?: string;
   // it should have been tested, and couldn't be (note says why): not the same
-  // as a request that is never sent
+  // as a request that is never sent. One that was refused (an expired token)
+  // still has what that answer showed
   failed?: boolean;
   // marked as for some users only: the one the less-privilege test is for
   restricted?: boolean;
@@ -70,16 +71,17 @@ export interface SecurityRunOptions extends Pick<SecurityTestOptions, 'environme
 export const securityRunMaxRequests = (requests: RunnableRequest[], rateLimitRequests?: number | null) =>
   requests.filter(({ request }) => isSafeToRepeat(request.method) && !isEventStreamRequest(request)).length * securityTestMaxRequests(rateLimitRequests);
 
-// a URL without its user name and password, and without its query's values
+// a URL without its user name and password, and without its query's values. By
+// its text, so that one that can't be parsed (it starts with a variable) or
+// decoded (caf%E9) loses them too
 const shown = (url: string) => {
+  const bare = url
+    .replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^/?#]*@/i, '$1')
+    .replace(/([?&#][^=&#]*=)[^&#]*/g, '$1…');
   try {
-    const parsed = new URL(url);
-    parsed.username = '';
-    parsed.password = '';
-    [...parsed.searchParams.keys()].forEach(name => parsed.searchParams.set(name, '…'));
-    return decodeURIComponent(parsed.toString());
+    return decodeURIComponent(bare);
   } catch {
-    return url;
+    return bare;
   }
 };
 
@@ -110,7 +112,7 @@ export async function runSecurityChecks(requests: RunnableRequest[], { ignored =
       name: request.name,
       folders,
       method: request.method,
-      url: request.url,
+      url: shown(request.url),
       outcome: 'skipped',
       ...(restricted ? { restricted: true } : {}),
       findings: [],
@@ -127,6 +129,14 @@ export async function runSecurityChecks(requests: RunnableRequest[], { ignored =
         item.checks = run.checks;
         item.requests = run.requests;
         item.findings = mostSevereFirst(withoutIgnored([...run.responseFindings, ...run.findings], ignored));
+        // no successful answer to compare with (the API is down, the token has
+        // expired): none of the tests ran, which mustn't pass for finding nothing
+        const baseline = run.checks.find(({ id }) => id === 'baseline');
+        if (baseline?.outcome === 'unclear' && !signal?.aborted) {
+          item.outcome = 'skipped';
+          item.failed = true;
+          item.note = `It could not be tested: ${baseline.note}`;
+        }
       } catch (err) {
         item.failed = true;
         item.note = `It could not be tested: ${err instanceof Error ? err.message : String(err)}`;

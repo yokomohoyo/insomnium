@@ -105,6 +105,26 @@ describe('runRequestSecurityTests()', () => {
     expect(engine).toHaveBeenLastCalledWith(expect.objectContaining({ hasLower: true, hasOther: false }));
   });
 
+  it("sends another identity's credentials where they're in the URL, and says what was sent there", async () => {
+    const base = await models.environment.getOrCreateForParentId(workspaceId);
+    const ben = await models.environment.create({ parentId: base._id, name: 'Ben', data: { token: 'ben-token', user: 'ben' } });
+    const options = { otherEnvironmentId: ben._id };
+    const typed = await models.request.create({ parentId: workspaceId, url: 'http://localhost/users/{{ _.user }}/orders?api_key={{ _.token }}&page=2' });
+
+    expect((await sentFor(typed._id, {}, options)).url).toBe('http://localhost/users/ana/orders?api_key=ana-token&page=2');
+    // (the first one's path still)
+    expect((await sentFor(typed._id, { asOther: true }, options)).url).toBe('http://localhost/users/ana/orders?page=2&api_key=ben-token');
+
+    const keyed = await models.request.create({ parentId: workspaceId, url: 'http://localhost/orders', authentication: { type: AUTH_API_KEY, key: 'k', value: '{{ _.token }}', addTo: 'queryParams' } });
+    const sent: (string | undefined)[] = [];
+    engine.mockImplementationOnce(async ({ send }) => {
+      sent.push((await send({})).sentInUrl, (await send({ asOther: true })).sentInUrl, (await send({ url: 'http://localhost/orders', withoutCredentials: true })).sentInUrl);
+      return { checks: [], findings: [], requests: 3 };
+    });
+    await runRequestSecurityTests(keyed._id, options);
+    expect(sent).toEqual(['k=ana-token', 'k=ben-token', '']);
+  });
+
   it('keeps nothing of what it sends', async () => {
     const responsesDir = `${process.env['INSOMNIA_DATA_PATH'] || electron.app.getPath('userData')}/responses`;
     // (where each answer's body and timeline are written, before they're removed)

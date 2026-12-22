@@ -103,7 +103,11 @@ export const CONVERSIONS: Conversion[] = [
       // the times in it, as dates: what's usually being looked for
       const claims = JSON.parse(payload) as Record<string, unknown>;
       const times = ['iat', 'nbf', 'exp'].filter(name => typeof claims?.[name] === 'number')
-        .map(name => `${name}: ${new Date((claims[name] as number) * 1000).toISOString()}`);
+        .map(name => {
+          const at = new Date((claims[name] as number) * 1000);
+          // (a token meant to last for good can have a time past the last date there is)
+          return `${name}: ${Number.isNaN(at.getTime()) ? 'too far off to be a date' : at.toISOString()}`;
+        });
       return [
         `Header\n${pretty(parts[0], 'header')}`,
         `Payload\n${payload}`,

@@ -9,6 +9,7 @@
 // request's scripts, which run for every attempt: a pre-request script can
 // sign or reshape what's sent, and an after-response script can decide what
 // counts and clean up what an attempt made.
+import { isRawNumber, parseJson } from './precise-json';
 import { errorDetailsIn } from './response-audit';
 
 export type FuzzPointKind = 'query' | 'path' | 'header' | 'json' | 'form' | 'json-new';
@@ -114,7 +115,7 @@ export const customPayloads = (lines: string): FuzzPayload[] => lines.split(/\r?
   let json: unknown;
   let isJson = false;
   try {
-    json = JSON.parse(named ? named[2] : line);
+    json = parseJson(named ? named[2] : line);
     isJson = typeof json !== 'string';
   } catch {
     // just text
@@ -143,7 +144,7 @@ const parseBody = (body: FuzzTarget['body']): unknown => {
     return undefined;
   }
   try {
-    return JSON.parse(body.text!);
+    return parseJson(body.text!);
   } catch {
     return undefined;
   }
@@ -154,7 +155,9 @@ const leaves = (value: unknown, path: (string | number)[] = [], found: (string |
   if (found.length >= MAX_JSON_POINTS) {
     return found;
   }
-  if (Array.isArray(value) && value.length) {
+  if (isRawNumber(value)) {
+    found.push(path);
+  } else if (Array.isArray(value) && value.length) {
     // (the first of a list stands for the rest)
     leaves(value[0], [...path, 0], found);
   } else if (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length) {
@@ -166,6 +169,15 @@ const leaves = (value: unknown, path: (string | number)[] = [], found: (string |
 };
 const pathLabel = (path: (string | number)[]) => path.map((part, index) => typeof part === 'number' ? `[${part}]` : index ? `.${part}` : part).join('') || '(the whole body)';
 const at = (value: unknown, path: (string | number)[]) => path.reduce<unknown>((inner, part) => (inner as Record<string | number, unknown>)?.[part], value);
+const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value) && !isRawNumber(value);
+// a part of a path as it reads: as it's written, when its % isn't an escape
+const decoded = (part: string) => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
 const ordinal = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th'}`;
 
 export function fuzzPoints(target: FuzzTarget): FuzzPoint[] {
@@ -183,7 +195,7 @@ export function fuzzPoints(target: FuzzTarget): FuzzPoint[] {
     });
     url.pathname.split('/').forEach((part, index) => {
       if (part) {
-        const original = decodeURIComponent(part);
+        const original = decoded(part);
         points.push({ id: `path:${index}`, kind: 'path', label: `Path: ${ordinal(index)} part (${original})`, original, suggested: LOOKS_LIKE_ID.test(original) });
       }
     });
@@ -199,7 +211,7 @@ export function fuzzPoints(target: FuzzTarget): FuzzPoint[] {
       const original = at(body, path);
       points.push({ id: `json:${JSON.stringify(path)}`, kind: 'json', label: `Body: ${pathLabel(path)}`, original: typeof original === 'string' ? original : JSON.stringify(original), suggested: true });
     }
-    if (body && typeof body === 'object' && !Array.isArray(body)) {
+    if (isObject(body)) {
       points.push({ id: 'json-new', kind: 'json-new', label: 'Body: a new field', original: '', suggested: true });
     }
   } else {
@@ -391,7 +403,7 @@ export function withPayload<T extends FuzzTarget>(target: T, pointId: string, pa
   }
   const value = 'json' in payload ? payload.json : payload.value;
   if (kind === 'json-new') {
-    if (!payload.field || !body || typeof body !== 'object' || Array.isArray(body)) {
+    if (!payload.field || !isObject(body)) {
       return null;
     }
     next.body.text = JSON.stringify({ ...body, [payload.field]: value });
@@ -403,7 +415,7 @@ export function withPayload<T extends FuzzTarget>(target: T, pointId: string, pa
       next.body.text = JSON.stringify(value);
       return next;
     }
-    const copy = JSON.parse(JSON.stringify(body));
+    const copy = parseJson(JSON.stringify(body));
     const parent = at(copy, path.slice(0, -1)) as Record<string | number, unknown> | undefined;
     if (!parent || typeof parent !== 'object') {
       return null;
@@ -458,7 +470,9 @@ export function judgeAttempt(baseline: FuzzExchange, attempt: FuzzExchange, payl
     flag('evaluated', 'The value was worked out, not just stored (7*7 came back as 49)');
   }
   if (payload.field && ok(attempt.statusCode)) {
-    const came = new RegExp(`"${payload.field.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\s*:\\s*${JSON.stringify(payload.json).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(attempt.body);
+    // the whole value (1 isn't 123's), and not one the request's own answer has as well
+    const sent = new RegExp(`"${payload.field.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\s*:\\s*${JSON.stringify(payload.json).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.+-])`);
+    const came = sent.test(attempt.body) && !sent.test(baseline.body);
     flag('accepted', came ? `The field came back as sent: ${payload.field}` : `The request with ${payload.field} added was accepted (${attempt.statusCode})`, came);
   }
   if (baseline.elapsed > 0 && attempt.elapsed > 2000 && attempt.elapsed > baseline.elapsed * 5) {

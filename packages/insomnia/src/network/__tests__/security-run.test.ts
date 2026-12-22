@@ -4,6 +4,7 @@ import electron from 'electron';
 import { globalBeforeEach } from '../../__jest__/before-each';
 import type { AuditFinding } from '../../common/response-audit';
 import * as models from '../../models';
+import { failsRun } from '../../server/security';
 import { listRunnableRequests } from '../runner';
 import { securityJsonReport, securityMarkdownReport, securitySarifReport } from '../security-report';
 import { runSecurityChecks, securityRunMaxRequests, type SecurityRunSummary } from '../security-run';
@@ -80,6 +81,45 @@ describe('runSecurityChecks()', () => {
     expect(items[1].failed).toBeUndefined();
     expect(items[3]).toMatchObject({ name: 'Events', outcome: 'skipped', note: "An event stream never ends, so it isn't sent." });
     expect(test).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't pass off a request that got no successful answer as one with nothing found", async () => {
+    const { requests } = await collection();
+    const baseline = (note: string) => [{ id: 'baseline', title: 'The request as it is', outcome: 'unclear' as const, note }];
+
+    test.mockResolvedValue(tested({ requests: 1, findings: [], responseFindings: [], checks: baseline('Nothing came back (refused).') }));
+    const down = await runSecurityChecks(requests, { test });
+    expect(down.items[0]).toMatchObject({ outcome: 'skipped', failed: true, note: 'It could not be tested: Nothing came back (refused).' });
+    expect(failsRun(down, 'high')).toBe(true);
+
+    // a refusal is still an answer, with what it showed
+    test.mockResolvedValue(tested({ requests: 1, findings: [], responseFindings: [finding('nosniff-missing', 'low')], checks: baseline('It answered 401.') }));
+    const refused = await runSecurityChecks(requests, { test });
+    expect(refused.items[0]).toMatchObject({ outcome: 'skipped', failed: true, findings: [{ id: 'nosniff-missing' }] });
+    expect(failsRun(refused, 'none')).toBe(true);
+  });
+
+  it('shows no credential in a URL, whatever else is in it', async () => {
+    const { requests } = await collection();
+    const urlOf = async (url: string) => {
+      test.mockResolvedValue(tested({ url }));
+      return (await runSecurityChecks(requests, { test })).items[0].url;
+    };
+
+    expect(await urlOf('https://ana:hunter2@shop.example.com/caf%E9?api_key=k3y')).toBe('https://shop.example.com/caf%E9?api_key=…');
+    expect(await urlOf('https://ana:hunter2@shop.example.com/50%/x?api_key=k3y#token=k3y')).toBe('https://shop.example.com/50%/x?api_key=…#token=…');
+    expect(await urlOf('https://shop.example.com/caf%C3%A9')).toBe('https://shop.example.com/café');
+
+    // nor in one as it's written, for a request that's never sent
+    for (const [url, expected] of [
+      ['https://ana:hunter2@shop.example.com/x?api_key=k3y', 'https://shop.example.com/x?api_key=…'],
+      ['ana:hunter2@shop.example.com/x?api_key=k3y', 'shop.example.com/x?api_key=…'],
+      ['{{ _.base }}/x?api_key=k3y&page={{ _.page }}', '{{ _.base }}/x?api_key=…&page=…'],
+    ]) {
+      const post = await models.request.create({ parentId: workspaceId, method: 'POST', url });
+      const { items } = await runSecurityChecks((await listRunnableRequests(workspaceId)).filter(({ request }) => request._id === post._id), { test });
+      expect(items[0].url).toBe(expected);
+    }
   });
 
   it('leaves out the rules the collection ignores', async () => {
