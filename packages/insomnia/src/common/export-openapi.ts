@@ -46,7 +46,7 @@ const resolve = (text: string, data: Record<string, any>) => {
 export const splitUrl = (url: string): { server: string; path: string } => {
   const raw = (url || '').trim().split(/[?#]/)[0];
   // (a variable can be the scheme alone, or have a port or a domain after it)
-  const variableFirst = raw.match(/^({{\s*(?:_\.)?[\w.$-]+\s*}}(?:(?::\/\/|[:.])(?:{{.*?}}|[^/{])*)?)(.*)$/);
+  const variableFirst = raw.match(/^({{\s*(?:_\.)?[\w.$-]+\s*}}(?:(?::\/\/|[:.])(?:{{[^{}]*}}|[^/{])*)?)(.*)$/);
   if (variableFirst) {
     return { server: variableFirst[1], path: variableFirst[2] || '/' };
   }

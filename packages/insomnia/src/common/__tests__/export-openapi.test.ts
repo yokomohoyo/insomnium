@@ -153,6 +153,10 @@ describe('requests of other shapes', () => {
     expect(splitUrl('{{ sub }}.a.test:{{ port }}/orders')).toEqual({ server: '{{ sub }}.a.test:{{ port }}', path: '/orders' });
     expect(splitUrl('{{ base_url }}{{ path }}')).toEqual({ server: '{{ base_url }}', path: '{{ path }}' });
     expect(splitUrl('{{ base_url }}')).toEqual({ server: '{{ base_url }}', path: '/' });
+    // one made to be slow to split isn't
+    const started = Date.now();
+    splitUrl(`{{a}}.{{${'}}{{'.repeat(5000)}`);
+    expect(Date.now() - started).toBeLessThan(1000);
     const document = documentOf([{ url: '{{ scheme }}://{{ host }}/orders' }], [], { scheme: 'https', host: 'h.test' });
     expect(document.servers[0].url).toBe('https://h.test');
     expect(Object.keys(document.paths)).toEqual(['/orders']);
