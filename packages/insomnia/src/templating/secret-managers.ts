@@ -93,7 +93,7 @@ const json = (answer: Answer, what: string) => {
 const notInstalled = (command: string) => `${command} isn't installed, or isn't on the PATH`;
 
 const run = (command: string, args: string[], shell = false) => new Promise<string>((resolve, reject) => {
-  execFile(command, args, { timeout: 30_000, windowsHide: true, shell }, (error, stdout, stderr) => {
+  execFile(command, args, { env: processEnv, timeout: 30_000, windowsHide: true, shell }, (error, stdout, stderr) => {
     if (error) {
       reject(new Error((error as NodeJS.ErrnoException).code === 'ENOENT' ? notInstalled(command) : `${command}: ${(stderr || error.message).trim()}`));
     } else {
