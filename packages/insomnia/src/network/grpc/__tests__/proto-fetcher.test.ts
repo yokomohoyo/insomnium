@@ -199,7 +199,7 @@ describe('a GitHub link as people paste it', () => {
     urls.length = 0;
     global.fetch = (async (url: string) => {
       urls.push(url);
-      return url.startsWith('https://api.github.com')
+      return new URL(url).hostname === 'api.github.com'
         ? { ok: true, json: async () => [{ name: 'a.proto', path: 'a.proto', type: 'file', download_url: 'https://raw.example/a.proto' }] }
         : { ok: true, text: async () => 'syntax = "proto3";' };
     }) as unknown as typeof fetch;
