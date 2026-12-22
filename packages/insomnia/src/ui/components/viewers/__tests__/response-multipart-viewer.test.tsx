@@ -85,4 +85,28 @@ describe('<ResponseMultipartViewer /> Save as File', () => {
     expect(message).toContain(`Failed to save to ${target}: `);
     expect(message).toContain('ENOENT');
   });
+
+
+  it('shows the parts of a mixed response, named or not, after one it could not read', async () => {
+    const mixed = Buffer.from([`--${boundary}`, 'Content-Type: application/json', '', '{}', `--${boundary}`, 'Content-Type: text/plain', '', 'x', `--${boundary}--`, ''].join('\r\n'));
+    const viewer = (contentType: string) => (
+      <ResponseMultipartViewer
+        download={jest.fn()}
+        responseId="res_1"
+        bodyBuffer={mixed}
+        contentType={contentType}
+        disableHtmlPreviewJs
+        disablePreviewLinks
+        filter=""
+        filterHistory={[]}
+        editorFontSize={12}
+        url="http://localhost"
+      />
+    );
+    const { findByText, queryByText, rerender } = render(viewer('multipart/mixed'));
+    await findByText(/Failed to parse multipart response/);
+    rerender(viewer(`multipart/mixed; boundary=${boundary}`));
+    await findByText('Part 1');
+    expect(queryByText(/Failed to parse/)).toBeNull();
+  });
 });

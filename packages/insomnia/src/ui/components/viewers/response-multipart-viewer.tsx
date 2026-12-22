@@ -63,6 +63,7 @@ export const ResponseMultipartViewer: FC<Props> = ({
         const parts = await multipartBufferToArray({ bodyBuffer, contentType });
         setParts(parts);
         setSelectedPart(parts[0]);
+        setError(null);
       } catch (err) {
         setError(err.message);
       }
@@ -252,7 +253,8 @@ function multipartBufferToArray({ bodyBuffer, contentType }: { bodyBuffer: Buffe
     const fakeReq = new PassThrough();
     // @ts-expect-error -- TSCONVERSION investigate `stream` types
     fakeReq.headers = {
-      'content-type': contentType,
+      // multiparty reads only form-data and related, though mixed and the others are laid out the same
+      'content-type': contentType.replace(/^multipart\/[^;\s]+/i, 'multipart/form-data'),
     };
     const form = new multiparty.Form();
     let id = 0;
@@ -265,12 +267,13 @@ function multipartBufferToArray({ bodyBuffer, contentType }: { bodyBuffer: Buffe
         reject(new Error(`Failed to parse part: ${err.message}`));
       });
       part.on('end', () => {
-        const title = part.filename ? `${part.name} (${part.filename})` : part.name;
+        const name = part.name || `Part ${id + 1}`;
+        const title = part.filename ? `${name} (${part.filename})` : name;
         parts.push({
           id,
           title,
           value: dataBuffers ? Buffer.concat(dataBuffers) : Buffer.from(''),
-          name: part.name,
+          name,
           filename: part.filename || null,
           bytes: part.byteCount,
           headers: Object.keys(part.headers).map(name => ({

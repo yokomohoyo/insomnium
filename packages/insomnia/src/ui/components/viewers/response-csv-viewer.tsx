@@ -9,7 +9,7 @@ export const ResponseCSVViewer: FC<Props> = ({ body }) => {
   const [csv, setCSV] = useState<{ data: string[][] } | null>(null);
 
   useEffect(() => {
-    Papa.parse<string[]>(body.toString('utf8'), {
+    Papa.parse<string[]>(body.toString('utf8').replace(/^\ufeff/, ''), {
       skipEmptyLines: true,
       complete: result => {
         setCSV(result);
@@ -25,8 +25,9 @@ export const ResponseCSVViewer: FC<Props> = ({ body }) => {
             {csv.data.map((row, index) => (
             // eslint-disable-next-line react/no-array-index-key -- data structure is unknown, cannot compute a valid key
               <tr key={index}>
-                {row.map(c => (
-                  <td key={c}>{c}</td>
+                {row.map((cell, column) => (
+                  // eslint-disable-next-line react/no-array-index-key -- cells can be the same
+                  <td key={column}>{cell}</td>
                 ))}
               </tr>
             ))}

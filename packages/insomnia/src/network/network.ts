@@ -188,6 +188,11 @@ export async function sendCurlAndWriteTimeline(
     timeline.push(...output.debugTimeline);
     timeline.push({ value: `Following the redirect to ${next}${sameOrigin ? '' : ', without the credentials and client certificate for the origin it left'}`, name: 'Text', timestamp: Date.now() });
     redirects.push(...output.headerResults);
+    // the cookies it set go with the next, as they do when libcurl follows it
+    const setCookieStrings = output.headerResults.flatMap(({ headers }) => getSetCookiesFromResponseHeaders(headers));
+    const cookieJar = setCookieStrings.length
+      ? { ...req.cookieJar, cookies: (await addSetCookiesToToughCookieJar({ setCookieStrings, currentUrl: hopOptions.finalUrl, cookieJar: req.cookieJar })).cookies }
+      : req.cookieJar;
     if (output.responseBodyPath) {
       await fs.promises.rm(output.responseBodyPath, { force: true }).catch(() => undefined);
     }
@@ -197,6 +202,7 @@ export async function sendCurlAndWriteTimeline(
       certificates: certificatesFor(next.toString()),
       req: {
         ...req,
+        cookieJar,
         ...(sameOrigin ? {} : {
           headers: req.headers.filter(header => !originBound.includes(header) && !['authorization', 'cookie'].includes(header.name.toLowerCase())),
           authentication: [],
@@ -224,14 +230,16 @@ export async function sendCurlAndWriteTimeline(
     };
   }
   const { patch, debugTimeline, headerResults, responseBodyPath } = output;
-  const timelinePath = await storeTimeline([...timeline, ...debugTimeline]);
+  timeline.push(...debugTimeline);
   // transform output
   const { cookies, rejectedCookies, totalSetCookies } = await extractCookies(headerResults, renderedRequest.cookieJar, finalUrl, renderedRequest.settingStoreCookies);
   rejectedCookies.forEach(errorMessage => timeline.push({ value: `Rejected cookie: ${errorMessage}`, name: 'Text', timestamp: Date.now() }));
-  if (totalSetCookies) {
+  const saved = totalSetCookies - rejectedCookies.length;
+  if (saved) {
     await models.cookieJar.update(renderedRequest.cookieJar, { cookies });
-    timeline.push({ value: `Saved ${totalSetCookies} cookies`, name: 'Text', timestamp: Date.now() });
+    timeline.push({ value: `Saved ${saved} ${saved === 1 ? 'cookie' : 'cookies'}`, name: 'Text', timestamp: Date.now() });
   }
+  const timelinePath = await storeTimeline(timeline);
   const lastRedirect = headerResults[headerResults.length - 1];
 
   return {
@@ -415,9 +423,7 @@ const extractCookies = async (headerResults: HeaderResult[], cookieJar: any, fin
         } catch { /* keep current hopUrl */ }
       }
     }
-    if (totalSetCookies && totalSetCookies > rejectedCookies.length) {
-      return { cookies, rejectedCookies, totalSetCookies };
-    }
+    return { cookies, rejectedCookies, totalSetCookies };
   }
   return { cookies: [], rejectedCookies: [], totalSetCookies: 0 };
 };

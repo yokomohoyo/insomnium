@@ -67,7 +67,8 @@ describe('toPostmanCollection()', () => {
       url: '{{base_url}}/orders/:shop',
       parameters: [{ name: 'dry', value: 'true', disabled: false }, { name: 'off', value: '1', disabled: true }],
       segmentParams: [expect.objectContaining({ name: 'shop', value: 'main' })],
-      headers: [{ name: 'X-Trace', value: "{% faker 'randomUUID' %}" }],
+      // (the body's type, which Postman sends though the export has no header for it)
+      headers: [{ name: 'X-Trace', value: "{% faker 'randomUUID' %}" }, { name: 'Content-Type', value: 'application/json' }],
       authentication: { type: 'bearer', token: '{{token}}' },
       preRequestScript: expect.stringContaining("pm.variables.set('item', 'book');"),
       afterResponseScript: expect.stringContaining("pm.test('created'"),

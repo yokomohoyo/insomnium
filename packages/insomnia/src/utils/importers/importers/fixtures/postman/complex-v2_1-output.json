@@ -29,27 +29,27 @@
       "description": "First Request",
       "method": "POST",
       "body": {
-        "mimeType": "multipart/form-data",
         "params": [
           {
-            "disabled": false,
             "type": "file",
             "name": "file",
+            "disabled": false,
             "fileName": "/home/user/test.txt"
           },
           {
-            "disabled": false,
             "type": "text",
             "name": "foo",
+            "disabled": false,
             "value": "bar"
           },
           {
-            "disabled": true,
             "type": "text",
             "name": "baz",
+            "disabled": true,
             "value": "disabled"
           }
-        ]
+        ],
+        "mimeType": "multipart/form-data"
       },
       "parameters": [],
       "headers": [],
@@ -71,17 +71,22 @@
       "description": "First Request",
       "method": "POST",
       "body": {
-        "mimeType": "application/x-www-form-urlencoded",
         "params": [
           {
-            "disabled": false,
+            "value": "bar",
             "name": "foo",
-            "value": "bar"
+            "disabled": false
           }
-        ]
+        ],
+        "mimeType": "application/x-www-form-urlencoded"
       },
       "parameters": [],
-      "headers": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/x-www-form-urlencoded"
+        }
+      ],
       "authentication": [
         {
           "disabled": false,
@@ -143,10 +148,15 @@
       "method": "POST",
       "body": {
         "mimeType": "application/graphql",
-        "text": "{\"query\":\"mutation loginUser($username: String!, $password: String!) {\\n  login(username: $username, password: $password) {\\n    token\\n    status {\\n      success\\n    }\\n  }\\n}\\n\",\"variables\":\"{\\n    \\\"password\\\": \\\"{{password}}\\\",\\n    \\\"username\\\": \\\"{{username}}\\\"\\n}\"}"
+        "text": "{\"query\":\"mutation loginUser($username: String!, $password: String!) {\\n  login(username: $username, password: $password) {\\n    token\\n    status {\\n      success\\n    }\\n  }\\n}\\n\",\"variables\":{\"password\":\"{{password}}\",\"username\":\"{{username}}\"}}"
       },
       "parameters": [],
-      "headers": [],
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
       "authentication": []
     }
   ]

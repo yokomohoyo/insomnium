@@ -850,6 +850,54 @@ describe('sendCurlAndWriteTimeline()', () => {
     expect(home.sent.HTTPHEADER).toContain('X-Api-Key: s3cret');
   });
 
+  it('takes the cookies a redirect sets along to where it goes', async () => {
+    const workspace = await models.workspace.create();
+    const settings = await models.settings.getOrCreate();
+    const send = async (location: string) => {
+      const request = newRequest({
+        _id: 'req_123',
+        parentId: workspace._id,
+        url: `http://api.example.com/status/302?set-cookie=${encodeURIComponent('session=1; Path=/')}&location=${encodeURIComponent(location)}`,
+        // followed here, not by libcurl
+        authentication: { type: AUTH_API_KEY, key: 'X-Api-Key', value: 's3cret', addTo: 'header' },
+        settingStoreCookies: false,
+      });
+      const response = await networkUtils.sendCurlAndWriteTimeline(await getRenderedRequest({ request }), [], null, settings);
+      return JSON.parse(String(bodyOf(response))).options.COOKIELIST;
+    };
+
+    // (libcurl picks those for the host it's sent to)
+    expect(await send('/home')).toEqual(['api.example.com\tFALSE\t/\tFALSE\t0\tsession\t1']);
+  });
+
+  it('says in the timeline which cookies it saved, and which it could not', async () => {
+    const workspace = await models.workspace.create();
+    const settings = await models.settings.getOrCreate();
+    const notes = async (...cookies: string[]) => {
+      const query = cookies.map(cookie => `set-cookie=${encodeURIComponent(cookie)}`).join('&');
+      const request = newRequest({ _id: 'req_123', parentId: workspace._id, url: `http://api.example.com/?${query}` });
+      const { timelinePath } = await networkUtils.sendCurlAndWriteTimeline(await getRenderedRequest({ request }), [], null, settings);
+      const timeline: { value: string }[] = JSON.parse(fs.readFileSync(timelinePath!, 'utf8'));
+      return timeline.map(({ value }) => value).filter(value => /^(Saved|Rejected)/.test(value));
+    };
+
+    const elsewhere = 'b=2; Domain=other.example.org';
+    expect(await notes('a=1')).toEqual(['Saved 1 cookie']);
+    expect(await notes('a=1', 'c=3', elsewhere)).toEqual([expect.stringMatching(/^Rejected cookie: /), 'Saved 2 cookies']);
+    expect(await notes(elsewhere)).toEqual([expect.stringMatching(/^Rejected cookie: /)]);
+  });
+
+  it("sends a cookie that doesn't expire", async () => {
+    const workspace = await models.workspace.create();
+    const settings = await models.settings.getOrCreate();
+    const cookie = { id: '1', key: 'a', value: '1', domain: 'api.example.com', path: '/', hostOnly: true, expires: 'Infinity' } as unknown as Cookie;
+    const jar = await models.cookieJar.getOrCreateForParentId(workspace._id);
+    await models.cookieJar.update(jar, { cookies: [cookie] });
+    const request = newRequest({ _id: 'req_123', parentId: workspace._id, url: 'http://api.example.com/' });
+    const response = await networkUtils.sendCurlAndWriteTimeline(await getRenderedRequest({ request }), [], null, settings);
+    expect(JSON.parse(String(bodyOf(response))).options.COOKIELIST).toEqual(['api.example.com\tFALSE\t/\tFALSE\t0\ta\t1']);
+  });
+
   it('checks the request\'s assertions against the response it keeps', async () => {
     const workspace = await models.workspace.create();
     const settings = await models.settings.getOrCreate();
@@ -933,6 +981,16 @@ describe('_getAwsAuthHeaders', () => {
 });
 
 describe('_parseHeaders', () => {
+  it('reads a header with no value, or no space before it', () => {
+    const [{ headers }] = _parseHeaders(Buffer.from('HTTP/1.1 302 Found\r\nX-Empty:\r\nX-Space: \r\nLocation:https://a.example.com/\r\nX-Colon: b: c\r\n\r\n'));
+    expect(headers).toEqual([
+      { name: 'X-Empty', value: '' },
+      { name: 'X-Space', value: '' },
+      { name: 'Location', value: 'https://a.example.com/' },
+      { name: 'X-Colon', value: 'b: c' },
+    ]);
+  });
+
   const basicHeaders = [
     'HTTP/1.1 301 Moved Permanently',
     'X-Powered-By: Express',

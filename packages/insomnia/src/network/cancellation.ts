@@ -19,12 +19,16 @@ export const cancellableCurlRequest = async (requestOptions: CurlRequestOptions)
     const result = await cancellablePromise({ signal: controller.signal, fn: window.main.curlRequest(requestOptions) });
     return result as CurlRequestOutput;
   } catch (err) {
-    cancelRequestFunctionMap.delete(requestId);
     if (err.name === 'AbortError') {
       return { statusMessage: 'Cancelled', error: 'Request was cancelled' };
     }
     console.log('[network] Error', err);
     return { statusMessage: 'Error', error: err.message || 'Something went wrong' };
+  } finally {
+    // over: there's nothing left to cancel (unless it was sent again meanwhile)
+    if (cancelRequestFunctionMap.get(requestId) === cancelRequest) {
+      cancelRequestFunctionMap.delete(requestId);
+    }
   }
 };
 const cancellablePromise = ({ signal, fn }: { signal: AbortSignal; fn: Promise<any> }) => {
