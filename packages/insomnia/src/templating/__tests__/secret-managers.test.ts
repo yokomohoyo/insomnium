@@ -1,12 +1,15 @@
 /**
  * @jest-environment node
  */
+import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 
-import { _clearSecretCache, readAwsSecret, readAzureSecret, readGcpSecret, readOnePasswordSecret, readVaultSecret } from '../secret-managers';
+import { _clearSecretCache, awsSecretsUrl, readAwsSecret, readAzureSecret, readGcpSecret, readOnePasswordSecret, readVaultSecret } from '../secret-managers';
 
 // a stand-in for a secret manager's API, recording what it was asked
 let server: http.Server;
@@ -84,5 +87,30 @@ describe('the secret tags', () => {
     await expect(readAzureSecret('', 'key', '', '*')).rejects.toThrow('Give the key vault and secret names');
     // CI has no op CLI
     await expect(readOnePasswordSecret('op://Work/db/password', 'op://Work/*')).rejects.toThrow(/op/);
+  });
+
+  it("asks China's regions at their own domain", () => {
+    expect(awsSecretsUrl('cn-north-1')).toBe('https://secretsmanager.cn-north-1.amazonaws.com.cn');
+    expect(awsSecretsUrl('eu-west-1')).toBe('https://secretsmanager.eu-west-1.amazonaws.com');
+  });
+
+  it('runs the Azure CLI, az.cmd on Windows, and says when there is none', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'insomnium az (x86) '));
+    const saved = process.env.PATH;
+    const read = () => readAzureSecret('vault', 'key', '', 'azure:vault/*');
+    try {
+      process.env.PATH = dir;
+      await expect(read()).rejects.toThrow("az isn't installed, or isn't on the PATH");
+      // a CLI that isn't signed in
+      if (process.platform === 'win32') {
+        fs.writeFileSync(path.join(dir, 'az.cmd'), '@echo Please run az login %1 1>&2\r\n@exit /b 1\r\n');
+      } else {
+        fs.writeFileSync(path.join(dir, 'az'), '#!/bin/sh\necho "Please run az login $1" >&2\nexit 1\n', { mode: 0o755 });
+      }
+      await expect(read()).rejects.toThrow('Please run az login account');
+    } finally {
+      process.env.PATH = saved;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

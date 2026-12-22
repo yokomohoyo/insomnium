@@ -90,15 +90,30 @@ const json = (answer: Answer, what: string) => {
   return JSON.parse(answer.text);
 };
 
-const run = (command: string, args: string[]) => new Promise<string>((resolve, reject) => {
-  execFile(command, args, { timeout: 30_000, windowsHide: true }, (error, stdout, stderr) => {
+const notInstalled = (command: string) => `${command} isn't installed, or isn't on the PATH`;
+
+const run = (command: string, args: string[], shell = false) => new Promise<string>((resolve, reject) => {
+  execFile(command, args, { timeout: 30_000, windowsHide: true, shell }, (error, stdout, stderr) => {
     if (error) {
-      reject(new Error((error as NodeJS.ErrnoException).code === 'ENOENT' ? `${command} isn't installed, or isn't on the PATH` : `${command}: ${(stderr || error.message).trim()}`));
+      reject(new Error((error as NodeJS.ErrnoException).code === 'ENOENT' ? notInstalled(command) : `${command}: ${(stderr || error.message).trim()}`));
     } else {
       resolve(stdout);
     }
   });
 });
+
+// The Azure CLI: on Windows it's az.cmd, which only a shell runs. The arguments
+// are the app's own, never a collection's.
+const runAz = async (args: string[]) => {
+  if (process.platform !== 'win32') {
+    return run('az', args);
+  }
+  const file = (processEnv.PATH || '').split(path.delimiter)
+    .map(dir => path.join(dir.replace(/"/g, ''), 'az.cmd'))
+    .find(file => path.isAbsolute(file) && fs.existsSync(file));
+  guard(file, notInstalled('az'));
+  return run(`"${file}"`, args, true);
+};
 
 // A Vault path as the allowlist sees it and Vault gets it: no . or ..
 // segments (encoded or not), which the URL would collapse past an allowed
@@ -143,6 +158,9 @@ export async function readOnePasswordSecret(reference: string, allowedSecrets: s
   return cached(reference, async () => (await run('op', ['read', '--no-newline', reference])).replace(/\r?\n$/, ''));
 }
 
+// (China's regions are a partition with a domain of its own)
+export const awsSecretsUrl = (region: string) => `https://secretsmanager.${region}.amazonaws.com${region.startsWith('cn-') ? '.cn' : ''}`;
+
 // AWS Secrets Manager, with the AWS_* credentials in the environment, at
 // AWS_ENDPOINT_URL_SECRETS_MANAGER or AWS_ENDPOINT_URL if set (LocalStack)
 export async function readAwsSecret(secretId: string, field: string, region: string, allowedSecrets: string, env = processEnv) {
@@ -153,7 +171,7 @@ export async function readAwsSecret(secretId: string, field: string, region: str
   // it goes into the host the signed request is sent to
   guard(/^[a-z]{2}(-[a-z]+)+-\d+$/.test(awsRegion), `${awsRegion} isn't an AWS region, such as us-east-1`);
   guard(env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY, 'Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (and AWS_SESSION_TOKEN for temporary credentials)');
-  const endpoint = new URL(env.AWS_ENDPOINT_URL_SECRETS_MANAGER || env.AWS_ENDPOINT_URL || `https://secretsmanager.${awsRegion}.amazonaws.com`);
+  const endpoint = new URL(env.AWS_ENDPOINT_URL_SECRETS_MANAGER || env.AWS_ENDPOINT_URL || awsSecretsUrl(awsRegion));
   const secret = await cached(`${reference} ${awsRegion} ${endpoint.origin}`, async () => {
     const signed = aws4.sign({
       host: endpoint.host,
@@ -191,7 +209,7 @@ export async function readAzureSecret(vault: string, name: string, field: string
   const reference = `azure:${vault}/${name}`;
   assertSecretAllowed(reference, allowedSecrets);
   const secret = await cached(reference, async () => {
-    const { accessToken } = JSON.parse(await run('az', ['account', 'get-access-token', '--resource', 'https://vault.azure.net', '--output', 'json']));
+    const { accessToken } = JSON.parse(await runAz(['account', 'get-access-token', '--resource', 'https://vault.azure.net', '--output', 'json']));
     const answer = json(await request(`https://${vault}.vault.azure.net/secrets/${name}?api-version=7.4`, { headers: { Authorization: `Bearer ${accessToken}` } }), `Azure secret ${vault}/${name}`);
     return String(answer.value ?? '');
   });

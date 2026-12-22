@@ -1,4 +1,4 @@
-import { type Call, type ClientDuplexStream, type ClientReadableStream, makeGenericClientConstructor, Metadata, type ServiceError, status, type StatusObject } from '@grpc/grpc-js';
+import { type Call, type Client, type ClientDuplexStream, type ClientReadableStream, makeGenericClientConstructor, Metadata, type ServiceError, status, type StatusObject } from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import electron, { ipcMain, type IpcMainEvent } from 'electron';
 import * as grpcReflection from 'grpc-reflection-js';
@@ -26,6 +26,8 @@ export const forwardStatusAndMetadata = (event: Pick<IpcMainEvent, 'reply'>, cal
 };
 
 const grpcCalls = new Map<string, Call>();
+// requests whose call isn't made yet: the method's loading, or the client's connecting
+const startingCalls = new Map<string, { cancelled: boolean }>();
 interface GrpcIpcRequestParams {
   request: RenderedGrpcRequest;
 }
@@ -173,91 +175,74 @@ export const getSelectedMethod = async (request: GrpcRequest): Promise<MethodDef
   guard(methods, 'No reflection methods found');
   return methods.find(c => c.path === request.protoMethodName);
 };
-export const start = (
+export const start = async (
   event: IpcMainEvent,
   { request }: GrpcIpcRequestParams,
 ) => {
-  getSelectedMethod(request)?.then(method => {
+  const requestId = request._id;
+  // until the call is made, what cancel marks
+  const pending = { cancelled: false };
+  startingCalls.set(requestId, pending);
+  let client: Client | undefined;
+  try {
+    const method = await getSelectedMethod(request);
     if (!method) {
-      event.reply('grpc.error', request._id, new Error(`The gRPC method ${request.protoMethodName} could not be found`));
-      return;
+      throw new Error(`The gRPC method ${request.protoMethodName} could not be found`);
     }
     const methodType = getMethodType(method);
-    // Create client
     const { url, enableTls } = parseGrpcUrl(request.url);
     if (!url) {
-      event.reply('grpc.error', request._id, new Error('URL not specified'));
-      return undefined;
+      throw new Error('URL not specified');
     }
     console.log(`[gRPC] connecting to url=${url} ${enableTls ? 'with' : 'without'} TLS`);
     // @ts-expect-error -- TSCONVERSION second argument should be provided, send an empty string? Needs testing
     const Client = makeGenericClientConstructor({});
-
-    Promise.all([getGrpcCredentials(url, enableTls, request.parentId), buildGrpcMetadata(request), models.settings.getOrCreate()]).then(async ([channelCredentials, metadata, settings]) => {
-    const client = await makeGrpcClient(url, enableTls, settings, options => new Client(url, channelCredentials, options));
-    try {
-      const messageBody = JSON.parse(request.body.text || '');
-      switch (methodType) {
-        case 'unary':
-          const unaryCall = client.makeUnaryRequest(
-            method.path,
-            method.requestSerialize,
-            method.responseDeserialize,
-            messageBody,
-            metadata,
-            onUnaryResponse(event, request._id),
-          );
-          forwardStatusAndMetadata(event, unaryCall, request._id);
-          grpcCalls.set(request._id, unaryCall);
-          break;
-        case 'client':
-          const clientCall = client.makeClientStreamRequest(
-            method.path,
-            method.requestSerialize,
-            method.responseDeserialize,
-            metadata,
-            onUnaryResponse(event, request._id));
-          forwardStatusAndMetadata(event, clientCall, request._id);
-          grpcCalls.set(request._id, clientCall);
-          break;
-        case 'server':
-          const serverCall = client.makeServerStreamRequest(
-            method.path,
-            method.requestSerialize,
-            method.responseDeserialize,
-            messageBody,
-            metadata,
-          );
-          onStreamingResponse(event, serverCall, request._id);
-          grpcCalls.set(request._id, serverCall);
-          break;
-        case 'bidi':
-          const bidiCall = client.makeBidiStreamRequest(
-            method.path,
-            method.requestSerialize,
-            method.responseDeserialize,
-            metadata);
-          onStreamingResponse(event, bidiCall, request._id);
-          grpcCalls.set(request._id, bidiCall);
-          break;
-        default:
-          return;
-      }
-      // Update request stats
-      models.stats.incrementExecutedRequests();
-      event.reply('grpc.start', request._id);
-
-    } catch (error) {
-      // Setup failed before the call was registered in grpcCalls - close the
-      // eagerly-created client so it doesn't leak.
-      try {
-        client.close();
-      } catch { /* noop */ }
-      event.reply('grpc.error', request._id, error);
+    const [channelCredentials, metadata, settings] = await Promise.all([getGrpcCredentials(url, enableTls, request.parentId), buildGrpcMetadata(request), models.settings.getOrCreate()]);
+    // a streamed request's messages are sent once it's open (sendMessage), so its body may be empty
+    const messageBody = method.requestStream ? undefined : JSON.parse(request.body.text || '');
+    const made = client = await makeGrpcClient(url, enableTls, settings, options => new Client(url, channelCredentials, options));
+    if (pending.cancelled) {
+      made.close();
+      event.reply('grpc.end', requestId);
+      return;
     }
-    }).catch(err => event.reply('grpc.error', request._id, err));
-    return;
-  }).catch(err => event.reply('grpc.error', request._id, err));
+    let call: Call;
+    const onUnary = onUnaryResponse(event, requestId, () => endCall(event, requestId, call, made));
+    switch (methodType) {
+      case 'unary':
+        call = made.makeUnaryRequest(method.path, method.requestSerialize, method.responseDeserialize, messageBody, metadata, onUnary);
+        forwardStatusAndMetadata(event, call, requestId);
+        break;
+      case 'client':
+        call = made.makeClientStreamRequest(method.path, method.requestSerialize, method.responseDeserialize, metadata, onUnary);
+        forwardStatusAndMetadata(event, call, requestId);
+        break;
+      case 'server': {
+        const serverCall = made.makeServerStreamRequest(method.path, method.requestSerialize, method.responseDeserialize, messageBody, metadata);
+        onStreamingResponse(event, serverCall, requestId, () => endCall(event, requestId, serverCall, made));
+        call = serverCall;
+        break;
+      }
+      default: {
+        const bidiCall = made.makeBidiStreamRequest(method.path, method.requestSerialize, method.responseDeserialize, metadata);
+        onStreamingResponse(event, bidiCall, requestId, () => endCall(event, requestId, bidiCall, made));
+        call = bidiCall;
+        break;
+      }
+    }
+    grpcCalls.set(requestId, call);
+    // Update request stats
+    models.stats.incrementExecutedRequests();
+    event.reply('grpc.start', requestId);
+  } catch (error) {
+    // no call was made: close the client, so it doesn't leak
+    client?.close();
+    event.reply('grpc.error', requestId, error);
+  } finally {
+    if (startingCalls.get(requestId) === pending) {
+      startingCalls.delete(requestId);
+    }
+  }
 };
 
 export const sendMessage = (
@@ -290,50 +275,55 @@ export const sendMessage = (
 
 // @ts-expect-error -- TSCONVERSION only end if the call is ClientWritableStream | ClientDuplexStream
 export const commit = (requestId: string): void => grpcCalls.get(requestId)?.end();
-export const cancel = (requestId: string): void => grpcCalls.get(requestId)?.cancel();
+export const cancel = (requestId: string): void => {
+  const pending = startingCalls.get(requestId);
+  if (pending) {
+    pending.cancelled = true;
+  }
+  grpcCalls.get(requestId)?.cancel();
+};
 
-const onStreamingResponse = (event: IpcMainEvent, call: ClientReadableStream<any> | ClientDuplexStream<any, any>, requestId: string) => {
+// Tells the window a call is over, and closes its connection
+const endCall = (event: IpcMainEvent, requestId: string, call: Call, client: Client) => {
+  event.reply('grpc.end', requestId);
+  client.close();
+  // (the request may have been sent again since)
+  if (grpcCalls.get(requestId) === call) {
+    grpcCalls.delete(requestId);
+  }
+};
+
+const onStreamingResponse = (event: IpcMainEvent, call: ClientReadableStream<any> | ClientDuplexStream<any, any>, requestId: string, onEnd: () => void) => {
   forwardStatusAndMetadata(event, call, requestId);
   call.on('data', data => event.reply('grpc.data', requestId, data));
+  // some errors end the stream as well as fail it: it's over once
+  let ended = false;
+  const end = () => {
+    if (!ended) {
+      ended = true;
+      onEnd();
+    }
+  };
   call.on('error', (error: ServiceError) => {
     if (error && error.code !== status.CANCELLED) {
       event.reply('grpc.error', requestId, error);
       // Taken through inspiration from other implementation, needs validation
       if (error.code === status.UNKNOWN || error.code === status.UNAVAILABLE) {
-        event.reply('grpc.end', requestId);
-        grpcCalls.delete(requestId);
+        end();
       }
     }
   });
-  call.on('end', () => {
-    event.reply('grpc.end', requestId);
-    // @ts-expect-error -- TSCONVERSION channel not found in call
-    const channel = grpcCalls.get(requestId)?.call?.call.channel;
-    if (channel) {
-      channel.close();
-    } else {
-      console.log(`[gRPC] failed to close channel for req=${requestId} because it was not found`);
-    }
-    grpcCalls.delete(requestId);
-  });
+  call.on('end', end);
 };
 
-const onUnaryResponse = (event: IpcMainEvent, requestId: string) => (err: ServiceError | null, value?: Record<string, any>) => {
+const onUnaryResponse = (event: IpcMainEvent, requestId: string, onEnd: () => void) => (err: ServiceError | null, value?: Record<string, any>) => {
   if (!err) {
     event.reply('grpc.data', requestId, value);
   }
   if (err && err.code !== status.CANCELLED) {
     event.reply('grpc.error', requestId, err);
   }
-  event.reply('grpc.end', requestId);
-  // @ts-expect-error -- TSCONVERSION channel not found in call
-  const channel = grpcCalls.get(requestId)?.call?.call.channel;
-  if (channel) {
-    channel.close();
-  } else {
-    console.log(`[gRPC] failed to close channel for req=${requestId} because it was not found`);
-  }
-  grpcCalls.delete(requestId);
+  onEnd();
 };
 
 const filterDisabledMetaData = (metadata: GrpcRequestHeader[],): Metadata => {
@@ -363,7 +353,7 @@ async function buildGrpcMetadata(request: RenderedGrpcRequest): Promise<Metadata
 }
 
 export type GrpcMethodType = 'unary' | 'server' | 'client' | 'bidi';
-const closeAll = (): void => grpcCalls.forEach(x => x.cancel());
+const closeAll = (): void => [...startingCalls.keys(), ...grpcCalls.keys()].forEach(cancel);
 
 if (typeof electron.app.on === 'function') {
   electron.app.on('window-all-closed', closeAll);

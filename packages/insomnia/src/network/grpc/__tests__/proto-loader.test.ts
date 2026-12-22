@@ -8,7 +8,7 @@ import { globalBeforeEach } from '../../../__jest__/before-each';
 import { largeProtoText, longestStallDuring } from '../../../__jest__/proto-worker';
 import { validateProto } from '../../../main/proto-worker';
 import * as models from '../../../models';
-import { addFileFromPath, type ProtoLoadResult, setProtoValidator } from '../proto-loader';
+import { addDirectoryFromPath, addFileFromPath, type ProtoLoadResult, setProtoValidator, updateDirectoryFromPath } from '../proto-loader';
 
 jest.mock('worker_threads', () => (jest.requireActual('../../../__jest__/proto-worker') as { workerThreads: unknown }).workerThreads);
 
@@ -135,4 +135,29 @@ describe('addFileFromPath', () => {
     expect(result).toMatchObject({ success: true, errors: [] });
     expect(longestStall).toBeLessThan(elapsed / 4);
   }, 30000);
+});
+
+describe('updateDirectoryFromPath', () => {
+  it('adds a new file with the name of one in a folder below', async () => {
+    await globalBeforeEach();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'insomnium-proto-dir-'));
+    try {
+      const write = (file: string, name: string) => fs.writeFileSync(path.join(root, file), `syntax = "proto3";\nmessage ${name} { string x = 1; }\n`);
+      fs.mkdirSync(path.join(root, 'sub'));
+      write('sub/common.proto', 'Below');
+      const workspace = await models.workspace.create();
+      await addDirectoryFromPath(root, workspace);
+      const [dir] = await models.protoDirectory.findByParentId(workspace._id);
+      const [sub] = await models.protoDirectory.findByParentId(dir._id);
+
+      write('common.proto', 'Top');
+      write('sub/common.proto', 'Changed');
+      await updateDirectoryFromPath(root, dir);
+
+      expect((await models.protoFile.findByParentId(dir._id)).map(file => file.protoText)).toEqual([expect.stringContaining('Top')]);
+      expect((await models.protoFile.findByParentId(sub._id)).map(file => file.protoText)).toEqual([expect.stringContaining('Changed')]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -365,7 +365,7 @@ async function exportHarWithRenderedRequest(
   addContentLength = false,
 ) {
   // the :name parts of the path filled in, as they are on send
-  const url = smartEncodeUrl(addSegValuesToUrl(renderedRequest.url, renderedRequest.segmentParams), renderedRequest.settingEncodeUrl);
+  const url = smartEncodeUrl(addSegValuesToUrl(renderedRequest.url, renderedRequest.segmentParams, renderedRequest.settingEncodeUrl), renderedRequest.settingEncodeUrl);
   const queryString = getRequestQueryString(renderedRequest);
   const postData = getRequestPostData(renderedRequest);
 

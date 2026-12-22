@@ -104,6 +104,10 @@ export const RequestPane: FC<Props> = ({
       return;
     }
 
+    if (!query) {
+      return;
+    }
+
     // Remove the search string (?foo=bar&...) from the Url
     const url = activeRequest.url.replace(`?${query}`, '');
     const parameters = [

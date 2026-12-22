@@ -46,7 +46,7 @@ export async function updateFileFromPath(protoFile: ProtoFile, filePath: string)
       protoText: contents,
     });
     // force update the proto file if the content changed
-    writeProtoFile(updatedFile, contentsChanged);
+    await writeProtoFile(updatedFile, contentsChanged);
 
     return { success: true, loaded: [updatedFile], errors: [] };
   } else {
@@ -221,7 +221,8 @@ function sanitizeFileName(name: string): string {
 
 async function findDirectoryChildren(protoDir: ProtoDirectory): Promise<(ProtoFile | ProtoDirectory)[]> {
   const descendants = await db.withDescendants(protoDir);
-  return descendants.filter(d => (models.protoFile.isProtoFile(d) || models.protoDirectory.isProtoDirectory(d)) && d._id !== protoDir._id);
+  // its own only: a file of the same name in a folder below is another file
+  return descendants.filter((d): d is ProtoFile | ProtoDirectory => (models.protoFile.isProtoFile(d) || models.protoDirectory.isProtoDirectory(d)) && d.parentId === protoDir._id);
 }
 
 async function findAncestorDirectories(filePath: string, context: ProtoDirectory | Workspace): Promise<string[]> {

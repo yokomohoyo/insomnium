@@ -40,4 +40,15 @@ describe('queryXPath()', () => {
       queryXPath('<hi>there</hi>', '//[]');
     }).toThrowError('Invalid XPath query: //[]');
   });
+
+  it('gives a number or boolean as text', () => {
+    const xml = '<x><y>1</y><y>2</y></x>';
+    expect(queryXPath(xml, 'count(//y)')).toEqual([{ inner: '2', outer: '2' }]);
+    expect(queryXPath(xml, 'sum(//y)')).toEqual([{ inner: '3', outer: '3' }]);
+    expect(queryXPath(xml, 'boolean(//z)')).toEqual([{ inner: 'false', outer: 'false' }]);
+  });
+
+  it('takes CDATA as text', () => {
+    expect(queryXPath('<y><![CDATA[a < b]]></y>', '//y/text()')).toEqual([{ inner: 'a < b', outer: '<![CDATA[a < b]]>' }]);
+  });
 });

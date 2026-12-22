@@ -147,6 +147,16 @@ describe("a repository's settings", () => {
     expect((await saved()).uri).toBe('https://example.com/repo.git');
   });
 
+  it('sign the open repository in with the new token at once', async () => {
+    jest.spyOn(GitVCS, 'isInitializedForRepo').mockReturnValue(true);
+    try {
+      await submit(updateGitRepoAction, { ...fields, token: 'new-token' });
+      expect(GitVCS._baseOpts.onAuth('', {})).toEqual({ username: 'kim', password: 'new-token' });
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
   it('keep the token they had when the field is left empty', async () => {
     await submit(updateGitRepoAction, { ...fields, authorName: 'Kim Lee', token: '' });
     expect((await saved()).credentials).toEqual({ username: 'kim', password: 'old-token' });

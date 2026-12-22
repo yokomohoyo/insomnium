@@ -15,15 +15,17 @@ export const queryXPath = (xml: string, query?: string) => {
   } catch (err) {
     throw new Error(`Invalid XPath query: ${query}`);
   }
-  // Functions return plain strings
-  if (typeof selectedValues === 'string') {
-    return [{ outer: selectedValues, inner: selectedValues }];
+  // Functions return a plain string, number or boolean
+  if (!Array.isArray(selectedValues)) {
+    const value = String(selectedValues);
+    return [{ outer: value, inner: value }];
   }
 
   return (selectedValues as Node[])
     .filter(sv => sv.nodeType === Node.ATTRIBUTE_NODE
       || sv.nodeType === Node.ELEMENT_NODE
-      || sv.nodeType === Node.TEXT_NODE)
+      || sv.nodeType === Node.TEXT_NODE
+      || sv.nodeType === Node.CDATA_SECTION_NODE)
     .map(selectedValue => {
       const outer = selectedValue.toString().trim();
       if (selectedValue.nodeType === Node.ATTRIBUTE_NODE) {
@@ -34,6 +36,9 @@ export const queryXPath = (xml: string, query?: string) => {
       }
       if (selectedValue.nodeType === Node.TEXT_NODE) {
         return { outer, inner: selectedValue.toString().trim() };
+      }
+      if (selectedValue.nodeType === Node.CDATA_SECTION_NODE) {
+        return { outer, inner: selectedValue.nodeValue };
       }
       return { outer, inner: null };
     });

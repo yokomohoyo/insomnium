@@ -93,8 +93,10 @@ export function keyedDebounce<T>(
       if (!Object.keys(results).length) {
         return;
       }
-      callback(results);
+      // cleared first: the callback may call this again
+      const called = results;
       results = {};
+      callback(called);
     }, millis);
   };
   return t;

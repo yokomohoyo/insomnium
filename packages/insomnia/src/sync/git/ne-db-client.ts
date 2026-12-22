@@ -34,6 +34,15 @@ export async function clonedDataDir(fsClient: PromiseFsClient): Promise<GitDataD
   return null;
 }
 
+// a file that doesn't parse (a merge conflict left in it) is named, to be found
+const parseDoc = (content: Buffer | string, filePath: string): BaseModel | null => {
+  try {
+    return YAML.parse(content.toString());
+  } catch (err) {
+    throw new Error(`${filePath} in the repository can't be read: ${err instanceof Error ? err.message : err}`);
+  }
+};
+
 // The documents a cloned repository may add, held to the same rules as
 // NeDBClient.writeFile: a synced type, in its type's folder, named by its _id,
 // which does not carry another type's prefix.
@@ -47,7 +56,7 @@ export async function readClonedDocs(fsClient: PromiseFsClient, dataDirName: Git
     }
     const typeDir = path.join(dataDir, type);
     for (const fileName of await fsClient.promises.readdir(typeDir)) {
-      const doc: BaseModel | null = YAML.parse((await fsClient.promises.readFile(path.join(typeDir, fileName))).toString());
+      const doc = parseDoc(await fsClient.promises.readFile(path.join(typeDir, fileName)), path.posix.join(dataDirName, type, fileName));
       if (!doc || doc.type !== type || `${doc._id}.yml` !== fileName || carriesOtherPrefix(doc)) {
         console.log(`[git] Ignoring ${type}/${fileName} in the cloned repository`);
         continue;
@@ -208,7 +217,10 @@ export class NeDBClient {
       return;
     }
 
-    const doc: BaseModel = YAML.parse(data.toString());
+    const doc = parseDoc(data, filePath);
+    if (!doc) {
+      throw new Error(`${filePath} in the repository is empty`);
+    }
 
     if (id !== doc._id) {
       throw new Error(`Doc _id does not match file path [${doc._id} != ${id || 'null'}]`);

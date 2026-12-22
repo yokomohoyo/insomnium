@@ -2,11 +2,11 @@
 // /git/<slug>.git: git's own http-backend does the protocol, behind sign-in.
 // Fetching needs viewer, pushing editor. A push is logged with the refs it
 // moved; fetches at most every few minutes per user and collection.
-import { spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import type http from 'node:http';
 import path from 'node:path';
-import { env } from 'node:process';
+import { env, platform } from 'node:process';
 
 import { atLeast, type TeamStore, type User } from './store';
 
@@ -51,6 +51,15 @@ export function serviceOf(rest: string, search: URLSearchParams) {
   }
   return 'fetch';
 }
+
+// git with what it started: git passes a signal on, which Windows has none of
+const killGit = (child: ChildProcess) => {
+  if (platform === 'win32' && child.pid) {
+    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill());
+    return;
+  }
+  child.kill();
+};
 
 const FETCH_LOG_EVERY = 10 * 60_000;
 // the biggest push taken, in bytes as sent
@@ -99,6 +108,15 @@ export function gitHandler(store: TeamStore, dataDir: string) {
     });
     req.pipe(cgi.stdin);
     cgi.stdin.on('error', () => {});
+    // (close follows, and answers)
+    cgi.on('error', err => console.error(`[team] git ${route.slug}: ${err.message}`));
+    // A client that's gone: git stops, unless it has all of a push, which it
+    // finishes.
+    res.on('close', () => {
+      if (!res.writableFinished && !(pushing && req.complete)) {
+        killGit(cgi);
+      }
+    });
     // a chunked push has no length to check first
     let refused = false;
     if (pushing) {
@@ -108,7 +126,7 @@ export function gitHandler(store: TeamStore, dataDir: string) {
         if (size > maxPushBytes() && !refused) {
           refused = true;
           req.unpipe(cgi.stdin);
-          cgi.kill();
+          killGit(cgi);
           if (res.headersSent) {
             res.destroy();
           } else {
@@ -149,10 +167,10 @@ export function gitHandler(store: TeamStore, dataDir: string) {
     });
     cgi.stderr.on('data', chunk => console.error(`[team] git ${route.slug}: ${String(chunk).trim()}`));
     cgi.on('close', () => {
-      if (refused) {
+      if (refused || (res.destroyed && !pushing)) {
         return;
       }
-      if (!started) {
+      if (!started && !res.destroyed) {
         res.writeHead(500, { 'Content-Type': 'text/plain' });
         res.end('git http-backend failed\n');
         return;

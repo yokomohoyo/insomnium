@@ -56,7 +56,7 @@ export const RenderedQueryString: FC<Props> = ({ request }) => {
       let fullUrl = joinUrlAndQueryString(url, qs);
       // look for :name for segmentParams and replace with value
 
-      fullUrl = addSegValuesToUrl(fullUrl, segmentParams);
+      fullUrl = addSegValuesToUrl(fullUrl, segmentParams, request.settingEncodeUrl);
 
       const encoded = smartEncodeUrl(fullUrl, request.settingEncodeUrl);
       setPreviewString(encoded === '' ? defaultPreview : encoded);

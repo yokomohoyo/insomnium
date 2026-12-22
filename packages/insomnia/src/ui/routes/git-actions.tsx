@@ -513,7 +513,13 @@ export const cloneGitRepoAction: ActionFunction = async ({
     await createGitRepository(workspace._id, repoSettingsPatch);
   } else {
     // Clone all entities from the repository
-    const imported = await importClonedDocs(fsClient, project._id, dataDirName);
+    let imported: Awaited<ReturnType<typeof importClonedDocs>>;
+    try {
+      imported = await importClonedDocs(fsClient, project._id, dataDirName);
+    } catch (err) {
+      await database.flushChanges(bufferId);
+      return { errors: [err.message] };
+    }
     if ('error' in imported || 'existingWorkspace' in imported) {
       await database.flushChanges(bufferId);
     }
@@ -621,9 +627,12 @@ export const updateGitRepoAction: ActionFunction = async ({
     guard(repo, 'GitRepository not found');
     await models.gitRepository.update(repo, repoSettingsPatch);
     gitRepositoryId = repo._id;
-    // a remote for a repository that had none, now rather than on the next start
-    if (repoSettingsPatch.uri && GitVCS.isInitializedForRepo(repo._id)) {
-      await GitVCS.addRemote(repoSettingsPatch.uri);
+    if (GitVCS.isInitializedForRepo(repo._id)) {
+      GitVCS.setCredentials(repoSettingsPatch.credentials);
+      // a remote for a repository that had none, now rather than on the next start
+      if (repoSettingsPatch.uri) {
+        await GitVCS.addRemote(repoSettingsPatch.uri);
+      }
     }
   } else {
     // a remote is cloned from; a repository on this computer starts empty

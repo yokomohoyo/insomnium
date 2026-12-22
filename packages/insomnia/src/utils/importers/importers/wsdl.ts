@@ -93,9 +93,12 @@ const convertWsdlToPostman = async (input: string) => {
   return convertToPostman(items);
 };
 
+// <definitions> of WSDL's namespace, whatever prefix (or none) it's given
+const isWsdl = (text: string) => /<(?:[\w-]+:)?definitions\s/.test(text) && text.includes('http://schemas.xmlsoap.org/wsdl/');
+
 export const convert: Converter = async rawData => {
   try {
-    if (rawData.indexOf('wsdl:definition') !== -1) {
+    if (isWsdl(rawData)) {
       const postmanData = await convertWsdlToPostman(
         `<?xml version="1.0" encoding="UTF-8" ?>${rawData}`,
       );
