@@ -1,3 +1,4 @@
+import { BlockList, isIP } from 'node:net';
 import { env as processEnv } from 'node:process';
 
 import type { ChannelOptions } from '@grpc/grpc-js';
@@ -11,23 +12,48 @@ type ProxySettings = Pick<Settings, 'proxyEnabled' | 'httpProxy' | 'httpsProxy' 
 
 const isSecure = (protocol: string) => ['https:', 'wss:', 'grpcs:'].includes(protocol);
 
+// whether an address is a rule's, or in its range
+const inRange = (address: string, rule: string) => {
+  const [network, prefix] = rule.split('/');
+  const version = isIP(network);
+  if (!version || isIP(address) !== version) {
+    return false;
+  }
+  const longest = version === 4 ? 32 : 128;
+  const bits = prefix === undefined ? longest : Number(prefix || NaN);
+  if (!Number.isInteger(bits) || bits < 0 || bits > longest) {
+    return false;
+  }
+  const range = new BlockList();
+  range.addSubnet(network, bits, version === 4 ? 'ipv4' : 'ipv6');
+  return range.check(address, version === 4 ? 'ipv4' : 'ipv6');
+};
+
 // NO_PROXY's rules, as curl reads them: comma-separated hosts, each covering
 // itself and its subdomains (a leading . or *. is the same), optionally with a
-// port; * covers everything
+// port; * covers everything. An address can be a range (10.0.0.0/8), and an
+// IPv6 one is in brackets when it has a port.
 export const bypassesProxy = (host: string, port: string, noProxy: string) => {
   const name = host.toLowerCase().replace(/^\[(.*)\]$/, '$1');
   return noProxy.split(/[\s,]+/).filter(Boolean).some(rule => {
-    const [ruleHost, rulePort] = rule.toLowerCase().split(/:(?=\d+$)/);
+    const [, bracketed, plain = '', rulePort] = /^(?:\[(.+)\]|([^:]*|.*:.*:.*?))(?::(\d+))?$/.exec(isIP(rule) === 6 || rule.includes('/') ? `[${rule}]` : rule.toLowerCase()) || [];
+    const ruleHost = bracketed || plain;
     if (rulePort && rulePort !== port) {
       return false;
     }
     if (ruleHost === '*') {
       return true;
     }
+    if (inRange(name, ruleHost)) {
+      return true;
+    }
     const bare = ruleHost.replace(/^\*?\./, '');
-    return name === bare || name.endsWith(`.${bare}`);
+    return !!bare && (name === bare || name.endsWith(`.${bare}`));
   });
 };
+
+// the port it connects to, given or not
+const portOf = (url: URL) => url.port || (isSecure(url.protocol) ? '443' : '80');
 
 // The first proxy in Chromium's answer ("PROXY a:8080; DIRECT"), or none
 export const fromResolvedProxy = (result: string): string | null => {
@@ -40,9 +66,10 @@ export const fromResolvedProxy = (result: string): string | null => {
         return `http://${address}`;
       case 'HTTPS':
         return `https://${address}`;
-      case 'SOCKS':
       case 'SOCKS5':
         return `socks5://${address}`;
+      // (Chromium's SOCKS is version 4)
+      case 'SOCKS':
       case 'SOCKS4':
         return `socks4://${address}`;
       default:
@@ -54,7 +81,7 @@ export const fromResolvedProxy = (result: string): string | null => {
 
 const fromEnvironment = (url: URL, env: Record<string, string | undefined>) => {
   const noProxy = env.NO_PROXY ?? env.no_proxy ?? '';
-  if (bypassesProxy(url.hostname, url.port, noProxy)) {
+  if (bypassesProxy(url.hostname, portOf(url), noProxy)) {
     return null;
   }
   const proxy = isSecure(url.protocol)
@@ -70,7 +97,7 @@ const fromEnvironment = (url: URL, env: Record<string, string | undefined>) => {
 export async function proxyFor(target: string, settings: ProxySettings, env: Record<string, string | undefined> = processEnv): Promise<string | null> {
   const url = new URL(target);
   if (settings.proxyEnabled) {
-    if (settings.noProxy && bypassesProxy(url.hostname, url.port, settings.noProxy)) {
+    if (settings.noProxy && bypassesProxy(url.hostname, portOf(url), settings.noProxy)) {
       return null;
     }
     // a secure connection uses the HTTP proxy when there's no HTTPS one

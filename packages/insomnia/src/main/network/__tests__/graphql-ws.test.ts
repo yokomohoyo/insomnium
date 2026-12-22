@@ -29,6 +29,8 @@ describe('graphql-transport-ws', () => {
     expect(graphqlWsReplies(JSON.stringify({ id: '1', type: 'next', payload: { data: {} } }), subscription)).toEqual({ send: [], done: false });
     expect(graphqlWsReplies(JSON.stringify({ id: '1', type: 'complete' }), subscription)).toEqual({ send: [], done: true });
     expect(graphqlWsReplies(JSON.stringify({ id: '2', type: 'complete' }), subscription).done).toBe(false);
+    // nothing comes after an error
+    expect(graphqlWsReplies(JSON.stringify({ id: '1', type: 'error', payload: [{ message: 'no such field' }] }), subscription)).toEqual({ send: [], done: true });
     expect(graphqlWsReplies('not json', subscription)).toEqual({ send: [], done: false });
     expect(graphqlWsReplies(Buffer.from('x'), subscription)).toEqual({ send: [], done: false });
   });

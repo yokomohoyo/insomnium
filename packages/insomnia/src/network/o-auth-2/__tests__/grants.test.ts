@@ -207,6 +207,31 @@ describe('the newer grants', () => {
     expect(network.tryToInterpolateRequest).toHaveBeenCalledWith(expect.objectContaining({ parentId: workspaceId }), 'env_1', undefined, undefined, undefined, true);
   });
 
+  it.each([
+    ['a public client, by its ID alone', undefined, { client_id: 'app' }, undefined],
+    ['one with a secret, as it was for the grant', 's3cret', {}, `Basic ${Buffer.from('app:s3cret').toString('base64')}`],
+  ])('refreshes for %s, from the same origin', async (_, clientSecret, form, authorization) => {
+    const authentication = {
+      type: 'oauth2' as const, grantType: GRANT_TYPE_TOKEN_EXCHANGE as typeof GRANT_TYPE_TOKEN_EXCHANGE, accessTokenUrl: 'https://auth.example.com/token',
+      clientId: 'app', clientSecret, subjectToken: 'st', origin: 'https://app.example.com',
+    };
+    answer = () => ({ status: 200, body: '{"access_token":"at-1","refresh_token":"rt-1"}' });
+    await getOAuth2Token(requestId, authentication);
+    await getOAuth2Token(requestId, authentication, true);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].form).toEqual({ grant_type: 'refresh_token', refresh_token: 'rt-1', ...form });
+    expect(sent[1].headers.authorization).toBe(authorization);
+    expect(sent.map(({ headers }) => headers.origin)).toEqual(['https://app.example.com', 'https://app.example.com']);
+  });
+
+  it("says only what the provider did of a sign-in's error", async () => {
+    window.main = { ...window.main, authorizeUserInWindow: async () => 'https://app.example.com/callback?error=access_denied' } as unknown as Window['main'];
+    await expect(getOAuth2Token(requestId, {
+      type: 'oauth2', grantType: 'authorization_code', authorizationUrl: 'https://auth.example.com/authorize', accessTokenUrl: 'https://auth.example.com/token',
+      clientId: 'app', redirectUrl: 'https://app.example.com/callback',
+    })).rejects.toThrow(/^OAuth 2\.0 Error access_denied$/);
+  });
+
   it('refreshes only at the token endpoint, for the client, the token came from', async () => {
     const authentication: Parameters<typeof getOAuth2Token>[1] = { type: 'oauth2', grantType: 'client_credentials', accessTokenUrl: 'https://auth.example.com/token', clientId: 'app', clientSecret: 's' };
     answer = () => ({ status: 200, body: '{"access_token":"at-1","refresh_token":"rt-1","expires_in":1}' });

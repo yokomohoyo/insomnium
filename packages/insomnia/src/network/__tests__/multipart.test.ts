@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import electron from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -157,5 +157,20 @@ describe('buildMultipart()', () => {
         '',
       ].join('\r\n'),
     );
+  });
+
+  it("leaves nothing behind when a file isn't there", async () => {
+    const opened = jest.spyOn(fs, 'createWriteStream');
+    try {
+      await expect(build([{ name: 'a', value: 'secret' }, { name: 'f', type: 'file', fileName: path.join(__dirname, 'gone.txt') }])).rejects.toThrow('ENOENT');
+      const stream = opened.mock.results[0].value as fs.WriteStream;
+      if (!stream.closed) {
+        await new Promise<void>(resolve => stream.once('close', () => resolve()));
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+      expect(fs.existsSync(String(stream.path))).toBe(false);
+    } finally {
+      opened.mockRestore();
+    }
   });
 });

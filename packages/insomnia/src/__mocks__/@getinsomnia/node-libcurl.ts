@@ -193,11 +193,14 @@ class Curl extends EventEmitter {
       this._options.WRITEFUNCTION(data);
 
       // a URL with /status/<code> in it answers with that status, and with
-      // ?location=<url>, sends there
+      // ?location=<url>, sends there; ?set-cookie=<cookie> sets one
       const status = /\/status\/(\d{3})\b/.exec(String(this._options[Curl.option.URL]))?.[1];
       let location: string | null = null;
+      let cookies: string[] = [];
       try {
-        location = new URL(String(this._options[Curl.option.URL])).searchParams.get('location');
+        const { searchParams } = new URL(String(this._options[Curl.option.URL]));
+        location = searchParams.get('location');
+        cookies = searchParams.getAll('set-cookie');
       } catch {
         // no URL, or not one
       }
@@ -211,6 +214,7 @@ class Curl extends EventEmitter {
             `Content-Length: ${data.length}`,
             'Content-Type: application/json',
             ...(location ? [`Location: ${location}`] : []),
+            ...cookies.map(cookie => `Set-Cookie: ${cookie}`),
             '',
           ].join('\n'),
         );

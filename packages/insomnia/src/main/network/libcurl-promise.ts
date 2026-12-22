@@ -125,19 +125,43 @@ export interface ResponsePatch {
 const getDataDirectory = () => processEnv.INSOMNIA_DATA_PATH || electron.app.getPath('userData');
 
 // NOTE: this is a dictionary of functions to close open listeners
-const cancelCurlRequestHandlers: Record<string, () => void> = {};
-export const cancelCurlRequest = (id: string) => cancelCurlRequestHandlers[id]();
+// (a set for each request: a load test has several of the one in flight)
+const cancelCurlRequestHandlers = new Map<string, Set<() => void>>();
+export const cancelCurlRequest = (id: string) => [...cancelCurlRequestHandlers.get(id) || []].forEach(cancel => cancel());
+const noHeaders = (): HeaderResult[] => [{ version: '', code: 0, reason: '', headers: [] }];
 export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequestOutput>(async resolve => {
+  let cancelled = false;
+  // closes what's open, once there is something
+  let closeAll = () => {};
+  const handlers = cancelCurlRequestHandlers.get(options.requestId) || new Set();
+  cancelCurlRequestHandlers.set(options.requestId, handlers);
+  // it can be cancelled until it's over: while it's still being set up, too
+  const isOver = () => {
+    handlers.delete(cancel);
+    if (!handlers.size && cancelCurlRequestHandlers.get(options.requestId) === handlers) {
+      cancelCurlRequestHandlers.delete(options.requestId);
+    }
+  };
+  const cancel = () => {
+    cancelled = true;
+    isOver();
+    closeAll();
+    resolve({ patch: { statusMessage: 'Cancelled', error: 'Request was cancelled', elapsedTime: 0 }, debugTimeline: [], headerResults: noHeaders() });
+  };
+  handlers.add(cancel);
   try {
     const responsesDir = path.join(getDataDirectory(), 'responses');
     fs.mkdirSync(responsesDir, { recursive: true });
 
     const responseBodyPath = path.join(responsesDir, uuidv4() + '.response');
 
-    const { requestId, req, finalUrl, settings, certificates, caCertficatePath, socketPath, refuseMetadata } = options;
+    const { req, finalUrl, settings, certificates, caCertficatePath, socketPath, refuseMetadata } = options;
     const caCert = await getCaBundle(caCertficatePath, settings.useSystemCertificates);
     const systemProxy = !settings.proxyEnabled && settings.useSystemProxy ? await proxyFor(finalUrl, settings) : null;
 
+    if (cancelled) {
+      return;
+    }
     const { curl, debugTimeline, refusedAddress } = createConfiguredCurlInstance({
       req,
       finalUrl,
@@ -148,10 +172,15 @@ export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequ
       systemProxy,
       refuseMetadata,
     });
+    closeAll = () => curl.close();
     const { method, body } = req;
     setCurlMethod(curl, method);
 
     const requestBodyPath = await parseRequestBodyPath(body);
+    if (cancelled) {
+      closeReadFunction(body.mimeType === CONTENT_TYPE_FORM_DATA, undefined, requestBodyPath);
+      return;
+    }
     const requestBody = parseRequestBody({ body, method });
     const isMultipart = body.mimeType === CONTENT_TYPE_FORM_DATA && requestBodyPath;
     let requestFileDescriptor: number | undefined;
@@ -179,13 +208,17 @@ export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequ
 
     // Create instance and handlers, poke value options in, set up write and debug callbacks, listen for events
     const responseBodyWriteStream = fs.createWriteStream(responseBodyPath);
-    // cancel request by id map
-    cancelCurlRequestHandlers[requestId] = () => {
-      if (requestFileDescriptor && responseBodyPath) {
+    closeAll = () => {
+      curl.close();
+      if (requestFileDescriptor !== undefined) {
         closeReadFunction(isMultipart, requestFileDescriptor, requestBodyPath);
       }
-      curl.close();
+      // the part of the body that came isn't kept
+      responseBodyWriteStream.once('close', () => fs.promises.rm(responseBodyPath, { force: true }).catch(() => undefined));
+      responseBodyWriteStream.end();
     };
+    curl.on('end', isOver);
+    curl.on('error', isOver);
 
     // set up response writer
     let responseBodyBytes = 0;
@@ -267,17 +300,21 @@ export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequ
       };
 
       // NOTE: legacy, default headerResults
-      resolve({ patch, debugTimeline, headerResults: [{ version: '', code: 0, reason: '', headers: [] }] });
+      resolve({ patch, debugTimeline, headerResults: noHeaders() });
     });
     curl.perform();
   } catch (error) {
     console.error(error);
+    if (!cancelled) {
+      isOver();
+      closeAll();
+    }
     const patch = {
       statusMessage: 'Error',
       error: error.message || 'Something went wrong',
       elapsedTime: 0,
     };
-    resolve({ patch, debugTimeline: [], headerResults: [{ version: '', code: 0, reason: '', headers: [] }] });
+    resolve({ patch, debugTimeline: [], headerResults: noHeaders() });
   }
 });
 
@@ -432,7 +469,7 @@ export const createConfiguredCurlInstance = ({
           cookie.hostOnly ? 'FALSE' : 'TRUE',
           cookie.path,
           cookie.secure ? 'TRUE' : 'FALSE',
-          cookie.expires ? Math.round(new Date(cookie.expires).getTime() / 1000) : 0,
+          expiryOf(cookie.expires),
           cookie.key,
           cookie.value,
         ].join('\t');
@@ -464,6 +501,13 @@ export const createConfiguredCurlInstance = ({
   return { curl, debugTimeline, refusedAddress: () => refusedAddress };
 };
 
+// in seconds, 0 for a session's cookie. "Infinity" is how tough-cookie writes
+// one that doesn't expire, and curl refuses a cookie whose expiry isn't a number
+const expiryOf = (expires: unknown) => {
+  const seconds = expires ? Math.round(new Date(expires as string).getTime() / 1000) : 0;
+  return Number.isFinite(seconds) ? seconds : 0;
+};
+
 const closeReadFunction = (isMultipart: boolean, fd?: number, path?: string) => {
   if (fd) {
     fs.closeSync(fd);
@@ -487,9 +531,10 @@ export function _parseHeaders(buffer: Buffer): HeaderResult[] {
   return redirects.filter(r => !!r.trim()).map(redirect => {
     // split on one new line
     const [first, ...rest] = redirect.split(/\r?\n|\r/g);
-    const headers = rest.map(l => l.split(/:\s(.+)/))
-      .filter(([n]) => !!n)
-      .map(([name, value = '']) => ({ name, value }));
+    // the space after the colon, and the value, may be left out
+    const headers = rest.map(line => /^([^:]*)(?::[ \t]*(.*))?$/.exec(line) || [line, line])
+      .filter(([, name]) => !!name)
+      .map(([, name, value = '']) => ({ name, value }));
 
     const [version, code, ...other] = first.split(/ +/g);
     return {

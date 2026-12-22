@@ -88,6 +88,20 @@ const POSTMAN_SCHEMA_V2_0 =
 const POSTMAN_SCHEMA_V2_1 =
   'https://schema.getpostman.com/json/collection/v2.1.0/collection.json';
 
+// Postman writes these headers itself as it sends, so its exports leave them out
+const RAW_CONTENT_TYPES: Record<string, string> = {
+  json: 'application/json',
+  xml: 'application/xml',
+  html: 'text/html',
+  javascript: 'application/javascript',
+  text: 'text/plain',
+};
+
+const isNamed = (name: string) => ({ key }: Header) => key?.toLowerCase() === name;
+
+// a parameter says it's off with disabled, or in older exports enabled
+const isOff = ({ enabled, disabled }: { enabled?: boolean; disabled?: boolean }) => disabled === true || enabled === false;
+
 const mapGrantTypeToInsomniaGrantType = (grantType: string) => {
   if (grantType === 'authorization_code_with_pkce') {
     return 'authorization_code';
@@ -184,19 +198,23 @@ export class ImportPostman {
   });
 
   importRequestItem = (
-    { request, name = '', event }: Item,
+    { request: given, name = '', event }: Item,
     parentId: string,
     inheritedAuth?: Authetication | null,
     inheritedScripts: Inherited = { prerequest: [], test: [] },
   ): ImportRequest => {
-    if (typeof request === 'string') {
-      return {};
-    }
+    // just a URL is a GET of it
+    const request = typeof given === 'string' ? { url: given, method: 'GET' } as V210Request1 : given;
 
     const originalHeaders = Array.isArray(request.header) ? request.header as Header[] : [];
     // an Authorization header of its own is turned into its auth, as before
-    const auth = request.auth ?? (originalHeaders.some(({ key }) => key === 'Authorization') ? null : inheritedAuth);
+    const auth = request.auth ?? (originalHeaders.some(header => isNamed('authorization')(header) && !header.disabled) ? null : inheritedAuth);
     const { authentication, headers } = this.importAuthentication(auth, originalHeaders);
+    const givenType = headers.find(header => isNamed('content-type')(header) && !header.disabled)?.value;
+    const contentType = givenType ?? this.contentTypeOf(request.body);
+    if (givenType === undefined && contentType) {
+      headers.push({ key: 'Content-Type', value: contentType } as Header);
+    }
 
     let parameters = [] as Parameter[];
 
@@ -226,7 +244,7 @@ export class ImportPostman {
         ...(typeof disabled !== 'undefined' ? { disabled } : {}),
         ...(typeof description !== 'undefined' ? { description } : {}),
       })),
-      body: this.importBody(request.body, headers.find(({ key }) => key === 'Content-Type')?.value),
+      body: this.importBody(request.body, contentType),
       authentication,
     };
   };
@@ -333,7 +351,27 @@ export class ImportPostman {
     if (typeof url === 'string') {
       return url;
     }
-    return '';
+    // only its parts
+    const joined = (parts: unknown, separator: string) => Array.isArray(parts)
+      ? parts.map(part => typeof part === 'string' ? part : part?.value ?? '').join(separator)
+      : typeof parts === 'string' ? parts : '';
+    const host = joined(url.host, '.').replace(/\/$/, '');
+    const path = joined(url.path, '/').replace(/^\//, '');
+    return host ? `${url.protocol ? `${url.protocol.replace(/:?(\/\/)?$/, '')}://` : ''}${host}${url.port ? `:${url.port}` : ''}${path ? `/${path}` : ''}` : '';
+  };
+
+  // the Content-Type Postman sends a body with, when the request has none of its own
+  contentTypeOf = (body: Body) => {
+    switch (body?.mode) {
+      case 'raw':
+        return body.raw ? RAW_CONTENT_TYPES[(body as { options?: { raw?: { language?: string } } }).options?.raw?.language || ''] : undefined;
+      case 'urlencoded':
+        return 'application/x-www-form-urlencoded';
+      case 'graphql':
+        return 'application/json';
+      default:
+        return undefined;
+    }
   };
 
   importBody = (body: Body, contentType? : string): ImportRequest['body'] => {
@@ -355,36 +393,31 @@ export class ImportPostman {
       case 'graphql':
         return this.importBodyGraphQL(body.graphql);
 
+      case 'file': {
+        const file = body.file as { src?: string | null } | string | undefined;
+        return { mimeType: 'application/octet-stream', fileName: (typeof file === 'string' ? file : file?.src) || '' };
+      }
+
       default:
         return {};
     }
   };
 
   importBodyFormdata = (formdata?: FormParameter[]) => {
-    const { schema } = this.collection.info;
-
-    const params = formdata?.map(
-      ({ key, value, type, enabled, disabled, src }) => {
-        const item: Parameter = {
-          type,
-          name: key,
-        };
-
-        if (schema === POSTMAN_SCHEMA_V2_0) {
-          item.disabled = !enabled;
-        } else if (schema === POSTMAN_SCHEMA_V2_1) {
-          item.disabled = !!disabled;
-        }
-
-        if (type === 'file') {
-          item.fileName = src as string;
-        } else {
-          item.value = value as string;
-        }
-
-        return item;
-      },
-    );
+    const params = formdata?.flatMap((param): Parameter[] => {
+      const { key, value, type, src } = param;
+      const item: Parameter = {
+        type,
+        name: key,
+        disabled: isOff(param),
+      };
+      if (type !== 'file') {
+        return [{ ...item, value: value as string }];
+      }
+      // several files under the one name are a part each
+      const files = Array.isArray(src) && src.length ? src as string[] : [Array.isArray(src) ? '' : src as string];
+      return files.map(fileName => ({ ...item, fileName }));
+    });
 
     return {
       params,
@@ -395,22 +428,11 @@ export class ImportPostman {
   importBodyFormUrlEncoded = (
     urlEncoded?: UrlEncodedParameter[],
   ): ImportRequest['body'] => {
-    const { schema } = this.collection.info;
-
-    const params = urlEncoded?.map(({ key, value, enabled, disabled }) => {
-      const item: Parameter = {
-        value,
-        name: key,
-      };
-
-      if (schema === POSTMAN_SCHEMA_V2_0) {
-        item.disabled = !enabled;
-      } else if (schema === POSTMAN_SCHEMA_V2_1) {
-        item.disabled = !!disabled;
-      }
-
-      return item;
-    });
+    const params = urlEncoded?.map((param): Parameter => ({
+      value: param.value,
+      name: param.key,
+      disabled: isOff(param),
+    }));
 
     return {
       params,
@@ -434,14 +456,25 @@ export class ImportPostman {
       return {};
     }
 
+    // Postman keeps the variables as JSON text, and sends what it says
+    const { variables, ...rest } = graphql;
+    let sent = variables;
+    if (typeof variables === 'string') {
+      try {
+        sent = variables.trim() ? JSON.parse(variables) : undefined;
+      } catch {
+        // not JSON until it's rendered: kept as it is
+      }
+    }
     return {
       mimeType: 'application/graphql',
-      text: JSON.stringify(graphql),
+      text: JSON.stringify({ ...rest, ...(sent === undefined ? {} : { variables: sent }) }),
     };
   };
 
   importAuthentication = (authentication?: Authetication | null, originalHeaders: Header[] = []) => {
-    const isAuthorizationHeader = ({ key }: Header) => key === 'Authorization';
+    // (one that's off is only a header, kept as it is)
+    const isAuthorizationHeader = (header: Header) => isNamed('authorization')(header) && !header.disabled;
     const authorizationHeader = originalHeaders.find(isAuthorizationHeader)?.value;
 
     // It is a business logic decision to remove the "Authorization" header.
@@ -451,7 +484,9 @@ export class ImportPostman {
 
     if (!authentication) {
       if (authorizationHeader) {
-        switch (authorizationHeader?.substring(0, authorizationHeader.indexOf(' '))) {
+        const scheme = authorizationHeader.substring(0, authorizationHeader.indexOf(' '));
+        // (Basic with a variable has no user name and password to read)
+        switch (scheme === 'Basic' && authorizationHeader.includes('{{') ? '' : scheme) {
 
           case 'Bearer': // will work for OAuth2 as well
             return {
@@ -480,10 +515,11 @@ export class ImportPostman {
               headers,
             };
 
+          // a scheme of its own, or a variable: sent as it is
           default:
             return {
               authentication: {},
-              headers,
+              headers: originalHeaders,
             };
         }
       }
@@ -842,9 +878,10 @@ export class ImportPostman {
     };
   };
   // a key's value, whatever its type (findValueByKey keeps only strings)
+  // (v2.0 has an object of them, v2.1 a list of pairs)
   anyValueByKey = (pairs: unknown, key: string): unknown => Array.isArray(pairs)
     ? pairs.find(pair => pair && pair.key === key)?.value
-    : undefined;
+    : (pairs as Record<string, unknown> | undefined)?.[key];
 
   importJwtAuthentication = (auth: Authetication) => {
     const jwt = (auth as { jwt?: unknown }).jwt;
@@ -910,7 +947,10 @@ export class ImportPostman {
         state: this.findValueByKey(oauth2, 'state'),
         scope: this.findValueByKey(oauth2, 'scope'),
         tokenPrefix: this.findValueByKey(oauth2, 'headerPrefix'),
-        credentialsInBody: this.findValueByKey(oauth2, 'addTokenTo') !== 'header',
+        // (addTokenTo is where the token goes; exports without the other had only that)
+        credentialsInBody: this.findValueByKey(oauth2, 'client_authentication')
+          ? this.findValueByKey(oauth2, 'client_authentication') === 'body'
+          : this.findValueByKey(oauth2, 'addTokenTo') !== 'header',
         accessTokenUrl: this.findValueByKey(oauth2, 'accessTokenUrl'),
         authorizationUrl: this.findValueByKey(oauth2, 'authUrl'),
         grantType,
@@ -938,17 +978,8 @@ export class ImportPostman {
     array?: T[],
     key?: keyof T,
   ) => {
-    if (!array) {
-      return '';
-    }
-
-    const obj = array.find(o => o.key === key);
-
-    if (obj && typeof obj.value === 'string') {
-      return obj.value || '';
-    }
-
-    return '';
+    const value = this.anyValueByKey(array, key as string);
+    return typeof value === 'string' ? value : '';
   };
 }
 

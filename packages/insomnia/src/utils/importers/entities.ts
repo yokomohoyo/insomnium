@@ -50,6 +50,7 @@ export type Body =
       mimeType?: string;
       text?: string;
       params?: Parameter[];
+      fileName?: string;
     };
 
 interface Cookie {

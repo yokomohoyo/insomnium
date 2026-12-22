@@ -544,7 +544,7 @@ describe('postman', () => {
         authorizationUrl: 'https://accounts.google.com/o/oauth2/auth',
         clientId: '1234567890',
         clientSecret: '1234567890',
-        credentialsInBody: true,
+        credentialsInBody: false,
         disabled: false,
         grantType: 'authorization_code',
         password: '',
@@ -557,6 +557,75 @@ describe('postman', () => {
         usePkce: true,
         username: '',
       });
+    });
+  });
+
+
+  describe('what a request is sent with', () => {
+    const imported = (request: object | string, version: 'v2.0.0' | 'v2.1.0' = 'v2.1.0') => {
+      const postman = new ImportPostman(postmanSchema({ requests: [], version }));
+      return postman.importRequestItem({ request } as Parameters<typeof postman.importRequestItem>[0], 'n/a') as any;
+    };
+    const url = 'https://shop.example.com/pets';
+    const withBody = (body: object, header: object[] = []) => imported({ method: 'POST', url, header, body });
+
+    it.each([
+      ['Token abc'],
+      ['{{token}}'],
+      ['Basic {{credentials}}'],
+    ])('keeps an Authorization header it has no auth for: %s', value => {
+      expect(imported({ url, header: [{ key: 'Authorization', value }] })).toMatchObject({ headers: [{ name: 'Authorization', value }], authentication: {} });
+    });
+
+    it('leaves an Authorization header that is off, off', () => {
+      const { headers, authentication } = imported({ url, header: [{ key: 'Authorization', value: 'Bearer abc', disabled: true }] });
+      expect(headers).toEqual([{ name: 'Authorization', value: 'Bearer abc', disabled: true }]);
+      expect(authentication).toEqual({});
+    });
+
+    it('reads an API key and a JWT in a v2.0 collection', () => {
+      expect(imported({ url, auth: { type: 'apikey', apikey: { key: 'k', value: 'v', in: 'query' } } }, 'v2.0.0').authentication)
+        .toMatchObject({ type: 'apikey', key: 'k', value: 'v', addTo: 'queryParams' });
+      expect(imported({ url, auth: { type: 'jwt', jwt: { secret: 's', payload: '{"a":1}' } } }, 'v2.0.0').authentication)
+        .toMatchObject({ type: 'jwt', secret: 's', payload: '{"a":1}' });
+    });
+
+    it.each(['v2.0.0', 'v2.1.0'] as const)('turns off only the parameters that are off (%s)', version => {
+      const params = [{ key: 'a', value: '1' }, { key: 'b', value: '2', enabled: true }, { key: 'c', value: '3', enabled: false }, { key: 'd', value: '4', disabled: true }];
+      const off = [false, false, true, true];
+      expect(imported({ url, body: { mode: 'urlencoded', urlencoded: params } }, version).body.params.map(({ disabled }: any) => disabled)).toEqual(off);
+      expect(imported({ url, body: { mode: 'formdata', formdata: params } }, version).body.params.map(({ disabled }: any) => disabled)).toEqual(off);
+    });
+
+    it('has the Content-Type Postman writes itself, unless the request has its own', () => {
+      const typeOf = (request: any) => request.headers.filter(({ name }: any) => name.toLowerCase() === 'content-type').map(({ value }: any) => value);
+      const json = { mode: 'raw', raw: '{}', options: { raw: { language: 'json' } } };
+      expect(typeOf(withBody(json))).toEqual(['application/json']);
+      expect(withBody(json).body).toEqual({ mimeType: 'application/json', text: '{}' });
+      expect(typeOf(withBody({ mode: 'urlencoded', urlencoded: [] }))).toEqual(['application/x-www-form-urlencoded']);
+      expect(typeOf(withBody({ mode: 'raw', raw: 'x' }))).toEqual([]);
+      const own = withBody(json, [{ key: 'content-type', value: 'application/hal+json' }]);
+      expect(typeOf(own)).toEqual(['application/hal+json']);
+      expect(own.body.mimeType).toBe('application/hal+json');
+    });
+
+    it('has the file a body is, and each of several under one name', () => {
+      expect(withBody({ mode: 'file', file: { src: '/a.bin' } }).body).toEqual({ mimeType: 'application/octet-stream', fileName: '/a.bin' });
+      expect(withBody({ mode: 'formdata', formdata: [{ key: 'f', type: 'file', src: ['/a', '/b'] }] }).body.params)
+        .toEqual([{ type: 'file', name: 'f', disabled: false, fileName: '/a' }, { type: 'file', name: 'f', disabled: false, fileName: '/b' }]);
+    });
+
+    it("has GraphQL's variables as they're sent, and as text when they aren't JSON yet", () => {
+      const sent = (variables: string) => JSON.parse(withBody({ mode: 'graphql', graphql: { query: '{a}', variables } }).body.text);
+      expect(sent('{"id":1}')).toEqual({ query: '{a}', variables: { id: 1 } });
+      expect(sent('')).toEqual({ query: '{a}' });
+      expect(sent('{"id":{{id}}}')).toEqual({ query: '{a}', variables: '{"id":{{id}}}' });
+    });
+
+    it('has its URL when it is only one, or only its parts', () => {
+      expect(imported(url)).toMatchObject({ url, method: 'GET', name: '' });
+      expect(imported({ url: { protocol: 'https', host: ['shop', 'example', 'com'], port: '8443', path: ['pets', ':id'] } }).url).toBe('https://shop.example.com:8443/pets/:id');
+      expect(imported({ url: { host: '{{base}}/', path: '/pets' } }).url).toBe('{{base}}/pets');
     });
   });
 });

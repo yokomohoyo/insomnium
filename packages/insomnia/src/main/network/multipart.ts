@@ -23,6 +23,7 @@ export async function buildMultipart(params: RequestBodyParameter[]) {
     const writeStream = fs.createWriteStream(filePath);
     const lineBreak = '\r\n';
     let totalSize = 0;
+    writeStream.once('error', reject);
 
     function addFile(path: string) {
       return new Promise<void>((resolve, reject) => {
@@ -31,7 +32,7 @@ export async function buildMultipart(params: RequestBodyParameter[]) {
         try {
           size = fs.statSync(path).size;
         } catch (err) {
-          reject(err);
+          return reject(err);
         }
 
         const stream = fs.createReadStream(path);
@@ -87,6 +88,9 @@ export async function buildMultipart(params: RequestBodyParameter[]) {
         try {
           await addFile(fileName);
         } catch (err) {
+          // it isn't sent, so not kept either
+          writeStream.once('close', () => fs.rm(filePath, { force: true }, () => {}));
+          writeStream.destroy();
           return reject(err);
         }
       } else {
@@ -110,9 +114,6 @@ export async function buildMultipart(params: RequestBodyParameter[]) {
 
     addString(`--${DEFAULT_BOUNDARY}--`);
     addString(lineBreak);
-    writeStream.once('error', err => {
-      reject(err);
-    });
     writeStream.once('close', () => {
       resolve({
         boundary: DEFAULT_BOUNDARY,

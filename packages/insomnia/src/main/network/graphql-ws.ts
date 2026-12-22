@@ -45,6 +45,8 @@ export function graphqlWsReplies(data: unknown, subscription: GraphqlSubscriptio
       };
     case 'ping':
       return { send: [JSON.stringify({ type: 'pong' })], done: false };
+    // an error ends it as well: the server sends no complete after one
+    case 'error':
     case 'complete':
       return { send: [], done: message.id === SUBSCRIPTION_ID };
     default:

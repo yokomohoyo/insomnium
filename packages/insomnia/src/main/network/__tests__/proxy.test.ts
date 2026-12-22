@@ -21,6 +21,17 @@ describe('bypassesProxy()', () => {
     expect(bypassesProxy('anything', '', '*')).toBe(true);
     expect(bypassesProxy('anything', '', '')).toBe(false);
   });
+
+  it('matches addresses and ranges of them, IPv6 too', () => {
+    expect(bypassesProxy('[::1]', '80', 'localhost,::1')).toBe(true);
+    expect(bypassesProxy('[::1]', '80', '[::1]')).toBe(true);
+    expect(bypassesProxy('[::1]', '8080', '[::1]:8080')).toBe(true);
+    expect(bypassesProxy('[::1]', '80', '[::1]:8080')).toBe(false);
+    expect(bypassesProxy('[fd00::5]', '80', 'fd00::/8')).toBe(true);
+    expect(bypassesProxy('10.1.2.3', '80', '10.0.0.0/8')).toBe(true);
+    expect(bypassesProxy('11.1.2.3', '80', '10.0.0.0/8, 10.0.0.0/99, 10.0.0.0/')).toBe(false);
+    expect(bypassesProxy('example.com', '80', '10.0.0.0/8, ::1, .')).toBe(false);
+  });
 });
 
 describe('fromResolvedProxy()', () => {
@@ -30,6 +41,8 @@ describe('fromResolvedProxy()', () => {
     expect(fromResolvedProxy('HTTPS corp:443')).toBe('https://corp:443');
     expect(fromResolvedProxy('SOCKS5 corp:1080')).toBe('socks5://corp:1080');
     expect(fromResolvedProxy('QUIC x:1; SOCKS4 corp:1080')).toBe('socks4://corp:1080');
+    // what Chromium calls a version 4 one
+    expect(fromResolvedProxy('SOCKS corp:1080')).toBe('socks4://corp:1080');
     expect(fromResolvedProxy('')).toBeNull();
   });
 });
@@ -45,6 +58,9 @@ describe('proxyFor()', () => {
     expect(await proxyFor('wss://api.example.com/socket', manual)).toBe('https://secure.corp:3129');
     expect(await proxyFor('ws://localhost:8080/', manual)).toBeNull();
     expect(await proxyFor('https://db.internal.corp/', manual)).toBeNull();
+    // the port it's on when the URL doesn't say
+    expect(await proxyFor('https://api.example.com/', { ...manual, noProxy: 'api.example.com:443' })).toBeNull();
+    expect(await proxyFor('http://api.example.com/', { ...manual, noProxy: 'api.example.com:443' })).toBe('http://proxy.corp:3128');
   });
 
   it("goes direct when it's off, even with a proxy in the environment", async () => {

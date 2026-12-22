@@ -109,8 +109,6 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
     return getTokenWithDeviceCode(requestId, authentication);
   }
   let params: RequestHeader[] = [];
-  // the newer grants send the client's credentials only when it has some
-  let clientAuthentication = withClientAuthentication;
   if (authentication.grantType === 'authorization_code') {
     guard(authentication.authorizationUrl, 'Invalid authorization URL');
 
@@ -161,9 +159,8 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
     const redirectParams = Object.fromEntries(new URL(redirectedTo).searchParams);
     if (redirectParams.error) {
       const code = redirectParams.error;
-      const msg = redirectParams.error_description;
-      const uri = redirectParams.error_uri;
-      throw new Error(`OAuth 2.0 Error ${code}\n\n${msg}\n\n${uri}`);
+      // (the description and address are optional)
+      throw new Error([`OAuth 2.0 Error ${code}`, redirectParams.error_description, redirectParams.error_uri].filter(Boolean).join('\n\n'));
     }
     if (redirectParams.state !== expectedState) {
       throw new Error("The sign-in came back with a different state than it was sent with, so it wasn't used");
@@ -198,8 +195,6 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
       { name: 'assertion', value: jwtBearerAssertion(authentication) },
       ...insertAuthKeyIf('scope', authentication.scope),
     ];
-    // the private key signs the grant's assertion here, not the client's
-    clientAuthentication = (auth, params, headers) => optionalClientAuthentication({ ...auth, usePrivateKeyJwt: false }, params, headers);
   } else if (authentication.grantType === GRANT_TYPE_TOKEN_EXCHANGE) {
     guard(authentication.subjectToken, 'A token exchange needs the subject token, the token to trade');
     params = [
@@ -215,10 +210,8 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
       ...insertAuthKeyIf('resource', authentication.resource),
       ...insertAuthKeyIf('scope', authentication.scope),
     ];
-    clientAuthentication = optionalClientAuthentication;
   }
-  const headers = authentication.origin ? [{ name: 'Origin', value: authentication.origin }] : [];
-  const authenticated = clientAuthentication(authentication, params, headers);
+  const authenticated = clientAuthenticationFor(authentication)(authentication, params, originHeaders(authentication));
   const { response, body } = await sendAccessTokenRequest(requestId, authentication, authenticated.params, authenticated.headers);
   const old = await models.oAuth2Token.getOrCreateByParentId(requestId);
   return models.oAuth2Token.update(old, transformNewAccessTokenToOauthModel(
@@ -253,7 +246,7 @@ async function getTokenWithDeviceCode(requestId: string, authentication: AuthTyp
   guard(authentication.deviceAuthorizationUrl, 'Missing device authorization URL');
   guard(authentication.accessTokenUrl, 'Missing access token URL');
   const accessTokenUrl = authentication.accessTokenUrl;
-  const headers = authentication.origin ? [{ name: 'Origin', value: authentication.origin }] : [];
+  const headers = originHeaders(authentication);
   const asked = optionalClientAuthentication(authentication, [
     ...insertAuthKeyIf('scope', authentication.scope),
     ...insertAuthKeyIf('audience', authentication.audience),
@@ -315,9 +308,8 @@ async function getExistingAccessTokenAndRefreshIfExpired(
     { name: 'refresh_token', value: token.refreshToken },
     ...insertAuthKeyIf('scope', authentication.scope),
   ];
-  // the client's credentials go with a refresh too (they used to be left out
-  // when they were sent as a Basic header)
-  const authenticated = withClientAuthentication(authentication, params, []);
+  // the client says who it is as it did for the grant, and from the same origin
+  const authenticated = clientAuthenticationFor(authentication)(authentication, params, originHeaders(authentication));
   const { response, body: bodyBuffer } = await sendAccessTokenRequest(requestId, authentication, authenticated.params, authenticated.headers);
 
   const statusCode = response.statusCode || 0;
@@ -482,6 +474,22 @@ const optionalClientAuthentication = (authentication: AuthTypeOAuth2, params: Re
   authentication.usePrivateKeyJwt || authentication.clientSecret
     ? withClientAuthentication(authentication, params, headers)
     : { params: [...params, ...insertAuthKeyIf('client_id', authentication.clientId)], headers };
+
+const originHeaders = ({ origin }: AuthTypeOAuth2): RequestHeader[] => origin ? [{ name: 'Origin', value: origin }] : [];
+
+// The newer grants send the client's credentials only when it has some
+const clientAuthenticationFor = ({ grantType }: AuthTypeOAuth2): typeof withClientAuthentication => {
+  switch (grantType) {
+    case GRANT_TYPE_DEVICE_CODE:
+    case GRANT_TYPE_TOKEN_EXCHANGE:
+      return optionalClientAuthentication;
+    case GRANT_TYPE_JWT_BEARER:
+      // the private key signs the grant's assertion here, not the client's
+      return (auth, params, headers) => optionalClientAuthentication({ ...auth, usePrivateKeyJwt: false }, params, headers);
+    default:
+      return withClientAuthentication;
+  }
+};
 
 // how a token request says which client it's from: a signed JWT
 // (private_key_jwt), the id and secret in the body, or a Basic header
