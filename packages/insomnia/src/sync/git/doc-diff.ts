@@ -47,12 +47,20 @@ const isNamedList = (value: unknown): value is { name: string }[] =>
   Array.isArray(value) && value.length > 0 && value.every(entry => entry && typeof entry === 'object' && typeof entry.name === 'string');
 
 const listDetail = (before: { name: string }[], after: { name: string }[]) => {
-  const byName = (list: { name: string }[]) => new Map(list.map(entry => [entry.name, JSON.stringify(entry)]));
+  // (a name can be there more than once: a repeated header or parameter)
+  const byName = (list: { name: string }[]) => {
+    const names = new Map<string, string[]>();
+    list.forEach(entry => names.set(entry.name, [...(names.get(entry.name) || []), JSON.stringify(entry)]));
+    return names;
+  };
   const was = byName(before);
   const now = byName(after);
-  const added = [...now.keys()].filter(name => !was.has(name));
-  const removed = [...was.keys()].filter(name => !now.has(name));
-  const changed = [...now.keys()].filter(name => was.has(name) && was.get(name) !== now.get(name));
+  const count = (names: Map<string, string[]>, name: string) => names.get(name)?.length || 0;
+  const names = [...new Set([...now.keys(), ...was.keys()])];
+  const added = names.filter(name => count(now, name) > count(was, name));
+  const removed = names.filter(name => count(now, name) < count(was, name));
+  const changed = names.filter(name => count(now, name) === count(was, name)
+    && JSON.stringify([...was.get(name)!].sort()) !== JSON.stringify([...now.get(name)!].sort()));
   const parts = [
     added.length ? `added ${added.join(', ')}` : '',
     removed.length ? `removed ${removed.join(', ')}` : '',

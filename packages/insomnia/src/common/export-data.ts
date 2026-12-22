@@ -15,6 +15,7 @@ import { isMcpRequest } from '../models/mcp-request';
 import { isProtoDirectory } from '../models/proto-directory';
 import { isProtoFile } from '../models/proto-file';
 import { isRequest } from '../models/request';
+import { isRequestGroup } from '../models/request-group';
 import { isResponseExample } from '../models/response-example';
 import { isUnitTest } from '../models/unit-test';
 import { isUnitTestSuite } from '../models/unit-test-suite';
@@ -117,9 +118,11 @@ export async function exportWorkspacesData(
   const promises = workspaces.map(getDocWithDescendants(includePrivateDocs));
   const docs = (await Promise.all(promises)).flat();
   const requests = docs.filter(doc => isRequest(doc) || isGrpcRequest(doc) || isWebSocketRequest(doc) || isMcpRequest(doc));
-  return exportRequestsData(requests, includePrivateDocs, format);
+  // the folders and workspaces too: one with no request in it has none to come with
+  return exportRequestsData([...requests, ...docs.filter(isRequestGroup), ...docs.filter(isWorkspace)], includePrivateDocs, format);
 }
 
+// the docs given, with what they're in and what their workspaces have besides requests
 export async function exportRequestsData(
   requests: BaseModel[],
   includePrivateDocs: boolean,

@@ -4,6 +4,7 @@ import type { OpenAPIV2 } from 'openapi-types';
 import YAML from 'yaml';
 
 import type { Converter, Header, ImportRequest } from '../entities';
+import { exampleOfSchema, exampleText, isObject, isSpecExtension, parametersOf, pathWithParamsAsVariables } from '../openapi-shared';
 import { unthrowableParseJson } from '../utils';
 
 const SUPPORTED_SWAGGER_VERSION = '2.0';
@@ -60,17 +61,20 @@ const parseEndpoints = (document: OpenAPIV2.Document) => {
   const defaultParent = WORKSPACE_ID;
   const globalMimeTypes = document.consumes ?? [];
   const endpointsSchemas: OpenAPIV2.OperationObject[] = Object.keys(
-    document.paths,
+    document.paths || {},
   )
+    .filter(path => !isSpecExtension(path))
     .map((path: keyof OpenAPIV2.PathsObject) => {
       const schemasPerMethod: OpenAPIV2.PathItemObject = document.paths[path];
       const methods = Object.keys(
-        schemasPerMethod,
+        schemasPerMethod || {},
       ) as (keyof OpenAPIV2.PathItemObject)[];
       return methods
-        .filter(method => method !== 'parameters' && method !== '$ref')
+        // (not its parameters, a $ref or an extension)
+        .filter(method => isObject(schemasPerMethod[method]) && !isSpecExtension(method))
         .map(method => ({
           ...(schemasPerMethod[method] as OpenAPIV2.OperationObject),
+          parameters: parametersOf(schemasPerMethod, schemasPerMethod[method] as OpenAPIV2.OperationObject, document),
           path,
           method,
         }));
@@ -174,7 +178,8 @@ const importRequest = (
 
   return setupAuthentication(
     document.securityDefinitions,
-    endpointSchema,
+    // the operation's own security, an empty one too, or else the document's
+    endpointSchema.security ?? document.security,
     request,
   );
 };
@@ -184,18 +189,18 @@ const importRequest = (
  */
 const setupAuthentication = (
   securityDefinitions: OpenAPIV2.SecurityDefinitionsObject | undefined,
-  endpointSchema: OpenAPIV2.OperationObject | undefined,
+  security: OpenAPIV2.SecurityRequirementObject[] | undefined,
   request: ImportRequest,
 ) => {
   if (!securityDefinitions) {
     return request;
   }
 
-  if (!endpointSchema?.security || endpointSchema.security.length === 0) {
+  if (!security?.length) {
     return request;
   }
 
-  const usedDefinitions = endpointSchema.security.reduce(
+  const usedDefinitions = security.reduce(
     (collect, requirement) => [
       ...collect,
       ...(Object.keys(requirement) as string[]),
@@ -203,7 +208,7 @@ const setupAuthentication = (
     [] as string[],
   );
 
-  const scopes = endpointSchema.security.reduce((accumulator, security) => {
+  const scopes = security.reduce((accumulator, security) => {
     for (const defname of Object.keys(security)) {
       if (security[defname].length === 0) {
         continue;
@@ -216,6 +221,10 @@ const setupAuthentication = (
 
   for (const usedDefinition of usedDefinitions) {
     const securityScheme = securityDefinitions[usedDefinition];
+    // (one the document doesn't define)
+    if (!securityScheme) {
+      continue;
+    }
 
     if (securityScheme.type === 'basic') {
       request.authentication = {
@@ -301,15 +310,6 @@ const setupAuthentication = (
 };
 
 /**
- * Return path with parameters replaced by insomnia variables
- *
- * I.e. "/foo/:bar" => "/foo/{{ bar }}"
- */
-const pathWithParamsAsVariables = (path?: string) => {
-  return path?.replace(/{([^}]+)}/g, '{{ _.$1 }}');
-};
-
-/**
  * Imports insomnia definitions of query parameters.
  */
 const prepareQueryParams = (endpointSchema: OpenAPIV2.OperationObject) => {
@@ -334,14 +334,6 @@ const prepareHeaders = (
         parameter => parameter.in === 'header',
       ),
     ) as Header[]) || []
-  );
-};
-
-const resolve$ref = (document: OpenAPIV2.Document, $ref: string) => {
-  const [, ...parts] = $ref.split('/') as (keyof OpenAPIV2.Document)[];
-  return parts.reduce(
-    (accumulator, path) => accumulator[path] as OpenAPIV2.Document,
-    document,
   );
 };
 
@@ -373,21 +365,8 @@ const prepareBody = (
       return {};
     }
 
-    const type = (bodyParameter as OpenAPIV2.ParameterObject).type || 'object';
-    const example = generateParameterExample(type);
-    let text;
-
-    if (type === 'object') {
-      const { schema } = bodyParameter as OpenAPIV2.ParameterObject;
-      if (schema.$ref) {
-        const definition = resolve$ref(document, schema.$ref);
-        text = JSON.stringify(example(definition), null, 2);
-      } else {
-        text = JSON.stringify(example(schema), null, 2);
-      }
-    } else {
-      text = JSON.stringify(example, null, 2);
-    }
+    const { schema } = bodyParameter as OpenAPIV2.ParameterObject;
+    const text = JSON.stringify(exampleOfSchema(schema || bodyParameter, { document }) ?? {}, null, 2);
 
     return {
       mimeType: supportedMimeType,
@@ -420,101 +399,6 @@ const prepareBody = (
   }
 };
 
-type TypeExample =
-  | 'string'
-  | 'string_email'
-  | 'string_date-time'
-  | 'string_byte'
-  | 'number'
-  | 'number_float'
-  | 'number_double'
-  | 'integer'
-  | 'boolean'
-  | 'object'
-  | 'array';
-
-/**
- * Generate example value of parameter based on it's schema.
- * Returns example / default value of the parameter, if any of those are defined. If not, returns value based on parameter type.
- */
-const generateParameterExample = (
-  parameter: OpenAPIV2.Parameter | TypeExample,
-  ancestors: OpenAPIV2.Parameter[] = [],
-) => {
-  const typeExamples: {
-    [kind in TypeExample]: (
-      parameter: OpenAPIV2.Parameter
-    ) => null | string | boolean | number | Record<string, unknown>;
-  } = {
-    string: () => 'string',
-    string_email: () => 'user@example.com',
-    'string_date-time': () => new Date().toISOString(),
-    string_byte: () => 'ZXhhbXBsZQ==',
-    number: () => 0,
-    number_float: () => 0.0,
-    number_double: () => 0.0,
-    integer: () => 0,
-    boolean: () => true,
-    object: (parameter: OpenAPIV2.Parameter) => {
-      if (ancestors.indexOf(parameter) !== -1) {
-        return {};
-      }
-
-      const example = {};
-
-      const { properties } = parameter;
-      if (properties) {
-        ancestors.push(parameter);
-        Object.keys(properties).forEach(propertyName => {
-          // @ts-expect-error there's no way, so far as I'm aware, for TypeScript to know what's actually going on here.
-          example[propertyName] = generateParameterExample(
-            properties[propertyName],
-            ancestors,
-          );
-        });
-        ancestors.pop();
-      }
-
-      return example;
-    },
-    array: ({ items, collectionFormat }: OpenAPIV2.Parameter) => {
-      const value = generateParameterExample(items, ancestors);
-
-      if (collectionFormat === 'csv') {
-        return value;
-      } else {
-        return [value];
-      }
-    },
-  };
-
-  if (typeof parameter === 'string') {
-    return typeExamples[parameter];
-  }
-
-  if (typeof parameter === 'object') {
-    const { type, format, example, default: defaultValue } = parameter;
-
-    if (example) {
-      return example;
-    }
-
-    if (defaultValue) {
-      return defaultValue;
-    }
-
-    const factory =
-      typeExamples[`${type}_${format}` as TypeExample] ||
-      typeExamples[type as TypeExample];
-
-    if (!factory) {
-      return null;
-    }
-
-    return factory(parameter);
-  }
-};
-
 /**
  * Converts swagger schema of parameters into insomnia one.
  */
@@ -533,7 +417,7 @@ const convertParameters = (parameters?: OpenAPIV2.Parameter[]) => {
     return {
       name,
       disabled: required !== true,
-      value: `${generateParameterExample(parameter) as string}`,
+      value: exampleText(exampleOfSchema(parameter)),
     };
   });
 };

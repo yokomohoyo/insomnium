@@ -14,9 +14,10 @@ const RESERVED = new Set(['break', 'case', 'catch', 'class', 'const', 'continue'
 
 const words = (text: string) => text.replace(/([a-z0-9])([A-Z])/g, '$1 $2').split(/[^A-Za-z0-9]+/).filter(Boolean);
 const pascal = (text: string) => words(text).map(word => word[0].toUpperCase() + word.slice(1)).join('') || 'Type';
+// a function's name: camelCase, not starting with a digit either
 const camel = (text: string) => {
   const name = pascal(text);
-  return name[0].toLowerCase() + name.slice(1);
+  return /^\d/.test(name) ? `op${name}` : name[0].toLowerCase() + name.slice(1);
 };
 // a type's name: PascalCase, not starting with a digit
 const typeName = (name: string) => {
@@ -147,19 +148,32 @@ export function typescriptClient(spec: Doc): string {
           parameters.set(`${parameter.in}:${parameter.name}`, parameter);
         }
       }
+      // each one's key in `request`: its name, or with its place when another
+      // place has the same name (id in the path, queryId)
+      const parameterKeys = new Map<Doc, string>();
+      const takenKeys = new Set<string>();
+      for (const parameter of [...parameters.values()].sort((a, b) => Number(b.in === 'path') - Number(a.in === 'path'))) {
+        let candidate: string = parameter.name;
+        for (let count = 1; takenKeys.has(candidate); count++) {
+          candidate = `${parameter.in}${pascal(parameter.name)}${count === 1 ? '' : count}`;
+        }
+        takenKeys.add(candidate);
+        parameterKeys.set(parameter, candidate);
+      }
+      const keyOf = (parameter: Doc) => parameterKeys.get(parameter)!;
       const fields: string[] = [];
       let anyRequired = false;
       for (const parameter of parameters.values()) {
         const required = parameter.in === 'path' || parameter.required === true;
         anyRequired ||= required;
         const description = typeof parameter.description === 'string' ? `/** ${commentText(parameter.description)} */ ` : '';
-        fields.push(`${description}${key(parameter.name)}${required ? '' : '?'}: ${tsType(parameter.schema)};`);
+        fields.push(`${description}${key(keyOf(parameter))}${required ? '' : '?'}: ${tsType(parameter.schema)};`);
       }
 
       const requestBody = resolve(operation.requestBody);
       const content = isObject(requestBody) && isObject(requestBody.content) ? requestBody.content : {};
       const contentType = Object.keys(content).find(type => /json/i.test(type)) || Object.keys(content)[0];
-      const bodyKey = [...parameters.values()].some(parameter => parameter.name === 'body') ? 'requestBody' : 'body';
+      const bodyKey = takenKeys.has('body') ? 'requestBody' : 'body';
       let bodyKind = '';
       if (contentType) {
         const bodyRequired = requestBody.required === true;
@@ -192,11 +206,11 @@ export function typescriptClient(spec: Doc): string {
       const urlPath = path.split(/(\{[^}]+\})/).map(part => {
         const parameter = /^\{([^}]+)\}$/.exec(part);
         return parameter && parameters.has(`path:${parameter[1]}`)
-          ? `\${encodeURIComponent(String(${access('request', parameter[1])}))}`
+          ? `\${encodeURIComponent(String(${access('request', keyOf(parameters.get(`path:${parameter[1]}`)!))}))}`
           : templateText(part);
       }).join('');
       const pick = (place: string) => [...parameters.values()].filter(parameter => parameter.in === place)
-        .map(parameter => `${key(parameter.name)}: ${access('request', parameter.name)}`).join(', ');
+        .map(parameter => `${key(parameter.name)}: ${access('request', keyOf(parameter))}`).join(', ');
       const query = pick('query');
       const headers = pick('header');
       const sendOptions = [

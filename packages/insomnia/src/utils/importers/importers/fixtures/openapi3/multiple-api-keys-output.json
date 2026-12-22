@@ -102,7 +102,8 @@
         }
       ],
       "parentId": "fld___WORKSPACE_ID__1b034c38",
-      "url": "{{ _.base_url }}/pet/findByStatus"
+      "url": "{{ _.base_url }}/pet/findByStatus",
+      "description": "Multiple status values can be provided with comma separated strings"
     }
   ]
 }

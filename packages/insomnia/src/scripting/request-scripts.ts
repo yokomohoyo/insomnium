@@ -145,9 +145,10 @@ export async function runPreRequestScript(request: Request, context: ScriptConte
   return { request: fromScriptRequest(request, result.output.request), variables: result.output.variables, logs: result.logs };
 }
 
-const asText = (response: ResponsePatch) => {
+// the body as text, and its size in bytes
+const bodyOf = (response: ResponsePatch) => {
   const body = models.response.getBodyBuffer(response, '');
-  return body ? body.toString() : '';
+  return { body: body ? body.toString() : '', size: body ? body.length : 0 };
 };
 
 interface AfterResponseResult {
@@ -166,7 +167,7 @@ export async function runAfterResponseScript(request: Request, response: Respons
     code: response.statusCode || 0,
     status: response.statusMessage || '',
     headers: (response.headers || []).map(({ name, value }) => ({ name, value })),
-    body: asText(response),
+    ...bodyOf(response),
     responseTime: response.elapsedTime,
   });
   const results: AssertionResult[] = (result.output?.tests || []).map((test, index) => ({

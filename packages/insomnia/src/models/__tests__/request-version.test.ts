@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
 
 import { globalBeforeEach } from '../../__jest__/before-each';
+import { database as db } from '../../common/database';
+import { compressObject } from '../../common/misc';
 import * as models from '../index';
 
 describe('request versions', () => {
@@ -67,5 +69,37 @@ describe('request versions', () => {
     // the last 2 and the new one, of 5
     expect(responses).toHaveLength(3);
     expect(versions.map(({ _id }) => _id).sort()).toEqual(responses.map(({ requestVersionId }) => requestVersionId).sort());
+  });
+});
+
+describe('fields a request gains or loses', () => {
+  beforeEach(globalBeforeEach);
+
+  const send = async (requestId: string, patch: object = {}) => {
+    await models.request.update((await models.request.getById(requestId))!, patch);
+    return (await models.response.create({ parentId: requestId, statusCode: 200 }, 10)).requestVersionId!;
+  };
+
+  it('makes a version when a script, assertions or a timeout are added, and only then', async () => {
+    const { _id } = await models.request.create({ parentId: (await models.workspace.create())._id });
+    const first = await send(_id);
+    expect(await send(_id)).toBe(first);
+    const second = await send(_id, { preRequestScript: 'x()' });
+    expect(second).not.toBe(first);
+    expect(await send(_id, { settingTimeout: 5 })).not.toBe(second);
+
+    await models.requestVersion.restore(second);
+    expect(await models.request.getById(_id)).toMatchObject({ preRequestScript: 'x()' });
+    expect((await models.request.getById(_id))!.settingTimeout).toBeUndefined();
+    await models.requestVersion.restore(first);
+    expect((await models.request.getById(_id))!.preRequestScript).toBeUndefined();
+  });
+
+  it("keeps the script when the version is from before they were compared, and what isn't part of a send", async () => {
+    const { _id } = await models.request.create({ parentId: (await models.workspace.create())._id, url: 'https://old' });
+    const old = await db.docCreate<any>(models.requestVersion.type, { parentId: _id, compressedRequest: compressObject(await models.request.getById(_id)) });
+    await models.request.update((await models.request.getById(_id))!, { url: 'https://new', preRequestScript: 'x()', securityRestricted: true, specRequestId: 'op' });
+    await models.requestVersion.restore(old._id);
+    expect(await models.request.getById(_id)).toMatchObject({ url: 'https://old', preRequestScript: 'x()', securityRestricted: true, specRequestId: 'op' });
   });
 });

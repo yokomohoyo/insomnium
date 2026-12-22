@@ -142,6 +142,8 @@ export const PRELUDE = String.raw`
         request.url = text;
         return;
       }
+      // (a fragment is never sent)
+      var search = text.slice(at + 1).split('#')[0];
       var decode = function (part) {
         try {
           return decodeURIComponent(part.replace(/\+/g, ' '));
@@ -151,7 +153,7 @@ export const PRELUDE = String.raw`
       };
       request.url = text.slice(0, at);
       params.length = 0;
-      text.slice(at + 1).split('&').filter(Boolean).forEach(function (pair) {
+      search.split('&').filter(Boolean).forEach(function (pair) {
         var parts = pair.split('=');
         params.push({ name: decode(parts[0]), value: decode(parts.slice(1).join('=')) });
       });
@@ -253,12 +255,22 @@ export const PRELUDE = String.raw`
     this._negate = !!negate;
     this._deep = !!deep;
   }
+  // the same assertion with a flag changed: not, deep, any, or contain before keys
+  Assertion.prototype._with = function (flags) {
+    var next = new Assertion(this._actual, this._message, this._negate, this._deep);
+    next._any = this._any;
+    next._contains = this._contains;
+    Object.keys(flags).forEach(function (name) { next[name] = flags[name]; });
+    return next;
+  };
   var chain = function (name) {
     Object.defineProperty(Assertion.prototype, name, { get: function () { return this; } });
   };
   ['to', 'be', 'been', 'is', 'that', 'which', 'and', 'has', 'have', 'with', 'at', 'of', 'same', 'but', 'does', 'still', 'also'].forEach(chain);
-  Object.defineProperty(Assertion.prototype, 'not', { get: function () { return new Assertion(this._actual, this._message, !this._negate, this._deep); } });
-  Object.defineProperty(Assertion.prototype, 'deep', { get: function () { return new Assertion(this._actual, this._message, this._negate, true); } });
+  Object.defineProperty(Assertion.prototype, 'not', { get: function () { return this._with({ _negate: !this._negate }); } });
+  Object.defineProperty(Assertion.prototype, 'deep', { get: function () { return this._with({ _deep: true }); } });
+  Object.defineProperty(Assertion.prototype, 'any', { get: function () { return this._with({ _any: true }); } });
+  Object.defineProperty(Assertion.prototype, 'all', { get: function () { return this._with({ _any: false }); } });
   Assertion.prototype._check = function (passed, expectation, negated) {
     if (passed === this._negate) {
       var text = 'expected ' + describe(this._actual) + ' ' + (this._negate ? negated : expectation);
@@ -297,14 +309,30 @@ export const PRELUDE = String.raw`
     var lower = String(type).toLowerCase();
     return this._check(typeOf(this._actual) === lower, 'to be a ' + lower, 'not to be a ' + lower);
   });
-  method(['include', 'includes', 'contain', 'contains'], function (value) {
+  // a method, and a word before keys: to.include('a'), to.include.keys('a'),
+  // to.include.any.keys('a', 'b')
+  ['include', 'includes', 'contain', 'contains'].forEach(function (name) {
+    Object.defineProperty(Assertion.prototype, name, {
+      get: function () {
+        var self = this;
+        var containing = self._with({ _contains: true });
+        var fn = function (value) { return includes.call(self, value); };
+        fn.keys = fn.key = function () { return containing.keys.apply(containing, arguments); };
+        ['any', 'all', 'deep'].forEach(function (flag) {
+          Object.defineProperty(fn, flag, { get: function () { return containing[flag]; } });
+        });
+        return fn;
+      },
+    });
+  });
+  function includes(value) {
     var actual = this._actual;
     var found = typeof actual === 'string' ? actual.indexOf(value) >= 0
       : Array.isArray(actual) ? actual.some(function (item) { return deepEqual(item, value); })
         : actual && typeof actual === 'object' && value && typeof value === 'object' ? Object.keys(value).every(function (key) { return deepEqual(actual[key], value[key]); })
           : false;
     return this._check(found, 'to include ' + describe(value), 'not to include ' + describe(value));
-  });
+  }
   method(['property'], function (name, value) {
     var actual = this._actual;
     var has = actual !== null && actual !== undefined && (typeof actual === 'object' ? name in actual : actual[name] !== undefined);
@@ -326,9 +354,16 @@ export const PRELUDE = String.raw`
     return this._check(list.some(function (item) { return deepEqual(item, actual); }), 'to be one of ' + describe(list), 'not to be one of ' + describe(list));
   });
   method(['keys', 'key'], function () {
-    var wanted = Array.isArray(arguments[0]) ? arguments[0] : Array.prototype.slice.call(arguments);
-    var actual = this._actual || {};
-    return this._check(wanted.every(function (key) { return hasOwn(actual, key); }), 'to have keys ' + describe(wanted), 'not to have keys ' + describe(wanted));
+    var first = arguments[0];
+    // names, a list of them, or an object that has them
+    var wanted = (Array.isArray(first) ? first : first && typeof first === 'object' ? Object.keys(first) : Array.prototype.slice.call(arguments)).map(String);
+    var actual = this._actual === null || typeof this._actual !== 'object' ? {} : this._actual;
+    var has = function (key) { return hasOwn(actual, key); };
+    // those and no others, unless it's any of them, or to contain them
+    var passed = this._any ? wanted.some(has)
+      : wanted.every(has) && (this._contains || Object.keys(actual).every(function (key) { return wanted.indexOf(key) >= 0; }));
+    var text = (this._any ? 'any of the keys ' : this._contains ? 'the keys ' : 'only the keys ') + describe(wanted);
+    return this._check(passed, 'to have ' + text, 'not to have ' + text);
   });
   method(['string'], function (value) {
     return this._check(String(this._actual).indexOf(value) >= 0, 'to contain ' + describe(value), 'not to contain ' + describe(value));
@@ -355,58 +390,83 @@ export const PRELUDE = String.raw`
       }
     };
     var headers = headerList(response.headers, true);
-    var check = function (passed, text) {
-      if (!passed) {
-        throw new AssertionError(text);
-      }
+    // a value by its path in the body: data.items[0].id
+    var atPath = function (value, path) {
+      return path.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean).reduce(function (node, key) {
+        return node !== null && node !== undefined && hasOwn(Object(node), key) ? node[key] : undefined;
+      }, value);
     };
-    var to = {
-      have: {
-        status: function (expected) {
-          if (typeof expected === 'number') {
-            check(response.code === expected, 'expected response to have status code ' + expected + ' but got ' + response.code);
-          } else {
-            check(response.status === expected, 'expected response to have status reason ' + describe(expected) + ' but got ' + describe(response.status));
-          }
+    // response.to, and with negate response.to.not
+    var assertions = function (negate) {
+      var check = function (passed, text) {
+        if (passed === negate) {
+          throw new AssertionError('expected response ' + (negate ? 'not ' : '') + text);
+        }
+      };
+      var to = {
+        have: {
+          status: function (expected) {
+            if (typeof expected === 'number') {
+              check(response.code === expected, 'to have status code ' + expected + ' but got ' + response.code);
+            } else {
+              check(response.status === expected, 'to have status reason ' + describe(expected) + ' but got ' + describe(response.status));
+            }
+          },
+          header: function (name, value) {
+            if (arguments.length > 1 && (negate || headers.has(name))) {
+              check(headers.has(name) && headers.get(name) === value, 'to have header ' + name + ' of ' + describe(value) + ' but got ' + describe(headers.get(name)));
+            } else {
+              check(headers.has(name), 'to have header ' + name);
+            }
+          },
+          body: function (expected) {
+            if (arguments.length) {
+              check(response.body === (typeof expected === 'string' ? expected : JSON.stringify(expected)), 'to have the body ' + describe(expected));
+            } else {
+              check(response.body.length > 0, 'to have a body');
+            }
+          },
+          // a JSON body; one equal to an object; or one with a path, and its value
+          jsonBody: function (expected, value) {
+            var body;
+            try {
+              body = JSON.parse(response.body);
+            } catch (err) {
+              check(false, 'to have a JSON body');
+              return;
+            }
+            if (!arguments.length) {
+              check(true, 'to have a JSON body');
+            } else if (typeof expected !== 'string') {
+              check(deepEqual(body, expected), 'to have the JSON body ' + describe(expected) + ' but got ' + describe(body));
+            } else if (arguments.length === 1) {
+              check(atPath(body, expected) !== undefined, 'to have ' + describe(expected) + ' in its JSON body');
+            } else {
+              check(deepEqual(atPath(body, expected), value), 'to have ' + describe(value) + ' at ' + describe(expected) + ' in its JSON body but got ' + describe(atPath(body, expected)));
+            }
+          },
         },
-        header: function (name, value) {
-          check(headers.has(name), 'expected response to have header ' + name);
-          if (arguments.length > 1) {
-            check(headers.get(name) === value, 'expected response header ' + name + ' to be ' + describe(value) + ' but got ' + describe(headers.get(name)));
-          }
-        },
-        body: function (expected) {
-          if (arguments.length) {
-            check(response.body === (typeof expected === 'string' ? expected : JSON.stringify(expected)), 'expected response body to be ' + describe(expected));
-          } else {
-            check(response.body.length > 0, 'expected response to have a body');
-          }
-        },
-        jsonBody: function () {
-          try {
-            JSON.parse(response.body);
-          } catch (err) {
-            throw new AssertionError('expected response to have a JSON body');
-          }
-        },
-      },
-      be: {},
+        be: {},
+      };
+      var statusFlag = function (name, test, text) {
+        Object.defineProperty(to.be, name, { get: function () { check(test(response.code), 'to be ' + text + ' but got ' + response.code); return true; } });
+      };
+      statusFlag('ok', function (code) { return code >= 200 && code < 300; }, 'ok (2xx)');
+      statusFlag('success', function (code) { return code >= 200 && code < 300; }, 'a success (2xx)');
+      statusFlag('redirection', function (code) { return code >= 300 && code < 400; }, 'a redirection (3xx)');
+      statusFlag('clientError', function (code) { return code >= 400 && code < 500; }, 'a client error (4xx)');
+      statusFlag('serverError', function (code) { return code >= 500; }, 'a server error (5xx)');
+      statusFlag('error', function (code) { return code >= 400; }, 'an error (4xx or 5xx)');
+      statusFlag('notFound', function (code) { return code === 404; }, 'not found (404)');
+      return to;
     };
-    var statusFlag = function (name, test, text) {
-      Object.defineProperty(to.be, name, { get: function () { check(test(response.code), 'expected response to be ' + text + ' but got ' + response.code); return true; } });
-    };
-    statusFlag('ok', function (code) { return code >= 200 && code < 300; }, 'ok (2xx)');
-    statusFlag('success', function (code) { return code >= 200 && code < 300; }, 'a success (2xx)');
-    statusFlag('redirection', function (code) { return code >= 300 && code < 400; }, 'a redirection (3xx)');
-    statusFlag('clientError', function (code) { return code >= 400 && code < 500; }, 'a client error (4xx)');
-    statusFlag('serverError', function (code) { return code >= 500; }, 'a server error (5xx)');
-    statusFlag('error', function (code) { return code >= 400; }, 'an error (4xx or 5xx)');
-    statusFlag('notFound', function (code) { return code === 404; }, 'not found (404)');
+    var to = assertions(false);
+    to.not = assertions(true);
     return {
       code: response.code,
       status: response.status,
       responseTime: response.responseTime,
-      responseSize: response.body.length,
+      responseSize: response.size,
       headers: headers,
       text: text,
       json: json,

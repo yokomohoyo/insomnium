@@ -58,6 +58,15 @@ export type HandleGetRenderContext = () => Promise<RenderContextAndKeys>;
 
 export type HandleRender = <T>(object: T, contextCacheKey?: string | null) => Promise<T>;
 
+const isPlainObject = (value: unknown) => Object.prototype.toString.call(value) === '[object Object]';
+
+// A value that uses the variable of this name: {{ name }}, {{name | upper}} and,
+// for one at the root, which _ stands for, {{ _.name }} and {{ _['name'] }}
+const refersTo = (name: string, isRoot: boolean) => {
+  const escaped = name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+  return new RegExp(`{{-?\\s*(?:${escaped}${isRoot ? `|_\\.${escaped}|_\\[(["'])${escaped}\\1\\]` : ''})(?![\\w$-])[^}]*}}`);
+};
+
 export async function buildRenderContext(
   {
     ancestors,
@@ -134,6 +143,7 @@ export async function buildRenderContext(
   async function renderSubContext(
     subObject: Record<string, any>,
     subContext: Record<string, any>,
+    isRoot = false,
   ) {
     const keys = _getOrderedEnvironmentKeys(subObject);
 
@@ -150,7 +160,7 @@ export async function buildRenderContext(
        * original base_url of google.com would be lost.
        */
       if (Object.prototype.toString.call(subObject[key]) === '[object String]') {
-        const isSelfRecursive = subObject[key].match(`{{ ?${key}[ |][^}]*}}`);
+        const isSelfRecursive = refersTo(key, isRoot).test(subObject[key]);
 
         if (isSelfRecursive) {
           // If we're overwriting a variable that contains itself, make sure we
@@ -166,11 +176,12 @@ export async function buildRenderContext(
           // Otherwise it's just a regular replacement
           subContext[key] = subObject[key];
         }
-      } else if (Object.prototype.toString.call(subContext[key]) === '[object Object]') {
+      } else if (isPlainObject(subContext[key]) && isPlainObject(subObject[key])) {
         // Context is of Type object, Call this function recursively to handle nested objects.
         subContext[key] = await renderSubContext(subObject[key], subContext[key]);
       } else {
-        // For all other Types, add the Object to the Context.
+        // For all other Types, and an object that something else replaces (null, a
+        // number, a list), add the Object to the Context.
         subContext[key] = subObject[key];
       }
     }
@@ -180,7 +191,7 @@ export async function buildRenderContext(
 
   for (const envObject of envObjects) {
     // For every environment render the Objects
-    renderContext = await renderSubContext(envObject, renderContext);
+    renderContext = await renderSubContext(envObject, renderContext, true);
   }
 
   // Render the context with itself to fill in the rest.
@@ -541,6 +552,11 @@ export async function getRenderedRequestAndContext(
   );
   const renderedRequest = renderResult._request;
   const renderedCookieJar = renderResult._cookieJar;
+  // GraphQL variables that were only JSON once rendered ({"id": {{ id }}}) are
+  // kept as text, and sent as the object they now are
+  if (!literal && renderedRequest.body?.mimeType === CONTENT_TYPE_GRAPHQL && renderedRequest.body.text) {
+    renderedRequest.body.text = withParsedVariables(renderedRequest.body.text);
+  }
   renderedRequest.description = literal ? description : await render(description, renderContext, null, KEEP_ON_ERROR);
   const suppressUserAgent = request.headers.some(h => h.name.toLowerCase() === 'user-agent' && h.disabled === true);
   // Remove disabled params
@@ -614,6 +630,15 @@ export async function getRenderedRequestAndContext(
  */
 function _nunjucksSortValue(v: string) {
   return v?.match?.(/({{|{%)/) ? 2 : 1;
+}
+
+function withParsedVariables(text: string) {
+  try {
+    const { variables, ...rest } = JSON.parse(text);
+    return typeof variables === 'string' && variables.trim() ? JSON.stringify({ ...rest, variables: JSON.parse(variables) }) : text;
+  } catch {
+    return text;
+  }
 }
 
 function _getOrderedEnvironmentKeys(finalRenderContext: Record<string, any>): string[] {

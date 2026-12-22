@@ -91,7 +91,8 @@ const importBody = (body: UNKNOWN_OBJ = {}): ImportRequest['body'] => {
       try {
         parsed = graphqlVariables.trim() ? JSON.parse(graphqlVariables) : undefined;
       } catch {
-        parsed = undefined;
+        // not JSON until it's rendered ({"id": {{id}}}): kept as it is
+        parsed = graphqlVariables;
       }
       return { mimeType: 'application/graphql', text: JSON.stringify({ query, ...(parsed ? { variables: parsed } : {}) }) };
     }

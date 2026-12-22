@@ -779,3 +779,48 @@ describe('render() of an object', () => {
     expect(obj).toEqual({ a: '{{ who }}', list: [{ b: '{{ who }}' }, 'x {{ who }}'], when: date, one: { name: '{{ who }}' }, two: { name: '{{ who }}' } });
   });
 });
+
+describe('one environment over another', () => {
+  beforeEach(globalBeforeEach);
+
+  const over = (base: object, sub: object) => renderUtils.buildRenderContext({
+    rootEnvironment: envBuilder.reset().data(base).build(), subEnvironment: envBuilder.reset().data(sub).build(),
+  });
+
+  it('replaces an object with what is not one, and merges objects', async () => {
+    for (const value of [null, 5, false, ['a']]) {
+      expect(await over({ cfg: { a: 1 } }, { cfg: value })).toEqual({ cfg: value });
+    }
+    expect(await over({ cfg: { a: 1, b: { c: 1 } } }, { cfg: { b: { d: 2 } } })).toEqual({ cfg: { a: 1, b: { c: 1, d: 2 } } });
+    expect(await over({ cfg: 1 }, { cfg: { a: 1 } })).toEqual({ cfg: { a: 1 } });
+  });
+
+  it('extends a variable with itself, however it is written', async () => {
+    for (const tag of ['{{ base }}', '{{base}}', '{{ _.base }}', '{{_.base}}', "{{ _['base'] }}", '{{ base | lower }}']) {
+      expect(await over({ base: 'http://a' }, { base: `${tag}/foo` })).toEqual({ base: 'http://a/foo' });
+    }
+    // another that starts the same isn't it
+    expect(await over({ base: 'x', base_url: 'http://b' }, { base: '{{ _.base_url }}/foo' })).toEqual({ base: 'http://b/foo', base_url: 'http://b' });
+  });
+
+  it("takes _ in an object as the root's", async () => {
+    expect(await over({ url: 'http://root', api: { url: 'http://old' } }, { api: { url: '{{ _.url }}/v2' } })).toEqual({ url: 'http://root', api: { url: 'http://root/v2' } });
+  });
+});
+
+describe('GraphQL variables that are JSON once rendered', () => {
+  beforeEach(globalBeforeEach);
+
+  it('are sent as an object', async () => {
+    const workspace = await models.workspace.create();
+    const base = await models.environment.getOrCreateForParentId(workspace._id);
+    await models.environment.update(base, { data: { id: 7 } });
+    const send = async (variables: unknown) => {
+      const request = await models.request.create({ parentId: workspace._id, body: { mimeType: 'application/graphql', text: JSON.stringify({ query: '{ a }', variables }) } });
+      return JSON.parse((await renderUtils.getRenderedRequestAndContext({ request })).request.body.text!).variables;
+    };
+    expect(await send('{ "id": {{ id }} }')).toEqual({ id: 7 });
+    expect(await send({ id: '{{ id }}' })).toEqual({ id: '7' });
+    expect(await send('not json')).toBe('not json');
+  });
+});

@@ -146,10 +146,18 @@ const showSaveExportedFileDialog = async ({
   return filePath || null;
 };
 
-const writeExportedFileToFileSystem = (filename: string, jsonData: string, onDone: fs.NoParamCallback) => {
-  // Remember last exported path
-  window.localStorage.setItem('insomnia.lastExportPath', path.dirname(filename));
-  fs.writeFile(filename, jsonData, {}, onDone);
+const writeExportedFile = async (filename: string, contents: string) => {
+  try {
+    await fs.promises.writeFile(filename, contents);
+    // Remember last exported path
+    window.localStorage.setItem('insomnia.lastExportPath', path.dirname(filename));
+  } catch (err) {
+    showError({
+      title: 'Export Failed',
+      error: err,
+      message: `The export could not be saved to ${filename}`,
+    });
+  }
 };
 
 export const exportAllToFile = (activeProjectName: string, workspacesForActiveProject: Workspace[]) => {
@@ -219,11 +227,7 @@ export const exportAllToFile = (activeProjectName: string, workspacesForActivePr
         return;
       }
 
-      writeExportedFileToFileSystem(fileName, stringifiedExport, err => {
-        if (err) {
-          console.warn('Export failed', err);
-        }
-      });
+      await writeExportedFile(fileName, stringifiedExport);
     },
   });
 };
@@ -308,11 +312,7 @@ export const exportRequestsToFile = (requestIds: string[]) => {
         return;
       }
 
-      writeExportedFileToFileSystem(fileName, stringifiedExport, err => {
-        if (err) {
-          console.warn('Export failed', err);
-        }
-      });
+      await writeExportedFile(fileName, stringifiedExport);
     },
   });
 };

@@ -134,3 +134,51 @@ describe('runInSandbox()', () => {
     expect(output.environment.reach).toEqual(['undefined', 'undefined', 'undefined', 'undefined', 'undefined']);
   });
 });
+
+describe('checks that Postman scripts use', () => {
+  const failures = async (...checks: string[]) => {
+    const { output, error } = await run(checks.map(check => `pm.test(${JSON.stringify(check)}, () => { ${check}; });`).join('\n'), { event: 'test', response: { ...response, size: 40 } });
+    expect(error).toBeUndefined();
+    expect(output.tests).toHaveLength(checks.length);
+    return output.tests.filter((test: any) => !test.passed).map((test: any) => test.name);
+  };
+  const passing = async (...checks: string[]) => expect(await failures(...checks)).toEqual([]);
+  const failing = async (...checks: string[]) => expect(await failures(...checks)).toEqual(checks);
+
+  it('compares keys: only those, any of them, or at least them', async () => {
+    await passing(
+      "pm.expect({ a: 1, b: 2 }).to.have.keys('b', 'a')", "pm.expect({ a: 1, b: 2 }).to.have.all.keys(['a', 'b'])",
+      "pm.expect({ a: 1, b: 2 }).to.include.keys('a')", "pm.expect({ a: 1, b: 2 }).to.contain.all.keys('a')",
+      "pm.expect({ a: 1, b: 2 }).to.have.any.keys('a', 'z')", "pm.expect({ a: 1 }).to.not.have.any.keys('z')",
+      "pm.expect({ a: 1, b: 2 }).to.not.have.keys('a')", 'pm.expect({ a: 1 }).to.have.keys({ a: 0 })',
+      'pm.expect([1, 2]).to.include(2)', "pm.expect('abc').to.not.include('z')", 'pm.expect({ a: { b: 1 } }).to.deep.include({ a: { b: 1 } })',
+    );
+    await failing(
+      "pm.expect({ a: 1, b: 2 }).to.have.keys('a')", "pm.expect({ a: 1 }).to.have.all.keys('a', 'b')", "pm.expect({ a: 1 }).to.include.keys('b')",
+      "pm.expect({ a: 1 }).to.have.any.keys('z')", 'pm.expect([1]).to.include(2)', "pm.expect(null).to.have.keys('a')",
+    );
+  });
+
+  it('checks a JSON body, whole or at a path', async () => {
+    await passing(
+      'pm.response.to.have.jsonBody()', "pm.response.to.have.jsonBody({ id: 7, name: 'Tom', tags: ['a', 'b'] })",
+      "pm.response.to.have.jsonBody('tags[1]')", "pm.response.to.have.jsonBody('tags[1]', 'b')",
+    );
+    await failing(
+      'pm.response.to.have.jsonBody({ id: 8 })', "pm.response.to.have.jsonBody('tags[2]')", "pm.response.to.have.jsonBody('id', 8)",
+    );
+  });
+
+  it('has the negated checks of a response', async () => {
+    await passing(
+      'pm.response.to.not.be.error', 'pm.response.to.not.have.status(404)', "pm.response.to.not.have.header('X-Gone')",
+      "pm.response.to.not.have.header('Content-Type', 'text/plain')", 'pm.response.to.not.have.jsonBody({ id: 8 })',
+    );
+    await failing('pm.response.to.not.be.ok', 'pm.response.to.not.have.status(201)', "pm.response.to.not.have.header('content-type')", 'pm.response.to.not.have.jsonBody()');
+  });
+
+  it("leaves a URL's fragment out of its last parameter", async () => {
+    const { output } = await run("pm.request.url = 'https://b/x?a=1&b=2#frag';");
+    expect(output.request).toMatchObject({ url: 'https://b/x', parameters: [{ name: 'a', value: '1' }, { name: 'b', value: '2' }] });
+  });
+});

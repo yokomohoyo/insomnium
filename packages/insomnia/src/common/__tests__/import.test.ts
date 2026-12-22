@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { globalBeforeEach } from '../../__jest__/before-each';
-import { environment, request, requestGroup, workspace } from '../../models';
+import { environment, request, requestGroup, workspace, workspaceMeta } from '../../models';
 import { DEFAULT_PROJECT_ID } from '../../models/project';
 import * as importUtil from '../import';
 import * as importResourcesToProject from '../importResourcesToProject';
@@ -338,5 +338,41 @@ resources:
     await importUtil.scanResources({ content: exported.replace("url: '{{ base_url }}/orders' }", "url: '{{ base_url }}/orders', metaSortKey: -42 }") });
     await importUtil.importResourcesToWorkspace({ workspaceId: existing._id });
     expect((await request.findByParentId(existing._id))[0].metaSortKey).toBe(-42);
+  });
+});
+
+describe('importing several collections at once', () => {
+  beforeEach(globalBeforeEach);
+
+  const resources = () => ['a', 'b'].flatMap(name => [
+    { _id: `wrk_${name}`, type: 'Workspace', parentId: null, name, scope: 'collection' },
+    { _id: `env_${name}`, type: 'Environment', parentId: `wrk_${name}`, name: 'Base', data: { [name]: name, who: name } },
+    { _id: `env_sub_${name}`, type: 'Environment', parentId: `env_${name}`, name: `Sub ${name}`, data: {} },
+    { _id: `fld_${name}`, type: 'RequestGroup', parentId: `wrk_${name}`, name: `Folder ${name}` },
+    { _id: `req_${name}`, type: 'Request', parentId: `fld_${name}`, name: `Request ${name}`, url: "{% response 'body', 'req_a', '', 'never' %}" },
+  ]) as any[];
+
+  it("gives each its own resources and environment, and follows a tag to another's request", async () => {
+    await importResourcesToProject.importResourcesToProject({ projectId: DEFAULT_PROJECT_ID, _resources: resources() });
+    const requests = await request.all();
+    expect(requests).toHaveLength(2);
+    expect(await requestGroup.all()).toHaveLength(2);
+    expect(await environment.all()).toHaveLength(4);
+    for (const { name, _id } of (await workspace.all()).filter(({ name }) => name === 'a' || name === 'b')) {
+      const [folder] = await requestGroup.findByParentId(_id);
+      expect(folder.name).toBe(`Folder ${name}`);
+      expect(requests.find(({ parentId }) => parentId === folder._id)?.name).toBe(`Request ${name}`);
+      const active = (await workspaceMeta.getByParentId(_id))?.activeEnvironmentId;
+      expect((await environment.getById(active!))?.name).toBe(`Sub ${name}`);
+    }
+    const target = requests.find(({ name }) => name === 'Request a')!._id;
+    expect(requests.every(({ url }) => url.includes(target))).toBe(true);
+  });
+
+  it('puts them all in the collection open, with the variables of each', async () => {
+    const existing = await workspace.create({ name: 'Open', parentId: DEFAULT_PROJECT_ID });
+    await importUtil.importToWorkspace({ workspaceId: existing._id, resources: resources() });
+    expect((await requestGroup.findByParentId(existing._id)).map(({ name }) => name).sort()).toEqual(['Folder a', 'Folder b']);
+    expect((await environment.getOrCreateForParentId(existing._id)).data).toEqual({ a: 'a', b: 'b', who: 'a' });
   });
 });

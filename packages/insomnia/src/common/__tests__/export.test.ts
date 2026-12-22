@@ -470,3 +470,16 @@ describe('export', () => {
     });
   });
 });
+
+describe('a workspace with no requests', () => {
+  beforeEach(globalBeforeEach);
+
+  it('is exported, with its spec, environments and empty folders', async () => {
+    const workspace = await models.workspace.create({ name: 'Doc', scope: 'design', parentId: 'proj_1' });
+    await models.apiSpec.updateOrCreateForParentId(workspace._id, { contents: 'openapi: 3.0.0' });
+    await models.environment.getOrCreateForParentId(workspace._id);
+    await models.requestGroup.create({ name: 'Empty', parentId: workspace._id });
+    const { resources } = JSON.parse(await exportWorkspacesData([workspace], false, 'json'));
+    expect(resources.map(({ _type }: any) => _type).sort()).toEqual(['api_spec', 'environment', 'request_group', 'workspace']);
+  });
+});

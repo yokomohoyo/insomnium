@@ -1,11 +1,12 @@
 import SwaggerParser from '@apidevtools/swagger-parser';
 import { camelCase } from 'change-case';
 import crypto from 'crypto';
-import type { OpenAPIV2, OpenAPIV3 } from 'openapi-types';
+import type { OpenAPIV3 } from 'openapi-types';
 import { parse as urlParse } from 'url';
 import YAML from 'yaml';
 
-import type { Authentication, Converter, ImportRequest } from '../entities';
+import type { Authentication, Converter, ImportRequest, Parameter } from '../entities';
+import { exampleOfSchema, exampleText, isObject, isSpecExtension, parametersOf, pathWithParamsAsVariables, propertiesOf, resolveRef, typeOf } from '../openapi-shared';
 import { unthrowableParseJson } from '../utils';
 
 export const id = 'openapi3';
@@ -28,6 +29,7 @@ const SUPPORTED_OPENAPI_VERSION = /^3\.\d+\.\d+$/;
 const MIMETYPE_JSON = 'application/json';
 const MIMETYPE_LITERALLY_ANYTHING = '*/*';
 const SUPPORTED_MIME_TYPES = [MIMETYPE_JSON, MIMETYPE_LITERALLY_ANYTHING];
+const FORM_MIME_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data'];
 const WORKSPACE_ID = '__WORKSPACE_ID__';
 const SECURITY_TYPE = {
   HTTP: 'http',
@@ -54,54 +56,33 @@ const SUPPORTED_HTTP_AUTH_SCHEMES = [
   HTTP_AUTH_SCHEME.BASIC,
   HTTP_AUTH_SCHEME.BEARER,
 ];
-const VARIABLE_SEARCH_VALUE = /{([^}]+)}/g;
 let requestCounts: Record<string, number> = {};
 
-/**
- * Gets a server to use as the default
- * Either the first server defined in the specification, or an example if none are specified
- *
- * @returns the resolved server URL
- */
-const getServerUrl = (server: OpenAPIV3.ServerObject) => {
-  const exampleServer = 'http://example.com/';
+const EXAMPLE_SERVER = 'http://example.com/';
 
-  if (!(server && server.url)) {
-    return urlParse(exampleServer);
+/**
+ * Gets a server's URL, its variables resolved. One relative to where the
+ * specification is served, which isn't known here, goes on the example server
+ */
+const getServerUrl = (server?: OpenAPIV3.ServerObject) => {
+  const url = server?.url ? resolveVariables(server) : EXAMPLE_SERVER;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+    return urlParse(url);
   }
-
-  const url = resolveVariables(server);
-  return urlParse(url);
+  if (url.startsWith('//')) {
+    return urlParse(`http:${url}`);
+  }
+  // (a host without its scheme: api.example.com/v1, localhost:3000)
+  const hasHost = /^(localhost|\d+(\.\d+){3}|([\w-]+\.)+[a-z]{2,})(:\d+)?(\/|$)/i.test(url);
+  return urlParse(hasHost ? `http://${url}` : `${EXAMPLE_SERVER}${url.replace(/^(\.{0,2}\/)+/, '')}`);
 };
 
 /**
- * Resolve default variables for a server url
- *
- * @returns the resolved url
+ * Resolve the variables of a server url: to their defaults, or else their
+ * first allowed value, or else their names, to fill in
  */
-const resolveVariables = (server: OpenAPIV3.ServerObject) => {
-  let resolvedUrl = server.url;
-  const variables = server.variables || {};
-  let shouldContinue = true;
-
-  do {
-    // Regexp contain the global flag (g), meaning we must execute our regex on the original string.
-    // https://stackoverflow.com/a/27753327
-    const [replace, name] = VARIABLE_SEARCH_VALUE.exec(server.url) || [];
-    const variable = variables && variables[name];
-    const value = variable && variable.default;
-
-    if (name && !value) {
-      // We found a variable in the url (name) but we have no default to replace it with (value)
-      throw new Error(`Server variable "${name}" missing default value`);
-    }
-
-    shouldContinue = !!name;
-    resolvedUrl = replace ? resolvedUrl.replace(replace, value) : resolvedUrl;
-  } while (shouldContinue);
-
-  return resolvedUrl;
-};
+const resolveVariables = ({ url, variables }: OpenAPIV3.ServerObject) =>
+  url.replace(/{([^}]+)}/g, (_match, name: string) => String(variables?.[name]?.default ?? variables?.[name]?.enum?.[0] ?? name));
 
 /**
  * Parse string data into openapi 3 object (https://github.com/OAI/OpenAPI-Specification/blob/master/versions/3.0.0.md#oasObject)
@@ -115,15 +96,6 @@ const parseDocument = (rawData: string): OpenAPIV3.Document | null => {
   }
 };
 
-type SpecExtension = `x-${string}`;
-/**
- * Checks if the given property name is an open-api extension
- * @param property The property name
- */
-const isSpecExtension = (property: string): property is SpecExtension => {
-  return property.indexOf('x-') === 0;
-};
-
 /**
  * Create env definitions based on openapi document.
  */
@@ -132,13 +104,7 @@ const parseEnvs = (baseEnv: ImportRequest, document?: OpenAPIV3.Document | null)
     return [];
   }
 
-  let servers: OpenAPIV3.ServerObject[] | undefined;
-
-  if (!document.servers) {
-    servers = [{ url: 'http://example.com/' }];
-  } else {
-    servers = document.servers;
-  }
+  const servers: OpenAPIV3.ServerObject[] = document.servers?.length ? document.servers : [{ url: EXAMPLE_SERVER }];
 
   const securityVariables = getSecurityEnvVariables(
     document.components?.securitySchemes as unknown as OpenAPIV3.SecuritySchemeObject,
@@ -164,7 +130,7 @@ const parseEnvs = (baseEnv: ImportRequest, document?: OpenAPIV3.Document | null)
         name: `OpenAPI env ${currentServerUrl.host}`,
         data: {
           // note: `URL.protocol` returns with trailing `:` (i.e. "https:")
-          scheme: protocol.replace(/:$/, '') || ['http'],
+          scheme: protocol.replace(/:$/, '') || 'http',
           base_path: basePath,
           host: currentServerUrl.host || '',
           ...securityVariables,
@@ -191,7 +157,8 @@ const parseEndpoints = (document?: OpenAPIV3.Document | null) => {
     path: string;
     method: string;
     tags?: string[];
-  } & OpenAPIV3.SchemaObject)[] = Object.keys(document.paths)
+  } & OpenAPIV3.SchemaObject)[] = Object.keys(document.paths || {})
+    .filter(path => !isSpecExtension(path))
     .map(path => {
       const schemasPerMethod = document.paths[path];
 
@@ -205,13 +172,20 @@ const parseEndpoints = (document?: OpenAPIV3.Document | null) => {
 
       return methods.map(([method]) => ({
         ...((schemasPerMethod as Record<string, OpenAPIV3.SchemaObject>)[method]),
+        parameters: parametersOf(schemasPerMethod, (schemasPerMethod as Record<string, OpenAPIV3.OperationObject>)[method], document),
         path,
         method,
       }));
     })
     .flat();
 
-  const folders = document.tags?.map(importFolderItem(defaultParent)) || [];
+  // a folder for each tag, those that only the operations name after the document's
+  const declaredTags: OpenAPIV3.TagObject[] = document.tags || [];
+  const usedTags = new Set(endpointsSchemas.flatMap(({ tags }) => tags || []));
+  const folders = [
+    ...declaredTags,
+    ...[...usedTags].filter(name => name && !declaredTags.some(tag => tag.name === name)).map(name => ({ name })),
+  ].map(importFolderItem(defaultParent));
   const folderLookup = folders.reduce((accumulator, folder) => ({
     ...accumulator,
     ...(folder.name ? { [folder.name]: folder._id } : {}),
@@ -232,6 +206,7 @@ const parseEndpoints = (document?: OpenAPIV3.Document | null) => {
         importRequest(
           endpointSchema,
           parentId,
+          document,
           resolvedSecurity,
           securitySchemes,
         ),
@@ -249,11 +224,10 @@ const parseEndpoints = (document?: OpenAPIV3.Document | null) => {
  * Return Insomnium folder / request group
  */
 const importFolderItem = (parentId: string) => (
-  item: OpenAPIV3.SchemaObject,
+  item: OpenAPIV3.TagObject,
 ): ImportRequest => {
   const hash = crypto
     .createHash('sha1')
-    // @ts-expect-error -- this is not present on the official types, yet was here in the source code
     .update(item.name)
     .digest('hex')
     .slice(0, 8);
@@ -261,19 +235,10 @@ const importFolderItem = (parentId: string) => (
     parentId,
     _id: `fld___WORKSPACE_ID__${hash}`,
     _type: 'request_group',
-    // @ts-expect-error -- this is not present on the official types, yet was here in the source code
     name: item.name || 'Folder {requestGroupCount}',
     description: item.description || '',
   };
 };
-
-/**
- * Return path with parameters replaced by insomnia variables
- *
- * I.e. "/foo/:bar" => "/foo/{{ bar }}"
- */
-const pathWithParamsAsVariables = (path?: string) =>
-  path?.replace(VARIABLE_SEARCH_VALUE, '{{ _.$1 }}') ?? '';
 
 /**
  * Return Insomnium request
@@ -281,13 +246,14 @@ const pathWithParamsAsVariables = (path?: string) =>
 const importRequest = (
   endpointSchema: OpenAPIV3.SchemaObject & { summary?: string; path?: string; method?: string },
   parentId: string,
+  document: OpenAPIV3.Document,
   security?: OpenAPIV3.SecurityRequirementObject[],
   securitySchemes?: OpenAPIV3.SecuritySchemeObject,
 ): ImportRequest => {
   const name = endpointSchema.summary || endpointSchema.path;
   const id = generateUniqueRequestId(endpointSchema as OpenAPIV3.OperationObject);
-  const body = prepareBody(endpointSchema);
-  const paramHeaders = prepareHeaders(endpointSchema, body);
+  const body = prepareBody(endpointSchema as OpenAPIV3.OperationObject, document);
+  const paramHeaders = prepareHeaders(endpointSchema, body, document);
   const {
     authentication,
     headers: securityHeaders,
@@ -298,33 +264,30 @@ const importRequest = (
     _id: id,
     parentId: parentId,
     name,
+    ...(endpointSchema.description ? { description: endpointSchema.description } : {}),
     method: endpointSchema.method?.toUpperCase(),
     url: `{{ _.base_url }}${pathWithParamsAsVariables(endpointSchema.path)}`,
     body: body,
     headers: [...paramHeaders, ...securityHeaders],
     authentication: authentication as Authentication,
-    parameters: [...prepareQueryParams(endpointSchema), ...securityParams],
+    parameters: [...prepareQueryParams(endpointSchema, document), ...securityParams],
   };
 };
 
 /**
  * Imports insomnia definitions of query parameters.
  */
-const prepareQueryParams = (endpointSchema: OpenAPIV3.PathItemObject) => {
-  return convertParameters(
-    endpointSchema.parameters?.filter(parameter => (
-      (parameter as OpenAPIV3.ParameterObject).in === 'query'
-    )) as OpenAPIV3.ParameterObject[]);
-};
+const prepareQueryParams = (endpointSchema: OpenAPIV3.PathItemObject, document: OpenAPIV3.Document) =>
+  convertParameters(parametersIn('query', endpointSchema), document);
+
+const parametersIn = (place: string, { parameters }: OpenAPIV3.PathItemObject) =>
+  (parameters as OpenAPIV3.ParameterObject[] || []).filter(parameter => parameter.in === place);
 
 /**
  * Imports insomnia definitions of header parameters.
  */
-const prepareHeaders = (endpointSchema: OpenAPIV3.PathItemObject, body: any) => {
-  let paramHeaders = convertParameters(
-    endpointSchema.parameters?.filter(parameter => (
-      (parameter as OpenAPIV3.ParameterObject).in === 'header'
-    )) as OpenAPIV3.ParameterObject[]);
+const prepareHeaders = (endpointSchema: OpenAPIV3.PathItemObject, body: any, document: OpenAPIV3.Document) => {
+  let paramHeaders = convertParameters(parametersIn('header', endpointSchema), document);
 
   const noContentTypeHeader = !paramHeaders?.find(
     header => header.name === 'Content-Type',
@@ -342,6 +305,11 @@ const prepareHeaders = (endpointSchema: OpenAPIV3.PathItemObject, body: any) => 
   }
   return paramHeaders;
 };
+
+/**
+ * An HTTP scheme's name, which is case-insensitive: Bearer is bearer
+ */
+const httpScheme = ({ scheme }: { scheme?: string }) => String(scheme || '').toLowerCase();
 
 /**
  * Parse OpenAPI 3 securitySchemes into insomnia definitions of authentication, headers and parameters
@@ -419,7 +387,7 @@ const parseSecurity = (
         SUPPORTED_SECURITY_TYPES.includes(scheme.schemeDetails.type) &&
         (scheme.schemeDetails.type === SECURITY_TYPE.OAUTH
           || (apiKeySecuritySchemas === 1 && scheme.schemeDetails.type === SECURITY_TYPE.API_KEY)
-          || SUPPORTED_HTTP_AUTH_SCHEMES.includes(scheme.schemeDetails.scheme)),
+          || SUPPORTED_HTTP_AUTH_SCHEMES.includes(httpScheme(scheme.schemeDetails))),
     );
 
     if (!authScheme) {
@@ -429,7 +397,7 @@ const parseSecurity = (
     switch (authScheme.schemeDetails.type) {
       case SECURITY_TYPE.HTTP:
         return parseHttpAuth(
-          (authScheme.schemeDetails as OpenAPIV3.HttpSecurityScheme).scheme,
+          httpScheme(authScheme.schemeDetails),
         );
 
       case SECURITY_TYPE.OAUTH:
@@ -472,14 +440,14 @@ const getSecurityEnvVariables = (securitySchemeObject?: OpenAPIV3.SecurityScheme
   });
 
   const hasHttpBasicScheme = securitySchemes.some(scheme => (
-    scheme.type === SECURITY_TYPE.HTTP && scheme.scheme === 'basic'
+    scheme.type === SECURITY_TYPE.HTTP && httpScheme(scheme) === HTTP_AUTH_SCHEME.BASIC
   ));
   if (hasHttpBasicScheme) {
     variables.httpUsername = 'username';
     variables.httpPassword = 'password';
   }
   const hasHttpBearerScheme = securitySchemes.some(scheme => (
-    scheme.type === SECURITY_TYPE.HTTP && scheme.scheme === 'bearer'
+    scheme.type === SECURITY_TYPE.HTTP && httpScheme(scheme) === HTTP_AUTH_SCHEME.BEARER
   ));
   if (hasHttpBearerScheme) {
     variables.bearerToken = 'bearerToken';
@@ -525,8 +493,8 @@ const getSecurityEnvVariables = (securitySchemeObject?: OpenAPIV3.SecurityScheme
  *
  * If multiple types are available, the one for which an example can be generated will be selected first (i.e. application/json)
  */
-const prepareBody = (endpointSchema: OpenAPIV3.OperationObject): ImportRequest['body'] => {
-  const { content } = (endpointSchema.requestBody || { content: {} }) as OpenAPIV3.RequestBodyObject;
+const prepareBody = (endpointSchema: OpenAPIV3.OperationObject, document: OpenAPIV3.Document): ImportRequest['body'] => {
+  const content: OpenAPIV3.RequestBodyObject['content'] = resolveRef(endpointSchema.requestBody, document)?.content || {};
 
   const mimeTypes = Object.keys(content);
   const supportedMimeType = mimeTypes.find(reqMimeType => {
@@ -536,121 +504,72 @@ const prepareBody = (endpointSchema: OpenAPIV3.OperationObject): ImportRequest['
   });
 
   if (supportedMimeType && supportedMimeType.includes(MIMETYPE_JSON)) {
-    const bodyParameter = content[supportedMimeType];
-
-    if (bodyParameter == null) {
-      return {
-        mimeType: MIMETYPE_JSON,
-      };
-    }
-
-    const example = generateParameterExample(bodyParameter.schema as OpenAPIV3.SchemaObject);
-    const text = JSON.stringify(example, null, 2);
+    const example = exampleOfMedia(content[supportedMimeType], document);
+    // (an example can be given as the JSON's text)
+    const text = typeof example === 'string' && isObject(unthrowableParseJson(example)) ? example : JSON.stringify(example, null, 2);
     return {
       mimeType: MIMETYPE_JSON,
-      text,
+      ...(text === undefined ? {} : { text }),
     };
   }
 
-  if (
-    mimeTypes &&
-    mimeTypes.length &&
-    mimeTypes[0] !== MIMETYPE_LITERALLY_ANYTHING
-  ) {
-    return {
-      mimeType: mimeTypes[0] || undefined,
-    };
-  } else {
+  const [mimeType] = mimeTypes;
+  if (!mimeType || mimeType === MIMETYPE_LITERALLY_ANYTHING) {
     return {};
   }
+  const params = FORM_MIME_TYPES.includes(mimeType) ? formFields(content[mimeType], document) : [];
+  return {
+    mimeType,
+    ...(params.length ? { params } : {}),
+  };
+};
+
+const exampleOfMedia = (media: OpenAPIV3.MediaTypeObject | undefined, document: OpenAPIV3.Document) =>
+  givenExample(media, document) ?? exampleOfSchema(media?.schema, { document, skipReadOnly: true });
+
+/**
+ * The example a parameter or a body gives for itself, over its schema's
+ */
+const givenExample = (item: Pick<OpenAPIV3.MediaTypeObject, 'example' | 'examples'> | undefined, document: OpenAPIV3.Document) =>
+  item?.example ?? resolveRef(Object.values(item?.examples || {})[0], document)?.value;
+
+/**
+ * A form's fields, from the properties of its schema
+ */
+const formFields = (media: OpenAPIV3.MediaTypeObject | undefined, document: OpenAPIV3.Document): Parameter[] => {
+  const { properties, required } = propertiesOf(media?.schema, document);
+  const given = givenExample(media, document);
+  const values = isObject(given) ? given : {};
+  return Object.entries(properties).flatMap(([name, unresolved]): Parameter[] => {
+    const property = resolveRef(unresolved, document) || {};
+    if (property.readOnly) {
+      return [];
+    }
+    const disabled = !required.includes(name) && !(name in values);
+    const item = typeOf(property) === 'array' ? resolveRef(property.items, document) || {} : property;
+    // (3.1 says a file by its media type instead)
+    if (item.format === 'binary' || item.contentMediaType === 'application/octet-stream') {
+      return [{ name, disabled, type: 'file' }];
+    }
+    return [{ name, disabled, value: exampleText(values[name] ?? exampleOfSchema(property, { document, skipReadOnly: true })) }];
+  });
 };
 
 /**
  * Converts openapi schema of parameters into insomnia one.
  */
-const convertParameters = (parameters: OpenAPIV3.ParameterObject[] = []) => {
+const convertParameters = (parameters: OpenAPIV3.ParameterObject[], document: OpenAPIV3.Document) => {
   return parameters.map(parameter => {
-    const { required, name, schema } = parameter;
+    const { required, name, schema, content } = parameter;
+    // (a parameter has a schema, or else content of one type: JSON, mostly)
+    const media = Object.values(content || {})[0];
+    const example = givenExample(parameter, document) ?? (media ? exampleOfMedia(media, document) : exampleOfSchema(schema, { document, skipReadOnly: true }));
     return {
       name,
       disabled: required !== true,
-      value: `${generateParameterExample(schema as OpenAPIV3.SchemaObject)}`,
+      value: media && typeof example === 'object' ? JSON.stringify(example) : exampleText(example),
     };
   });
-};
-
-/**
- * Generate example value of parameter based on it's schema.
- * Returns example / default value of the parameter, if any of those are defined. If not, returns value based on parameter type.
- */
-// @ts-expect-error -- ran out of time during TypeScript conversion to handle this particular recursion
-const generateParameterExample = (schema: OpenAPIV3.SchemaObject | string) => {
-  const typeExamples = {
-    string: () => 'string',
-    string_email: () => 'user@example.com',
-    'string_date-time': () => new Date().toISOString(),
-    string_byte: () => 'ZXhhbXBsZQ==',
-    number: () => 0,
-    number_float: () => 0.0,
-    number_double: () => 0.0,
-    integer: () => 0,
-    boolean: () => true,
-    object: (schema: OpenAPIV3.SchemaObject) => {
-      const example: OpenAPIV3.SchemaObject['properties'] = {};
-      const { properties } = schema;
-
-      if (properties) {
-        for (const propertyName of Object.keys(properties)) {
-          example[propertyName] = generateParameterExample(
-            properties[propertyName] as OpenAPIV3.SchemaObject,
-          );
-        }
-      }
-
-      return example;
-    },
-    // @ts-expect-error -- ran out of time during TypeScript conversion to handle this particular recursion
-    array: (schema: OpenAPIV2.ItemsObject) => {
-      // @ts-expect-error -- ran out of time during TypeScript conversion to handle this particular recursion
-      const value = generateParameterExample(schema.items);
-
-      if (schema.collectionFormat === 'csv') {
-        return value;
-      } else {
-        return [value];
-      }
-    },
-  };
-
-  if (typeof schema === 'string') {
-    // @ts-expect-error -- ran out of time during TypeScript conversion to handle this particular recursion
-    return typeExamples[schema];
-  }
-
-  if (schema instanceof Object) {
-    const { type, format, example, readOnly, default: defaultValue } = schema;
-
-    if (readOnly) {
-      return undefined;
-    }
-
-    if (example) {
-      return example;
-    }
-
-    if (defaultValue) {
-      return defaultValue;
-    }
-
-    // @ts-expect-error -- ran out of time during TypeScript conversion to handle this particular recursion
-    const factory = typeExamples[`${type}_${format}`] || typeExamples[type];
-
-    if (!factory) {
-      return null;
-    }
-
-    return factory(schema);
-  }
 };
 
 /**
@@ -705,7 +624,8 @@ const parseApiKeyAuth = (schemeDetails: OpenAPIV3.ApiKeySecurityScheme) => {
     type: SECURITY_TYPE.API_KEY.toLowerCase(),
     key: schemeDetails.name,
     value: `{{ _.${variableName} }}`,
-    addTo: schemeDetails.in,
+    // (header and cookie are the same words here)
+    addTo: schemeDetails.in === 'query' ? 'queryParams' : schemeDetails.in,
   };
 };
 

@@ -119,3 +119,14 @@ describe('JWT and EdgeGrid auth in Postman', () => {
     }
   });
 });
+
+describe("a folder's headers", () => {
+  it('go to its requests, one the request has off too', () => {
+    const collection = toPostmanCollection([
+      { _id: 'wrk', _type: 'workspace', parentId: null, name: 'W' },
+      { _id: 'fld', _type: 'request_group', parentId: 'wrk', name: 'F', headers: [{ name: 'X-Tenant', value: 'acme' }] },
+      { _id: 'req', _type: 'request', parentId: 'fld', name: 'R', method: 'GET', url: 'https://a', headers: [{ name: 'X-Tenant', value: 'off', disabled: true }] },
+    ], 'W') as any;
+    expect(collection.item[0].item[0].request.header).toEqual([{ key: 'X-Tenant', value: 'acme' }, { key: 'X-Tenant', value: 'off', disabled: true }]);
+  });
+});

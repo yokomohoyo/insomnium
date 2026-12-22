@@ -32,6 +32,14 @@
       "parentId": "__BASE_ENVIRONMENT_ID__"
     },
     {
+      "parentId": "__WORKSPACE_ID__",
+      "name": "pets",
+      "environment": {},
+      "_id": "fld___WORKSPACE_ID__a8acce24",
+      "_type": "request_group",
+      "description": ""
+    },
+    {
       "_id": "req___WORKSPACE_ID__26e3ae98",
       "_type": "request",
       "authentication": [],
@@ -46,7 +54,7 @@
           "value": "0"
         }
       ],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__a8acce24",
       "url": "{{ _.base_url }}/pets"
     },
     {
@@ -67,7 +75,7 @@
       "method": "POST",
       "name": "Create a pet",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__a8acce24",
       "url": "{{ _.base_url }}/pets"
     },
     {
@@ -79,7 +87,7 @@
       "method": "GET",
       "name": "Info for a specific pet",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__a8acce24",
       "url": "{{ _.base_url }}/pets/{{ _.petId }}"
     }
   ]

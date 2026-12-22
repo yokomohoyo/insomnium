@@ -481,3 +481,13 @@ describe('optional keys', () => {
     expect(await models.request.getById(request._id)).not.toHaveProperty('notAField');
   });
 });
+
+describe('isEventStreamRequest()', () => {
+  it('goes by the Accept header that is sent, in any case', () => {
+    const streams = (header: object) => models.request.isEventStreamRequest({ type: models.request.type, headers: [header] } as any);
+    expect(streams({ name: 'Accept', value: 'text/event-stream' })).toBe(true);
+    expect(streams({ name: 'accept', value: 'text/event-stream' })).toBe(true);
+    expect(streams({ name: 'Accept', value: 'text/event-stream', disabled: true })).toBe(false);
+    expect(streams({ name: 'Accept', value: 'application/json' })).toBe(false);
+  });
+});

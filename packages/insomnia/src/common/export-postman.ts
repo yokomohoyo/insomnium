@@ -3,6 +3,7 @@
 // Postman as easily as it comes from there. gRPC and WebSocket requests have
 // no Postman v2.1 form and are left out, as are sub environments, which are
 // Postman environments rather than part of a collection.
+import { withFolderHeaders } from './export-openapi';
 
 const SCHEMA = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json';
 
@@ -174,21 +175,18 @@ export function toPostmanCollection(resources: Resource[], name: string) {
   const sorted = (parentId: string) => [...(children.get(parentId) || [])].sort((a, b) => (a.metaSortKey ?? 0) - (b.metaSortKey ?? 0));
   // Postman's folders have no headers, so a folder's go to each request under
   // it, unless the request sets the same one
-  const items = (parentId: string, inherited: any[] = []): any[] => sorted(parentId).flatMap((resource): any[] => {
+  const items = (parentId: string, folders: Resource[] = []): any[] => sorted(parentId).flatMap((resource): any[] => {
     if (resource._type === 'request_group') {
       const auth = toPostmanAuth(resource.authentication);
-      const own = (resource.headers || []).filter((header: any) => header.name && !header.disabled);
-      const headers = [...inherited.filter(header => !own.some((mine: any) => mine.name.toLowerCase() === header.name.toLowerCase())), ...own];
       return [{
         name: resource.name || 'Folder',
         ...(resource.description ? { description: resource.description } : {}),
-        item: items(resource._id, headers),
+        item: items(resource._id, [...folders, resource]),
         ...(auth ? { auth } : {}),
       }];
     }
     if (resource._type === 'request') {
-      const own = resource.headers || [];
-      const headers = [...inherited.filter(header => !own.some((mine: any) => mine.name?.toLowerCase() === header.name.toLowerCase())), ...own];
+      const headers = withFolderHeaders(resource.headers, folders);
       return [toPostmanRequest({ ...resource, headers }, sorted(resource._id).filter(child => child._type === 'response_example'))];
     }
     return [];

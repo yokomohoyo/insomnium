@@ -49,6 +49,30 @@
       "parentId": "__BASE_ENVIRONMENT_ID__"
     },
     {
+      "parentId": "__WORKSPACE_ID__",
+      "name": "pet",
+      "environment": {},
+      "_id": "fld___WORKSPACE_ID__1b034c38",
+      "_type": "request_group",
+      "description": ""
+    },
+    {
+      "parentId": "__WORKSPACE_ID__",
+      "name": "store",
+      "environment": {},
+      "_id": "fld___WORKSPACE_ID__3a21295d",
+      "_type": "request_group",
+      "description": ""
+    },
+    {
+      "parentId": "__WORKSPACE_ID__",
+      "name": "user",
+      "environment": {},
+      "_id": "fld___WORKSPACE_ID__12dea96f",
+      "_type": "request_group",
+      "description": ""
+    },
+    {
       "_id": "req___WORKSPACE_ID__23acbe44",
       "_type": "request",
       "authentication": [
@@ -63,7 +87,7 @@
       ],
       "body": {
         "mimeType": "application/json",
-        "text": "{\n  \"id\": 0,\n  \"category\": {\n    \"id\": 0,\n    \"name\": \"string\"\n  },\n  \"name\": \"doggie\",\n  \"photoUrls\": [\n    \"string\"\n  ],\n  \"tags\": [\n    {\n      \"id\": 0,\n      \"name\": \"string\"\n    }\n  ],\n  \"status\": \"string\"\n}"
+        "text": "{\n  \"id\": 0,\n  \"category\": {\n    \"id\": 0,\n    \"name\": \"string\"\n  },\n  \"name\": \"doggie\",\n  \"photoUrls\": [\n    \"string\"\n  ],\n  \"tags\": [\n    {\n      \"id\": 0,\n      \"name\": \"string\"\n    }\n  ],\n  \"status\": \"available\"\n}"
       },
       "headers": [
         {
@@ -75,7 +99,7 @@
       "method": "POST",
       "name": "Add a new pet to the store",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__1b034c38",
       "url": "{{ _.base_url }}/pet"
     },
     {
@@ -93,7 +117,7 @@
       ],
       "body": {
         "mimeType": "application/json",
-        "text": "{\n  \"id\": 0,\n  \"category\": {\n    \"id\": 0,\n    \"name\": \"string\"\n  },\n  \"name\": \"doggie\",\n  \"photoUrls\": [\n    \"string\"\n  ],\n  \"tags\": [\n    {\n      \"id\": 0,\n      \"name\": \"string\"\n    }\n  ],\n  \"status\": \"string\"\n}"
+        "text": "{\n  \"id\": 0,\n  \"category\": {\n    \"id\": 0,\n    \"name\": \"string\"\n  },\n  \"name\": \"doggie\",\n  \"photoUrls\": [\n    \"string\"\n  ],\n  \"tags\": [\n    {\n      \"id\": 0,\n      \"name\": \"string\"\n    }\n  ],\n  \"status\": \"available\"\n}"
       },
       "headers": [
         {
@@ -105,7 +129,7 @@
       "method": "PUT",
       "name": "Update an existing pet",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__1b034c38",
       "url": "{{ _.base_url }}/pet"
     },
     {
@@ -132,8 +156,9 @@
           "value": "available"
         }
       ],
-      "parentId": "__WORKSPACE_ID__",
-      "url": "{{ _.base_url }}/pet/findByStatus"
+      "parentId": "fld___WORKSPACE_ID__1b034c38",
+      "url": "{{ _.base_url }}/pet/findByStatus",
+      "description": "Multiple status values can be provided with comma separated strings"
     },
     {
       "_id": "req___WORKSPACE_ID__42a17980",
@@ -159,8 +184,9 @@
           "value": "string"
         }
       ],
-      "parentId": "__WORKSPACE_ID__",
-      "url": "{{ _.base_url }}/pet/findByTags"
+      "parentId": "fld___WORKSPACE_ID__1b034c38",
+      "url": "{{ _.base_url }}/pet/findByTags",
+      "description": "Multiple tags can be provided with comma separated strings. Use tag1, tag2, tag3 for testing."
     },
     {
       "_id": "req___WORKSPACE_ID__3d1a51d3",
@@ -178,8 +204,9 @@
       "method": "GET",
       "name": "Find pet by ID",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
-      "url": "{{ _.base_url }}/pet/{{ _.petId }}"
+      "parentId": "fld___WORKSPACE_ID__1b034c38",
+      "url": "{{ _.base_url }}/pet/{{ _.petId }}",
+      "description": "Returns a single pet"
     },
     {
       "_id": "req___WORKSPACE_ID__a4608701",
@@ -195,7 +222,19 @@
         }
       ],
       "body": {
-        "mimeType": "application/x-www-form-urlencoded"
+        "mimeType": "application/x-www-form-urlencoded",
+        "params": [
+          {
+            "name": "name",
+            "disabled": true,
+            "value": "string"
+          },
+          {
+            "name": "status",
+            "disabled": true,
+            "value": "string"
+          }
+        ]
       },
       "headers": [
         {
@@ -207,7 +246,7 @@
       "method": "POST",
       "name": "Updates a pet in the store with form data",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__1b034c38",
       "url": "{{ _.base_url }}/pet/{{ _.petId }}"
     },
     {
@@ -234,7 +273,7 @@
       "method": "DELETE",
       "name": "Deletes a pet",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__1b034c38",
       "url": "{{ _.base_url }}/pet/{{ _.petId }}"
     },
     {
@@ -251,7 +290,19 @@
         }
       ],
       "body": {
-        "mimeType": "multipart/form-data"
+        "mimeType": "multipart/form-data",
+        "params": [
+          {
+            "name": "additionalMetadata",
+            "disabled": true,
+            "value": "string"
+          },
+          {
+            "name": "file",
+            "disabled": true,
+            "type": "file"
+          }
+        ]
       },
       "headers": [
         {
@@ -263,7 +314,7 @@
       "method": "POST",
       "name": "uploads an image",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__1b034c38",
       "url": "{{ _.base_url }}/pet/{{ _.petId }}/uploadImage"
     },
     {
@@ -282,8 +333,9 @@
       "method": "GET",
       "name": "Returns pet inventories by status",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
-      "url": "{{ _.base_url }}/store/inventory"
+      "parentId": "fld___WORKSPACE_ID__3a21295d",
+      "url": "{{ _.base_url }}/store/inventory",
+      "description": "Returns a map of status codes to quantities"
     },
     {
       "_id": "req___WORKSPACE_ID__e24a4f9e",
@@ -294,7 +346,7 @@
       "method": "POST",
       "name": "Place an order for a pet",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__3a21295d",
       "url": "{{ _.base_url }}/store/order"
     },
     {
@@ -306,8 +358,9 @@
       "method": "GET",
       "name": "Find purchase order by ID",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
-      "url": "{{ _.base_url }}/store/order/{{ _.orderId }}"
+      "parentId": "fld___WORKSPACE_ID__3a21295d",
+      "url": "{{ _.base_url }}/store/order/{{ _.orderId }}",
+      "description": "For valid response try integer IDs with value >= 1 and <= 10. Other values will generated exceptions"
     },
     {
       "_id": "req___WORKSPACE_ID__15e47538",
@@ -318,8 +371,9 @@
       "method": "DELETE",
       "name": "Delete purchase order by ID",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
-      "url": "{{ _.base_url }}/store/order/{{ _.orderId }}"
+      "parentId": "fld___WORKSPACE_ID__3a21295d",
+      "url": "{{ _.base_url }}/store/order/{{ _.orderId }}",
+      "description": "For valid response try integer IDs with positive integer value. Negative or non-integer values will generate API errors"
     },
     {
       "_id": "req___WORKSPACE_ID__fe3d55d0",
@@ -330,8 +384,9 @@
       "method": "POST",
       "name": "Create user",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
-      "url": "{{ _.base_url }}/user"
+      "parentId": "fld___WORKSPACE_ID__12dea96f",
+      "url": "{{ _.base_url }}/user",
+      "description": "This can only be done by the logged in user."
     },
     {
       "_id": "req___WORKSPACE_ID__4cb83333",
@@ -342,7 +397,7 @@
       "method": "POST",
       "name": "Creates list of users with given input array",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__12dea96f",
       "url": "{{ _.base_url }}/user/createWithArray"
     },
     {
@@ -354,7 +409,7 @@
       "method": "POST",
       "name": "Creates list of users with given input array",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__12dea96f",
       "url": "{{ _.base_url }}/user/createWithList"
     },
     {
@@ -377,7 +432,7 @@
           "value": "string"
         }
       ],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__12dea96f",
       "url": "{{ _.base_url }}/user/login"
     },
     {
@@ -389,7 +444,7 @@
       "method": "GET",
       "name": "Logs out current logged in user session",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__12dea96f",
       "url": "{{ _.base_url }}/user/logout"
     },
     {
@@ -401,7 +456,7 @@
       "method": "GET",
       "name": "Get user by user name",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
+      "parentId": "fld___WORKSPACE_ID__12dea96f",
       "url": "{{ _.base_url }}/user/{{ _.username }}"
     },
     {
@@ -413,8 +468,9 @@
       "method": "PUT",
       "name": "Updated user",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
-      "url": "{{ _.base_url }}/user/{{ _.username }}"
+      "parentId": "fld___WORKSPACE_ID__12dea96f",
+      "url": "{{ _.base_url }}/user/{{ _.username }}",
+      "description": "This can only be done by the logged in user."
     },
     {
       "_id": "req___WORKSPACE_ID__38e8e88f",
@@ -425,8 +481,9 @@
       "method": "DELETE",
       "name": "Delete user",
       "parameters": [],
-      "parentId": "__WORKSPACE_ID__",
-      "url": "{{ _.base_url }}/user/{{ _.username }}"
+      "parentId": "fld___WORKSPACE_ID__12dea96f",
+      "url": "{{ _.base_url }}/user/{{ _.username }}",
+      "description": "This can only be done by the logged in user."
     }
   ]
 }
