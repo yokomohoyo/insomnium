@@ -34,4 +34,13 @@ describe('jsonPrettify()', () => {
   ])('keeps %j as it was', (input, output) => {
     expect(jsonPrettify(input, '  ')).toBe(output);
   });
+
+  // a string's escapes that it can't do without
+  it.each(['{"a":"x\\u000ay"}', '{"a":"\\u005c"}', '{"a":"C:\\u005cnew","b":1}', '{"a":"\\u0000\\u0022"}', '{"a":"\\ud83d"}', '{"a":"\\ud83d\\ude00 \\u00e9"}'])('leaves %s the same JSON', input => {
+    expect(JSON.parse(jsonPrettify(input, '  '))).toEqual(JSON.parse(input));
+  });
+
+  it('shows the characters that can be shown', () => {
+    expect(jsonPrettify('"\\ud83d\\ude00 \\u00e9 \\u000a"')).toBe('"😀 é \\n"');
+  });
 });

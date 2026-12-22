@@ -195,7 +195,8 @@ const convertUnicode = (originalStr: string) => {
   let lastI = 0;
 
   // Matches \u#### but not \\u####
-  const unicodeRegex = /\\u[0-9a-fA-F]{4}/g;
+  // (a character past the first 65,536 is a pair of them)
+  const unicodeRegex = /\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}/g;
 
   let convertedStr = '';
   while ((m = unicodeRegex.exec(originalStr))) {
@@ -205,12 +206,11 @@ const convertUnicode = (originalStr: string) => {
     }
 
     try {
-      cStr = m[0].slice(2); // Trim off start
-      c = String.fromCharCode(parseInt(cStr, 16));
-      if (c === '"') {
-        // Escape it if it's double quotes
-        c = `\\${c}`;
-      }
+      cStr = m[0].replace(/\\u/g, ''); // Trim off start
+      c = String.fromCharCode(...cStr.match(/.{4}/g)!.map(code => parseInt(code, 16)));
+      // what a JSON string can't hold as it is (a quote, a backslash, a control
+      // character, half a pair) stays escaped
+      c = JSON.stringify(c).slice(1, -1);
 
       // + 1 to account for first matched (non-backslash) character
       convertedStr += originalStr.slice(lastI, m.index) + c;

@@ -1,6 +1,6 @@
 // From https://github.com/bloomrpc/bloomrpc-mock/blob/master/src/automock.ts
 // TODO simplify this and rename to generate example payload
-import { Enum, type Field, MapField, type Message, type OneOf, type Service, Type } from 'protobufjs';
+import { Enum, type Field, MapField, type Message, type Service, Type } from 'protobufjs';
 import { v4 } from 'uuid';
 
 interface MethodPayload {
@@ -72,7 +72,7 @@ function mockTypeFields(type: Type, stackDepth: StackDepth): object {
   if (!type.fieldsArray) {
     return fieldsData;
   }
-  return type.fieldsArray.reduce((data, field) => {
+  return fieldsOf(type).reduce((data, field) => {
     const resolvedField = field.resolve();
 
     if (resolvedField.parent !== resolvedField.resolvedType) {
@@ -87,6 +87,10 @@ function mockTypeFields(type: Type, stackDepth: StackDepth): object {
   }, fieldsData);
 }
 
+// The fields to fill in: of a oneof (and every proto3 optional is one of its
+// own), only the first, as a message holds one
+const fieldsOf = (type: Type) => type.fieldsArray.filter(field => !field.partOf || field.partOf.fieldsArray[0] === field);
+
 /**
  * Mock enum
  */
@@ -96,11 +100,14 @@ function mockEnum(enumType: Enum): number {
   return enumType.values[enumKey];
 }
 
+// only a message can go round: many messages can each have a field of one name
+const nests = (field: Field) => field instanceof MapField || isProtoType(field.resolvedType);
+
 /**
  * Mock a field
  */
 function mockField(field: Field, stackDepth: StackDepth): any {
-  if (stackDepth.incrementAndCheckIfOverMax(`$field.${field.name}`)) {
+  if (nests(field) && stackDepth.incrementAndCheckIfOverMax(`$field.${field.name}`)) {
     return {};
   }
 
@@ -137,11 +144,7 @@ function mockMapField(field: MapField, stackDepth: StackDepth): any {
     const resolvedType = field.resolvedType;
 
     if (resolvedType instanceof Type) {
-      if (resolvedType.oneofs) {
-        mockPropertyValue = pickOneOf(resolvedType.oneofsArray, stackDepth);
-      } else {
-        mockPropertyValue = mockTypeFields(resolvedType, stackDepth);
-      }
+      mockPropertyValue = mockTypeFields(resolvedType, stackDepth);
     } else if (resolvedType instanceof Enum) {
       mockPropertyValue = mockEnum(resolvedType);
     } else if (resolvedType === null) {
@@ -163,13 +166,6 @@ function isProtoType(resolvedType: Enum | Type | null): resolvedType is Type {
   return resolvedType instanceof Type || (
     fieldsArray in resolvedType && Array.isArray(resolvedType[fieldsArray])
   );
-}
-
-function pickOneOf(oneofs: OneOf[], stackDepth: StackDepth) {
-  return oneofs.reduce((fields: {[key: string]: any}, oneOf) => {
-    fields[oneOf.name] = mockField(oneOf.fieldsArray[0], stackDepth);
-    return fields;
-  }, {});
 }
 
 function mockScalar(type: string, fieldName: string): any {
@@ -266,7 +262,7 @@ function templateTypeFields(type: Type, stackDepth: StackDepth): object {
   if (!type.fieldsArray) {
     return fieldsData;
   }
-  return type.fieldsArray.reduce((data, field) => {
+  return fieldsOf(type).reduce((data, field) => {
     const resolvedField = field.resolve();
     if (resolvedField.repeated) {
       data[resolvedField.name] = [];
@@ -280,7 +276,7 @@ function templateTypeFields(type: Type, stackDepth: StackDepth): object {
 }
 
 function templateField(field: Field, stackDepth: StackDepth): any {
-  if (stackDepth.incrementAndCheckIfOverMax(`$field.${field.name}`)) {
+  if (nests(field) && stackDepth.incrementAndCheckIfOverMax(`$field.${field.name}`)) {
     return {};
   }
   if (field instanceof MapField) {
@@ -290,23 +286,9 @@ function templateField(field: Field, stackDepth: StackDepth): any {
     return mockEnum(field.resolvedType);
   }
   if (isProtoType(field.resolvedType)) {
-    if (field.resolvedType.oneofs) {
-      return pickTemplateOneOf(field.resolvedType.oneofsArray, stackDepth);
-    }
     return templateTypeFields(field.resolvedType, stackDepth);
   }
   return templateScalar(field.type);
-}
-
-// JSON can't express "pick one of N" - emit the first option per oneof group.
-function pickTemplateOneOf(oneofs: OneOf[], stackDepth: StackDepth): { [key: string]: any } {
-  return oneofs.reduce((fields: { [key: string]: any }, oneOf) => {
-    const firstField = oneOf.fieldsArray[0];
-    if (firstField) {
-      fields[firstField.name] = templateField(firstField, stackDepth);
-    }
-    return fields;
-  }, {});
 }
 
 function templateScalar(type: string): any {

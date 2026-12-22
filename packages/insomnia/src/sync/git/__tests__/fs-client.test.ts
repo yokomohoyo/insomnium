@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 
 import { fsClient } from '../fs-client';
 
@@ -43,6 +43,26 @@ describe('fsClient', () => {
     if (process.platform !== 'win32') {
       expect(fs.statSync(path.join(base, 'config')).mode & 0o777).toBe(0o600);
       expect(fs.statSync(path.join(base, 'run.sh')).mode & 0o777).toBe(0o700);
+    }
+  });
+
+  // Windows refuses a rename over a file that's open
+  it('waits for a file that is being read, rather than write over it in place', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-client-'));
+    const { promises: client } = fsClient(base);
+    await client.writeFile('index', 'old');
+    const reader = await fs.promises.open(path.join(base, 'index'), 'r');
+    const inPlace = jest.spyOn(fs.promises, 'writeFile');
+    try {
+      const writing = client.writeFile('index', 'new');
+      await new Promise(resolve => setTimeout(resolve, 60));
+      expect((await reader.readFile()).toString()).toBe('old');
+      await reader.close();
+      await writing;
+      expect(await client.readFile('index', 'utf8')).toBe('new');
+      expect(inPlace.mock.calls.map(([file]) => file)).not.toContain(path.join(base, 'index'));
+    } finally {
+      inPlace.mockRestore();
     }
   });
 });

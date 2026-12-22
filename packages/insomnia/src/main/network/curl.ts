@@ -10,7 +10,7 @@ import { metadataGuarded } from '../../network/metadata-hosts';
 import { urlMatchesCertHost } from '../../network/url-matches-cert-host';
 import { setDefaultProtocol } from '../../utils/url/protocol';
 import { getCaBundle } from './ca-bundle';
-import { ConnectionLogs, findEvents, findEventsSince, saveErrorResponse, saveResponse, storeSetCookies } from './connection-log';
+import { ConnectionLogs, findEvents, findEventsSince, headerList, saveErrorResponse, saveResponse, storeSetCookies } from './connection-log';
 import { buildEventStreamCurlRequest, type EventStreamConnection } from './event-stream-request';
 import { createConfiguredCurlInstance, setCurlMethod } from './libcurl-promise';
 import { proxyFor } from './proxy';
@@ -70,7 +70,7 @@ const parseHeadersAndBuildTimeline = (url: string, headersWithStatus: HeaderInfo
   const statusMessage = result?.reason || '';
   const statusCode = result?.code || 0;
   const httpVersion = result?.version;
-  const responseHeaders = Object.entries(headers).map(([name, value]) => ({ name, value: value?.toString() || '' }));
+  const responseHeaders = headerList(headers);
   const timeline = [
     { value: `Preparing request to ${url}`, name: 'Text', timestamp: Date.now() },
   ];

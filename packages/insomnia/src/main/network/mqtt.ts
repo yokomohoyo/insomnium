@@ -87,7 +87,18 @@ type MqttPacket =
   | { type: 'suback'; packetId: number; granted: number[] }
   | { type: 'unsuback'; packetId: number }
   | { type: 'pingresp' }
-  | { type: 'other'; code: number };
+  | { type: 'other'; code: number }
+  // not a packet as MQTT writes them: nothing after it can be read
+  | { type: 'malformed'; code: number };
+
+// the bytes a packet of its type has at least
+const shortestBody = (type: number, header: number, body: Buffer) => {
+  if (type === 3) {
+    // a topic, and a packet ID above QoS 0
+    return 2 + (body.length >= 2 ? body.readUInt16BE(0) : 0) + ((header >> 1) & 3 ? 2 : 0);
+  }
+  return [2, 4, 9, 11].includes(type) ? 2 : 0;
+};
 
 // The whole packets at the start of what's been received, and what's left of
 // a packet still arriving
@@ -108,12 +119,19 @@ export function readPackets(buffer: Buffer): { packets: MqttPacket[]; rest: Buff
         break;
       }
     }
+    const header = buffer[offset];
+    // a length is at most four bytes
+    if (!complete && index - offset > 4) {
+      return { packets: [...packets, { type: 'malformed', code: header >> 4 }], rest: Buffer.alloc(0) };
+    }
     if (!complete || index + length > buffer.length) {
       break;
     }
-    const header = buffer[offset];
     const body = buffer.subarray(index, index + length);
     const type = header >> 4;
+    if (body.length < shortestBody(type, header, body)) {
+      return { packets: [...packets, { type: 'malformed', code: type }], rest: Buffer.alloc(0) };
+    }
     if (type === 2) {
       packets.push({ type: 'connack', sessionPresent: (body[0] & 1) === 1, returnCode: body[1] });
     } else if (type === 3) {
@@ -166,6 +184,8 @@ export function describePacket(packet: MqttPacket): string {
       return `UNSUBACK ${packet.packetId}`;
     case 'pingresp':
       return 'PINGRESP';
+    case 'malformed':
+      return `Malformed MQTT packet, type ${packet.code}`;
     default:
       return `MQTT packet type ${packet.code}`;
   }
@@ -203,13 +223,16 @@ export class MqttSession {
   }
 
   // what came in; returns why to close, when the broker refused the connection
+  // or what it sent isn't MQTT
   receive(data: Buffer): string | undefined {
     const { packets, rest } = readPackets(Buffer.concat([this.pending, data]));
     this.pending = rest;
     let refusal: string | undefined;
     for (const received of packets) {
       this.log(describePacket(received), 'INCOMING');
-      if (received.type === 'connack') {
+      if (received.type === 'malformed') {
+        refusal = describePacket(received);
+      } else if (received.type === 'connack') {
         if (received.returnCode !== 0) {
           refusal = describePacket(received);
           continue;
@@ -219,6 +242,7 @@ export class MqttSession {
           this.log(`SUBSCRIBE ${this.options.subscriptions.map(({ topic, qos }) => `${topic} (QoS ${qos})`).join(', ')}`, 'OUTGOING');
         }
         if (this.options.keepalive > 0) {
+          clearInterval(this.ping);
           this.ping = setInterval(() => this.send(pingreqPacket()), this.options.keepalive * 1000);
         }
       } else if (received.type === 'publish' && received.qos === 1 && received.packetId !== undefined) {

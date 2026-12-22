@@ -2,6 +2,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
+import { renameWithRetry } from '../../common/rename-with-retry';
+
 type FSWraps =
   | typeof fs.promises.readFile
   | typeof fs.promises.writeFile
@@ -19,6 +21,9 @@ type FSWraps =
 // work tree) never sees it
 const WRITES_DIR = '.insomnium-writes';
 
+// a read that's under way is over well before this
+const RENAME_RETRY_MS = 1_000;
+
 // isomorphic-git rewrites HEAD, refs and the index in place, and a plain write
 // empties the file first: a read meanwhile (the branch shown, the status) finds
 // no HEAD. Written aside and renamed over it, a file is either old or new.
@@ -31,10 +36,10 @@ const atomicWriter = (writesDir: string) => async (filePath: string, ...args: an
   // executable keeps its bit, which is all git records of a file's mode
   await fs.promises.writeFile(temp, data, { ...rest, flag: 'wx', mode: (mode ?? 0) & 0o100 ? 0o700 : 0o600 });
   try {
-    await fs.promises.rename(temp, filePath);
+    await renameWithRetry(temp, filePath, RENAME_RETRY_MS);
   } catch {
     await fs.promises.unlink(temp).catch(() => {});
-    // a rename refused (Windows, the file held open) still gets the write
+    // a rename still refused (Windows, the file held open) gets the write anyway
     // @ts-expect-error -- TSCONVERSION
     await fs.promises.writeFile(filePath, ...args);
   }
