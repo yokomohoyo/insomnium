@@ -34,8 +34,19 @@ const HTTPS_PROTO_RE = /^https:\/\/.+\.proto$/i;
 
 type ProtoSourceKind = 'github-blob' | 'github-tree' | 'github-raw' | 'bsr' | 'https-raw';
 
+// github.com/... as it's often written, without its scheme
+const withScheme = (input: string) => input.trim().replace(/^(?=(?:raw\.githubusercontent|github)\.com\/)/i, 'https://');
+
+const decoded = (text: string) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
+
 export function classifyProtoUrl(input: string): { kind: ProtoSourceKind } | null {
-  const url = input.trim();
+  const url = withScheme(input);
   if (GITHUB_BLOB_RE.test(url)) return { kind: 'github-blob' };
   if (GITHUB_TREE_RE.test(url)) return { kind: 'github-tree' };
   if (RAW_GITHUB_RE.test(url)) return { kind: 'github-raw' };
@@ -45,7 +56,7 @@ export function classifyProtoUrl(input: string): { kind: ProtoSourceKind } | nul
 }
 
 export async function fetchProto(url: string, tokens: ProtoFetchTokens = {}): Promise<FetchedProto> {
-  const input = url.trim();
+  const input = withScheme(url);
   const kind = classifyProtoUrl(input);
   if (!kind) {
     throw new Error(
@@ -101,7 +112,10 @@ interface GhContentEntry {
 async function fetchGithubTree(url: string, tokens: ProtoFetchTokens): Promise<FetchedProto> {
   const m = url.match(GITHUB_TREE_RE);
   if (!m) throw new Error(`Not a GitHub tree URL: ${url}`);
-  const [, owner, repo, ref, subPath = ''] = m;
+  const [, owner, repo] = m;
+  // from the address bar, so encoded, and maybe with a slash at its end
+  const ref = decoded(m[3]);
+  const subPath = decoded(m[4] || '').replace(/\/+$/, '');
   const rootName = subPath ? subPath.split('/').pop()! : repo;
 
   const headers = githubHeaders(tokens);
@@ -122,7 +136,7 @@ async function walkGithubDir(
   out: FetchedProtoFile[],
   headers: Record<string, string>,
 ): Promise<void> {
-  const api = `https://api.github.com/repos/${owner}/${repo}/contents/${encodeURI(apiPath)}?ref=${encodeURIComponent(ref)}`;
+  const api = `https://api.github.com/repos/${owner}/${repo}/contents/${apiPath.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`;
   const entries = await fetchJson<GhContentEntry[]>(api, { headers });
   for (const entry of entries) {
     if (entry.type === 'dir') {

@@ -13,6 +13,7 @@ import {
   AUTH_OAUTH_2,
 } from '../common/constants';
 import type { RenderedRequest } from '../common/render';
+import { parseRequestBody } from '../main/network/request-body';
 import {
   type AuthTypeOAuth2,
   getAuthStrategies,
@@ -148,7 +149,8 @@ async function resolveAuthStrategy(
         method,
         url,
         headers: (renderedRequest.headers || []).filter(header => header.name && !header.disabled),
-        body: body?.text,
+        // as it's sent: a form is in its params
+        body: body ? parseRequestBody({ body, method }) : undefined,
       }),
     };
   }

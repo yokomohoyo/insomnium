@@ -45,6 +45,7 @@ export async function renderWebSocketConnection(request: WebSocketRequest, envir
     headers: request.headers,
     authentication: request.authentication,
     parameters: request.parameters.filter(parameter => !parameter.disabled),
+    segmentParams: request.segmentParams,
     workspaceCookieJar,
     graphqlSubscription: request.graphqlSubscription,
     socketIo: request.socketIo,

@@ -101,3 +101,12 @@ describe('readLlmStream()', () => {
     expect(failed).toMatchObject({ text: 'Par', error: 'overloaded' });
   });
 });
+
+it('reads a line whose \r\n was cut in two', () => {
+  const text = 'event: price\r\ndata: a\r\ndata: b\r\n\r\ndata: c\r\n\r\n';
+  const whole = parseServerSentEvents([{ data: text, timestamp: 1 }]).map(({ event, data }) => ({ event, data }));
+  expect(whole).toEqual([{ event: 'price', data: 'a\nb' }, { event: 'message', data: 'c' }]);
+  for (let cut = 1; cut < text.length; cut++) {
+    expect(parseServerSentEvents(chunked(text, cut)).map(({ event, data }) => ({ event, data }))).toEqual(whole);
+  }
+});

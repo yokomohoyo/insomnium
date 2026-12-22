@@ -8,7 +8,7 @@ import {
   patchAuthStrategy,
   removeAuthStrategy,
 } from '../../../models/request';
-import { compact, fail, json, notFound, redactSecrets } from './util';
+import { compact, fail, json, notFound, redactSecrets, restoreRedacted } from './util';
 
 export function registerAuthTools(server: McpServer) {
   server.tool(
@@ -40,7 +40,14 @@ export function registerAuthTools(server: McpServer) {
       if (typeof strategy.type !== 'string' || !strategy.type) {
         return fail('strategy must have a string `type` field (e.g. bearer, basic, gcp-id-token)');
       }
-      const next = addAuthStrategy((req as any).authentication, strategy as any);
+      let added;
+      try {
+        // (a new one has nothing stored for a masked value to stand for)
+        added = restoreRedacted(strategy, undefined);
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+      const next = addAuthStrategy((req as any).authentication, added as any);
       await requestOperations.update(req as any, { authentication: next });
       return compact({ ok: true, strategies: next.length });
     },
@@ -63,7 +70,14 @@ export function registerAuthTools(server: McpServer) {
       if (index >= existing.length) {
         return fail(`index ${index} out of range (request has ${existing.length} strategies)`);
       }
-      const next = patchAuthStrategy((req as any).authentication, index, patch);
+      let restored;
+      try {
+        // (another type's secrets aren't this one's)
+        restored = restoreRedacted(patch, patch.type === undefined || patch.type === existing[index].type ? existing[index] : undefined);
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+      const next = patchAuthStrategy((req as any).authentication, index, restored);
       await requestOperations.update(req as any, { authentication: next });
       return compact({ ok: true, index });
     },

@@ -74,3 +74,10 @@ describe('comparing a run with a baseline', () => {
     expect(() => parseBaseline('{"byRequest":[{"name":"x"}]}')).toThrow('byRequest');
   });
 });
+
+it('compares requests of one name each with its own row, by method', () => {
+  const row = (requestId: string, method: string, p95: number) => ({ ...stats(requestId, 'Users', p95, p95), method });
+  const baseline = { byRequest: [row('old_1', 'GET', 500), row('old_2', 'POST', 20)] };
+  const comparison = compareRuns([row('new_2', 'POST', 20), row('new_1', 'GET', 500)], baseline);
+  expect(comparison).toMatchObject({ slower: 0, missing: [], requests: [{ before: { p95: 20 } }, { before: { p95: 500 } }] });
+});

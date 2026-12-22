@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import electron from 'electron';
 
 import { globalBeforeEach } from '../../../../__jest__/before-each';
+import { jarFromCookies } from '../../../../common/cookies';
 import * as models from '../../../../models';
 import { registerCookieTools } from '../cookies';
 
@@ -59,5 +60,18 @@ describe('the cookie tools', () => {
     expect(await jar()).toEqual([]);
 
     expect(await call('clear_cookies', { workspaceId: 'wrk_nope' })).toEqual({ body: { error: 'workspace not found' }, isError: true });
+  });
+});
+
+describe('a domain with a dot before it, or capitals', () => {
+  beforeEach(globalBeforeEach);
+
+  it('is the domain itself', async () => {
+    const workspaceId = (await models.workspace.create({ name: 'Shop' }))._id;
+    await call('set_cookie', cookie({ workspaceId, domain: '.Example.com', name: 'a', value: '1' }));
+    expect((await call('set_cookie', cookie({ workspaceId, domain: 'example.com', name: 'a', value: '2' }))).body).toMatchObject({ updated: true });
+    const { cookies } = await models.cookieJar.getOrCreateForParentId(workspaceId);
+    expect(jarFromCookies(cookies).getCookieStringSync('https://www.example.com/')).toBe('a=2');
+    expect((await call('delete_cookie', { workspaceId, domain: '.example.com', name: 'a' })).body).toMatchObject({ ok: true });
   });
 });

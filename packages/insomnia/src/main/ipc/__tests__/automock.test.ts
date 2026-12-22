@@ -236,3 +236,24 @@ describe('generateRequestTemplate', () => {
     expect(generateRequestTemplate(s, 'M')).toStrictEqual(Object.fromEntries(names.map(name => [name.toLowerCase(), { name: '' }])));
   });
 });
+
+describe('a type that many fields have', () => {
+  const service = (proto: string) => {
+    const { root } = parse(`syntax = "proto3"; ${proto}`);
+    root.resolveAll();
+    return root.lookupService('S');
+  };
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+
+  it('is filled in for each', () => {
+    const s = service(`message Money { string currency = 1; } message Req { ${names.map((name, index) => `Money ${name} = ${index + 1};`).join(' ')} } service S { rpc M (Req) returns (Req); }`);
+    expect(generateRequestTemplate(s, 'M')).toEqual(Object.fromEntries(names.map(name => [name, { currency: '' }])));
+    expect(mockRequestMethods(s).M().plain).toEqual(Object.fromEntries(names.map(name => [name, { currency: 'Hello' }])));
+  });
+
+  it('stops where messages multiply', () => {
+    const levels = Array.from({ length: 8 }, (_, level) => `message L${level} { ${names.map((name, index) => `${level < 7 ? `L${level + 1}` : 'string'} ${name} = ${index + 1};`).join(' ')} }`);
+    const s = service(`${levels.join(' ')} service S { rpc M (L0) returns (L0); }`);
+    expect(JSON.stringify(generateRequestTemplate(s, 'M')).length).toBeLessThan(100_000);
+  });
+});

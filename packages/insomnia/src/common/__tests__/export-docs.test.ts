@@ -201,3 +201,51 @@ describe('docsFromExport', () => {
     expect(docsFromExport([workspace, spec, request], 'Export', 'html')).toContain('<title>Pet Store 2.1.0</title>');
   });
 });
+
+describe('what specs have in odd places', () => {
+  const spec = (operation: object, schemas: object = {}, rest: object = {}) =>
+    ({ openapi: '3.0.0', info: { title: 'T' }, paths: { '/a': { get: operation } }, components: { schemas }, ...rest }) as any;
+  const first = (doc: any) => docsModel(doc).sections[0].operations[0];
+  const response = (media: object) => ({ responses: { 200: { description: 'ok', content: { 'application/json': media } } } });
+
+  it('makes a short example of a schema that refers to itself many times', () => {
+    const properties = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`p${index}`, { $ref: '#/components/schemas/N' }]));
+    const { contents } = first(spec(response({ schema: { $ref: '#/components/schemas/N' } }), { N: { type: 'object', properties } })).responses[0];
+    expect(JSON.parse(contents[0].example!)).toEqual(Object.fromEntries(Object.keys(properties).map(name => [name, {}])));
+  });
+
+  it('shows a JSON example given as text as the JSON it is', () => {
+    const example = (media: object) => first(spec(response(media))).responses[0].contents[0].example;
+    expect(example({ example: '{"a":1}' })).toBe('{\n  "a": 1\n}');
+    expect(example({ example: '{"a": {{ n }} }' })).toBe('{"a": {{ n }} }');
+    expect(example({ example: '{"a":1}', schema: { type: 'string' } })).toBe('"{\\"a\\":1}"');
+    expect(example({ example: 'hello' })).toBe('"hello"');
+  });
+
+  it("has a parameter's example and type, wherever they are", () => {
+    const { parameters } = first(spec({
+      responses: {},
+      parameters: [
+        { name: 'a', in: 'query', example: { x: 1 }, schema: { type: 'object' } },
+        { name: 'b', in: 'query', content: { 'application/json': { schema: { type: 'integer' }, example: 0 } } },
+        { name: 'c', in: 'query', schema: { type: 'string' }, examples: { one: { value: 'x' } } },
+        { name: 'd', in: 'query', schema: { type: 'array', items: { type: 'string' } }, example: ['x', 'y'] },
+      ],
+    }));
+    expect(parameters.map(({ type, example }) => [type, example])).toEqual([['object', '{"x":1}'], ['integer', '0'], ['string', 'x'], ['array of string', 'x,y']]);
+  });
+
+  it('gives a tag named Schemas a link of its own', () => {
+    const html = toHtmlDocs(spec({ tags: ['Schemas'], responses: {} }, { A: { type: 'string' } }));
+    expect(html.match(/id="schemas"/g)).toHaveLength(1);
+    expect(html).toContain('<h2 id="schemas-2">Schemas</h2>');
+  });
+
+  it('escapes link titles and image text once, and always', () => {
+    const html = toHtmlDocs(spec({ responses: {} }, {}, { info: { title: 'T', description: '[x](https://a.com "Q & A") ![A & "B" <i>](https://a.com/i.png \'t" onload="alert(1)\')' } }));
+    expect(html).toContain('title="Q &amp; A"');
+    expect(html).toContain('alt="A &amp; &quot;B&quot; &lt;i&gt;"');
+    expect(html).toContain('title="t&quot; onload=&quot;alert(1)"');
+    expect(html).not.toContain('&amp;amp;');
+  });
+});

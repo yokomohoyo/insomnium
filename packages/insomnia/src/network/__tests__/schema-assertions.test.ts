@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import { evaluateAssertions, type RequestAssertion } from '../assertions';
-import { findSpecOperation, schemaErrors } from '../schema-check';
+import { findSpecOperation, schemaErrors, specSchemaErrors } from '../schema-check';
 
 const pet = { id: 7, name: 'Tom', tag: null };
 const response = (body: unknown, extra = {}) => ({ statusCode: 200, body: JSON.stringify(body), ...extra });
@@ -109,5 +109,37 @@ describe('schema assertions', () => {
     expect(schemaErrors(nullable, { name: 'Rex' })).toEqual([]);
     expect(schemaErrors(nullable, {})).not.toEqual([]);
     expect(schemaErrors({ nullable: false, allOf: [{ type: 'object' }] }, null)).not.toEqual([]);
+  });
+});
+
+describe('an operation whose parts are elsewhere in the spec', () => {
+  const spec = `
+openapi: 3.1.0
+paths:
+  /pets/{id}:
+    get:
+      responses:
+        '200': { $ref: '#/components/responses/Pet' }
+  /shared: { $ref: '#/components/pathItems/Shared' }
+components:
+  pathItems:
+    Shared: { get: { responses: { '200': { $ref: '#/components/responses/Pet' } } } }
+  responses:
+    Pet: { content: { application/json: { schema: { $ref: '#/components/schemas/Pet' } } } }
+  schemas:
+    Pet: { type: object, required: [name] }
+`;
+
+  it('is found through its $refs', () => {
+    const schemaPointer = '#/components/responses/Pet/content/application~1json/schema';
+    expect(findSpecOperation(spec, 'GET', 'http://localhost/pets/1', 200)).toEqual({ label: 'GET /pets/{id} 200', schemaPointer });
+    expect(findSpecOperation(spec, 'GET', 'http://localhost/shared', 200)).toEqual({ label: 'GET /shared 200', schemaPointer });
+    expect(specSchemaErrors(spec, schemaPointer, { name: 'Tom' })).toEqual([]);
+    expect(specSchemaErrors(spec, schemaPointer, {})).toHaveLength(1);
+  });
+
+  it('is found for a value with a slash in it', () => {
+    expect(findSpecOperation(spec, 'GET', 'http://localhost/pets/a%2Fb', 200)).toMatchObject({ label: 'GET /pets/{id} 200' });
+    expect(findSpecOperation(spec, 'GET', 'http://localhost/pets/a/b', 200)).toMatchObject({ error: expect.stringContaining('/pets/a/b') });
   });
 });

@@ -45,3 +45,8 @@ describe('a Hoppscotch collection', () => {
       .toEqual({ type: 'apikey', key: '{{ _.k }}', value: '{{ _.v }}', addTo: 'header' });
   });
 });
+
+it('imports the rest of a HAR file that has an entry without a request', () => {
+  const entries = [{ comment: 'x' }, null, { request: { method: 'GET', url: 'https://example.com/a' } }];
+  expect(har(JSON.stringify({ log: { entries } }))).toMatchObject([{ url: 'https://example.com/a' }]);
+});

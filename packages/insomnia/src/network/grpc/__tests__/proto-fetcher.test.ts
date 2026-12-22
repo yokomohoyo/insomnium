@@ -190,3 +190,33 @@ describe('fetchProto', () => {
     ).rejects.toThrow(/404 Not Found/);
   });
 });
+
+describe('a GitHub link as people paste it', () => {
+  const urls: string[] = [];
+  const realFetch = global.fetch;
+
+  beforeEach(() => {
+    urls.length = 0;
+    global.fetch = (async (url: string) => {
+      urls.push(url);
+      return url.startsWith('https://api.github.com')
+        ? { ok: true, json: async () => [{ name: 'a.proto', path: 'a.proto', type: 'file', download_url: 'https://raw.example/a.proto' }] }
+        : { ok: true, text: async () => 'syntax = "proto3";' };
+    }) as unknown as typeof fetch;
+  });
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  it('needs no https://', async () => {
+    expect(classifyProtoUrl('github.com/foo/bar/blob/main/svc.proto')?.kind).toBe('github-blob');
+    await fetchProto('github.com/foo/bar/blob/main/svc.proto');
+    expect(urls).toEqual(['https://raw.githubusercontent.com/foo/bar/main/svc.proto']);
+    expect(classifyProtoUrl('github.com.evil.example/foo/bar/blob/main/svc.proto')).toBeNull();
+  });
+
+  it('can have a space in its folder, and a slash at its end', async () => {
+    expect((await fetchProto('https://github.com/foo/bar/tree/main/my%20protos/')).rootName).toBe('my protos');
+    expect(urls[0]).toBe('https://api.github.com/repos/foo/bar/contents/my%20protos?ref=main');
+  });
+});

@@ -37,3 +37,15 @@ describe('parseHeaderStrings', () => {
     expect(authorization).toContain('Signature=');
   });
 });
+
+it("signs the request's own X-Amz headers for AWS, and sends each once", () => {
+  const req = {
+    method: 'PUT',
+    body: {},
+    headers: [{ name: 'X-Amz-Acl', value: 'public-read' }, { name: 'X-Other', value: '1' }],
+    authentication: { type: AUTH_AWS_IAM, accessKeyId: 'a', secretAccessKey: 'b', service: 's3', region: 'us-east-1' },
+  };
+  const sent: string[] = headerStrings({ req, finalUrl: 'https://b.s3.amazonaws.com/k', requestBody: 'x' });
+  expect(sent.find(header => header.startsWith('Authorization:'))).toContain('SignedHeaders=content-length;content-type;host;x-amz-acl;x-amz-content-sha256;x-amz-date,');
+  expect(sent.filter(header => /^x-amz-acl:/i.test(header))).toEqual(['X-Amz-Acl: public-read']);
+});
