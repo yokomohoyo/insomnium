@@ -1,4 +1,6 @@
 import { describe, expect, it, jest  } from '@jest/globals';
+import { readdirSync } from 'fs';
+import { tmpdir } from 'os';
 
 import type { SendRequestCallback } from './insomnia';
 import { runTests } from './run';
@@ -61,6 +63,25 @@ describe('run', () => {
 
     expect(sendRequest).toHaveBeenCalledWith('req_123');
     expect(stats.passes).toBe(1);
+  });
+
+  it('runs one at a time, and leaves nothing behind', async () => {
+    const left = () => readdirSync(tmpdir()).filter(name => name.startsWith('insomnia-testing-'));
+    const before = new Set(left());
+    const slowly = async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      return { status: 200 };
+    };
+    const twice = exampleTestWithRequest.replace('const resp', "await insomnia.send('req_1');\n    const resp");
+    const results = await Promise.all([
+      runTests(exampleTestWithRequest, { sendRequest: slowly }),
+      runTests('not valid JavaScript', { sendRequest: slowly }).catch(() => null),
+      runTests(twice, { sendRequest: slowly }),
+    ]);
+    expect(results.map(result => result?.stats.passes)).toEqual([1, undefined, 1]);
+
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(left().filter(name => !before.has(name))).toEqual([]);
   });
 
   it('throws on invalid JavaScript', async () => {

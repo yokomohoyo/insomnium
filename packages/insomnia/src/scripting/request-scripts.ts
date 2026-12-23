@@ -157,8 +157,8 @@ interface AfterResponseResult {
   visualization?: Visualization;
 }
 
-// The after-response script's tests, and its failure as a failed one, and
-// what it set to visualize the response
+// The after-response script's tests (those before it failed, if it did),
+// its failure as a failed one, and what it set to visualize the response
 export async function runAfterResponseScript(request: Request, response: ResponsePatch, context: ScriptContext = {}): Promise<AfterResponseResult> {
   if (!hasScript(request.afterResponseScript) || response.error) {
     return { results: [], logs: [] };
@@ -170,7 +170,7 @@ export async function runAfterResponseScript(request: Request, response: Respons
     ...bodyOf(response),
     responseTime: response.elapsedTime,
   });
-  const results: AssertionResult[] = (result.output?.tests || []).map((test, index) => ({
+  const results: AssertionResult[] = ((result.output || result.partial)?.tests || []).map((test, index) => ({
     id: `script_test_${index + 1}`,
     passed: test.passed,
     message: test.passed ? test.name : `${test.name}: ${test.error}`,

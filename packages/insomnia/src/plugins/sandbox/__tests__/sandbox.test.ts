@@ -11,6 +11,7 @@ import * as requestContext from '../../context/request';
 import * as responseContext from '../../context/response';
 import { SandboxBuffer } from '../buffer';
 import { loadSandboxedPlugin, moduleOf, PluginSandboxError, SandboxedPlugin, type SandboxPort } from '../client';
+import { cloneable } from '../protocol';
 import { type Port, startRuntime } from '../runtime';
 
 // a plugin's files, as it's installed: its own code, and its node_modules
@@ -304,4 +305,11 @@ describe('the sandbox\'s Buffer', () => {
     expect(SandboxBuffer.byteLength('✓')).toBe(3);
     expect(SandboxBuffer.isBuffer(SandboxBuffer.alloc(2))).toBe(true);
   });
+});
+
+it('copies an object used twice each time, and leaves a circle out', () => {
+  const header = { name: 'A', value: '1' };
+  const circle: Record<string, unknown> = { name: 'circle' };
+  circle.self = circle;
+  expect(cloneable({ first: header, list: [header, header], circle })).toEqual({ first: header, list: [header, header], circle: { name: 'circle' } });
 });

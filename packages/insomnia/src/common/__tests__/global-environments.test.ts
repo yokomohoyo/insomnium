@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import { globalBeforeEach } from '../../__jest__/before-each';
 import * as models from '../../models';
 import { runAfterResponseScript, runPreRequestScript } from '../../scripting/request-scripts';
+import { GLOBAL_ENVIRONMENT_IMPORT_ID } from '../../utils/importers/entities';
 import { convert as convertPostmanEnvironment } from '../../utils/importers/importers/postman-env';
 import { getGlobalEnvironments, importGlobalEnvironments } from '../global-environments';
 import { importToWorkspace } from '../import';
@@ -48,6 +49,18 @@ describe('global environments', () => {
 
     expect(await getGlobalEnvironments(projectId, workspaceId)).toEqual({ base: expect.objectContaining({ _id: globalBaseId }), active: null });
     expect(await getGlobalEnvironments(elsewhere, otherWorkspace)).toEqual({ base: expect.objectContaining({ _id: otherGlobal._id }), active: null });
+  });
+
+  it("import a secret variable's value as a secret", async () => {
+    const base = (await models.environment.getById(globalBaseId))!;
+    await models.environment.update(base, { data: { ...base.data, token: '' }, secretKeys: ['token'] });
+    await models.environmentSecret.setValues(globalBaseId, { token: 'old' });
+
+    const imported = { ...models.environment.init(), _id: '__ENV_1__', type: 'Environment', parentId: GLOBAL_ENVIRONMENT_IMPORT_ID, data: { token: 'new', added: 'x' } } as any;
+    await importGlobalEnvironments(projectId, [imported]);
+
+    expect((await models.environment.getById(globalBaseId))?.data).toEqual({ team: 'everyone', token: '', region: 'eu', added: 'x' });
+    expect(await render('https://{{ token }}')).toBe('https://new');
   });
 
   it("are a script's globals: read with the rest, and kept in the global environment in use", async () => {

@@ -295,8 +295,8 @@ function mapStrings<T>(value: T, map: (text: string) => string, skip?: string): 
   return value;
 }
 
-// The editor pairs segment params with the URL's :name segments by position,
-// through an id ending in `ending<index>` (request-segment-editor.tsx)
+// A value for each of the URL's :name segments, as the editor has them
+// (request-segment-editor.tsx)
 const segmentParams = (url: string, params: KeyValue[]) => {
   if (!params.length) {
     return undefined;

@@ -125,8 +125,8 @@ export const REQUEST_DATA = Symbol.for('insomnium.plugin.request');
 export const RESPONSE_DATA = Symbol.for('insomnium.plugin.response');
 
 // a value as it can cross a MessagePort: functions and symbols dropped, a
-// repeated object once, bytes as bytes
-export function cloneable(value: unknown, seen = new WeakSet<object>()): unknown {
+// circular reference left out, bytes as bytes
+export function cloneable(value: unknown, copies = new WeakMap<object, unknown>()): unknown {
   if (value === null || typeof value !== 'object') {
     return typeof value === 'function' || typeof value === 'symbol' ? undefined : value;
   }
@@ -136,20 +136,24 @@ export function cloneable(value: unknown, seen = new WeakSet<object>()): unknown
   if (value instanceof ArrayBuffer || value instanceof Date || value instanceof RegExp) {
     return value;
   }
-  if (seen.has(value)) {
-    return undefined;
+  // the copy it already has, or none while it's still being copied (a circle)
+  if (copies.has(value)) {
+    return copies.get(value);
   }
-  seen.add(value);
+  copies.set(value, undefined);
   if (Array.isArray(value)) {
-    return value.map(item => cloneable(item, seen) ?? null);
+    const list = value.map(item => cloneable(item, copies) ?? null);
+    copies.set(value, list);
+    return list;
   }
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value)) {
-    const copy = cloneable(item, seen);
+    const copy = cloneable(item, copies);
     if (copy !== undefined) {
       out[key] = copy;
     }
   }
+  copies.set(value, out);
   return out;
 }
 

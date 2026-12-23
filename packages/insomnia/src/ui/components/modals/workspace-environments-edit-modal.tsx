@@ -6,6 +6,8 @@ import { type DraggableCollectionState, type DroppableCollectionState, Item, typ
 
 import { docsTemplateTags } from '../../../common/documentation';
 import { t } from '../../../common/i18n';
+import { sortKeysForDrop } from '../../../common/sorting';
+import * as models from '../../../models';
 import type { Environment } from '../../../models/environment';
 import { environmentPatchFrom, useSecretValues } from '../../hooks/use-secret-values';
 import { workspacePath } from '../../routes/paths';
@@ -301,14 +303,14 @@ export const WorkspaceEnvironmentsEditModal = (props: ModalProps) => {
     if (!sourceEnv || !targetEnv) {
       return;
     }
-    const dropPosition = e.target.dropPosition;
-    if (dropPosition === 'before') {
-      sourceEnv.metaSortKey = targetEnv.metaSortKey - 1;
+    const moved = sortKeysForDrop(subEnvironments, sourceEnv._id, targetEnv._id, e.target.dropPosition);
+    for (const environment of subEnvironments) {
+      const metaSortKey = moved.get(environment._id);
+      if (metaSortKey !== undefined) {
+        // (several at once at times, which a fetcher isn't for)
+        models.environment.update(environment, { metaSortKey });
+      }
     }
-    if (dropPosition === 'after') {
-      sourceEnv.metaSortKey = targetEnv.metaSortKey + 1;
-    }
-    updateEnvironment(sourceEnv._id, { metaSortKey: sourceEnv.metaSortKey });
   }
 
   return (

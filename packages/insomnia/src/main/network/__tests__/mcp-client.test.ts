@@ -93,3 +93,52 @@ describe('the MCP client', () => {
     await expect(mcpConnect({ requestId: 'mcp-req_2', transport: 'stdio', command: ' ' })).rejects.toThrow('Enter the command');
   });
 });
+
+describe('listing what a server offers', () => {
+  // a server that answers these methods, and no others
+  const serve = async (answers: Record<string, (params?: { cursor?: string }) => object>) => {
+    const paged = http.createServer(async (request, response) => {
+      let body = '';
+      for await (const chunk of request) {
+        body += chunk;
+      }
+      const { id, method, params } = body ? JSON.parse(body) : {} as any;
+      if (request.method !== 'POST' || id === undefined) {
+        response.writeHead(request.method === 'POST' ? 202 : 405).end();
+        return;
+      }
+      const reply = method === 'initialize'
+        ? { result: { protocolVersion: params.protocolVersion, capabilities: { tools: {}, prompts: {} }, serverInfo: { name: 'paged', version: '1' } } }
+        : answers[method] ? { result: answers[method](params) } : { error: { code: -32601, message: `no ${method}` } };
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, ...reply }));
+    });
+    await new Promise<void>(resolve => paged.listen(0, '127.0.0.1', resolve));
+    return {
+      url: `http://127.0.0.1:${(paged.address() as AddressInfo).port}/mcp`,
+      close: () => new Promise(resolve => {
+        paged.close(resolve);
+        paged.closeAllConnections();
+      }),
+    };
+  };
+  const tool = (name: string) => ({ name, inputSchema: { type: 'object' } });
+
+  it('reads every page, and stops when a server repeats one', async () => {
+    const paged = await serve({
+      'tools/list': params => params?.cursor ? { tools: [tool('two')] } : { tools: [tool('one')], nextCursor: 'more' },
+      'prompts/list': () => ({ prompts: [{ name: 'again' }], nextCursor: 'same' }),
+    });
+    const summary = await mcpConnect({ requestId: 'mcp-req_2', transport: 'http', url: paged.url });
+    expect(summary.tools.map(({ name }) => name)).toEqual(['one', 'two']);
+    expect(summary.prompts).toHaveLength(2);
+    await mcpDisconnect({ requestId: 'mcp-req_2' });
+    await paged.close();
+  });
+
+  it("isn't left connected when it fails", async () => {
+    const failing = await serve({ 'tools/list': () => ({ tools: [] }) });
+    await expect(mcpConnect({ requestId: 'mcp-req_3', transport: 'http', url: failing.url })).rejects.toThrow('no prompts/list');
+    expect(mcpIsConnected({ requestId: 'mcp-req_3' })).toBe(false);
+    await failing.close();
+  });
+});
