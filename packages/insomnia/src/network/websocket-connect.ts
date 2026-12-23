@@ -74,7 +74,7 @@ export async function renderWebSocketConnection(request: WebSocketRequest, envir
     throw new WebSocketSettingsError(protocol, err instanceof Error ? err.message : String(err));
   }
   return {
-    url: addSegValuesToUrl(joinUrlAndQueryString(rendered.url, buildQueryStringFromParams(rendered.parameters)), rendered.segmentParams),
+    url: addSegValuesToUrl(joinUrlAndQueryString(rendered.url, buildQueryStringFromParams(rendered.parameters)), rendered.segmentParams, rendered.settingEncodeUrl),
     headers: rendered.headers,
     authentication: rendered.authentication,
     cookieJar: rendered.workspaceCookieJar,

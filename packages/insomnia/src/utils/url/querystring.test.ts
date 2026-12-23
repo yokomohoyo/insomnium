@@ -1,9 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
+  addSegValuesToUrl,
   buildQueryParameter,
   buildQueryStringFromParams,
   deconstructQueryStringToParams,
+  extractQueryStringFromUrl,
   getJoiner,
   joinUrlAndQueryString,
   smartEncodeUrl,
@@ -158,7 +160,27 @@ describe('querystring', () => {
     });
   });
 
+  describe('addSegValuesToUrl()', () => {
+    const url = 'https://x.example/u/:id/end';
+    it.each([['7', '7'], ['a?b', 'a%3Fb'], ['a#b', 'a%23b'], ['a/b', 'a%2Fb'], ['a%2Fb', 'a%2Fb'], ['a b', 'a%20b'], ['me@x.y', 'me@x.y']])('puts %s in its segment', (value, expected) => {
+      expect(smartEncodeUrl(addSegValuesToUrl(url, [{ name: 'id', value }]))).toBe(`https://x.example/u/${expected}/end`);
+    });
+    it('leaves the value as it is when the URL is not to be encoded, and a name without one', () => {
+      expect(addSegValuesToUrl(url, [{ name: 'id', value: 'a/b?c' }], false)).toBe('https://x.example/u/a/b?c/end');
+      expect(addSegValuesToUrl(url, [{ name: 'id', value: '' }])).toBe(url);
+    });
+  });
+
   describe('smartEncodeUrl()', () => {
+    it('sends a quote in a query as it is', () => {
+      expect(smartEncodeUrl("https://x.example/?a='")).toBe("https://x.example/?a='");
+    });
+
+    it('keeps a query value encoded twice', () => {
+      const url = 'https://x.example/?a=%2520&b=%252F&next=https%3A%2F%2Fy.example%3Fq%3D1%2526';
+      expect(smartEncodeUrl(url)).toBe(url);
+    });
+
     it('does not touch normal url', () => {
       const url = smartEncodeUrl('http://google.com');
       expect(url).toBe('http://google.com/');
@@ -226,5 +248,10 @@ describe('querystring', () => {
       const url = smartEncodeUrl('https://google.com/%%?foo=%%', false);
       expect(url).toBe('https://google.com/%%?foo=%%');
     });
+  });
+
+  it('takes no query from a hash', () => {
+    expect(extractQueryStringFromUrl('https://x.example/#/page?a=1')).toBe('');
+    expect(extractQueryStringFromUrl('https://x.example/?b=2?3#/page?a=1')).toBe('b=2?3');
   });
 });

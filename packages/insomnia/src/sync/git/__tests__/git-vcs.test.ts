@@ -209,6 +209,15 @@ First commit!
     });
   });
 
+  describe('getRemoteOriginURI()', () => {
+    it("is the repository's address until it has a remote", async () => {
+      await GitVCS.init({ uri: 'https://git.example.invalid/acme/api.git', repoId: '', directory: GIT_CLONE_DIR, fs: MemClient.createClient(), http: { request: jest.fn<() => Promise<never>>().mockRejectedValue(new Error('offline')) } });
+      expect(await GitVCS.getRemoteOriginURI()).toBe('https://git.example.invalid/acme/api.git');
+      await GitVCS.addRemote('https://git.example.invalid/acme/other.git');
+      expect(await GitVCS.getRemoteOriginURI()).toBe('https://git.example.invalid/acme/other.git');
+    });
+  });
+
   describe('push()', () => {
     it('should throw an exception when push response contains errors', async () => {
       (git.push as unknown as ReturnType<typeof jest.fn>).mockReturnValue({

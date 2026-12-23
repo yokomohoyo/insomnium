@@ -77,7 +77,13 @@ interface ApiContext {
 export async function handleApi(context: ApiContext, req: http.IncomingMessage, user: User, pathname: string, search: URLSearchParams): Promise<[number, unknown]> {
   const { store, dataDir } = context;
   const method = req.method || 'GET';
-  const parts = pathname.split('/').filter(Boolean).slice(1).map(decodeURIComponent);
+  const parts = pathname.split('/').filter(Boolean).slice(1).map(part => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      throw new ApiError(400, "That address isn't encoded properly");
+    }
+  });
   const requireAdmin = () => {
     if (!user.admin) {
       throw new ApiError(403, 'Only an admin can do that');

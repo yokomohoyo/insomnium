@@ -141,6 +141,20 @@ describe('filterHeaders()', () => {
 });
 
 describe('keyedDebounce()', () => {
+  it('keeps a call made while it calls back', () => {
+    jest.useFakeTimers();
+    const heard: Record<string, string[]>[] = [];
+    const fn = keyedDebounce<string>(results => {
+      heard.push(results);
+      if (heard.length === 1) {
+        fn('again', 'x');
+      }
+    }, 100);
+    fn('first', 'a');
+    jest.runAllTimers();
+    expect(heard).toEqual([{ first: ['a'] }, { again: ['x'] }]);
+  });
+
   beforeEach(async () => {
     await globalBeforeEach();
   });

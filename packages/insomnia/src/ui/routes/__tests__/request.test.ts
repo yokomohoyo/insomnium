@@ -8,7 +8,7 @@ import type { ActionFunctionArgs } from 'react-router-dom';
 
 import { globalBeforeEach } from '../../../__jest__/before-each';
 import * as models from '../../../models';
-import { sendAction } from '../request';
+import { dispositionFilename, sendAction } from '../request';
 
 jest.mock('../../../network/network', () => ({
   fetchRequestData: jest.fn(),
@@ -78,6 +78,24 @@ describe('sendAction with Send and Download', () => {
     const target = path.join(tmpDir, 'download.bin');
     expect(response?.error).toBe(`Saved to ${target}`);
     expect(fs.readFileSync(target, 'utf8')).toBe('response body');
+  });
+
+  it('keeps the response, and saves it, when Content-Disposition does not parse', async () => {
+    network.responseTransform.mockResolvedValue({
+      ...await network.responseTransform(),
+      headers: [{ name: 'Content-Disposition', value: 'attachment; filename=my file.bin' }],
+    });
+    expect((await sendAndDownloadTo(tmpDir))?.error).toBe(`Saved to ${path.join(tmpDir, 'my file.bin')}`);
+  });
+
+  it('offers to save beside the last file saved', async () => {
+    const saved = path.join(tmpDir, 'first.bin');
+    const showSaveDialog = jest.fn<(options: { defaultPath: string }) => Promise<{ filePath: string }>>().mockResolvedValue({ filePath: saved });
+    (window as any).dialog = { showSaveDialog };
+    window.localStorage.removeItem('insomnia.sendAndDownloadLocation');
+    await sendAndDownloadTo('');
+    await sendAndDownloadTo('');
+    expect(showSaveDialog.mock.calls.map(([options]) => options.defaultPath)).toEqual(['download.bin', path.join(tmpDir, 'download.bin')]);
   });
 
   it('reports the failure when the download folder does not exist', async () => {
@@ -194,5 +212,22 @@ describe('sendAction with Send and Download', () => {
     const target = path.join(tmpDir, 'download.bin');
     expect(response?.error).toBe(`Failed to save to ${target}: the response body could not be read`);
     expect(fs.existsSync(target)).toBe(false);
+  });
+});
+
+describe('dispositionFilename()', () => {
+  it.each([
+    ['attachment; filename="a.txt"', 'a.txt'],
+    ['attachment; filename="../../etc/passwd"', 'passwd'],
+    // these don't parse
+    ['attachment; filename=my file.pdf', 'my file.pdf'],
+    ['attachment; filename=a.txt;', 'a.txt'],
+    ['filename="a b.txt"; size=3', 'a b.txt'],
+    ['attachment; filename=../../etc/my passwd', 'my passwd'],
+    ['attachment; filename=..;', ''],
+    ['attachment', ''],
+    ['', ''],
+  ])('%s', (header, name) => {
+    expect(dispositionFilename(header)).toBe(name);
   });
 });

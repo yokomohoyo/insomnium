@@ -385,7 +385,7 @@ const withAssertionResults = async (renderedRequest: Pick<RenderedRequest, '_id'
 // ARCHY NOTE: HERE IS THE ACTUAL CALL
 export const transformUrl = (url: string, params: RequestParameter[], segs: RequestSegment[], authentication: RequestAuthentication, shouldEncode: boolean) => {
   const authQueryParams = getAuthQueryParamsList(authentication);
-  const customUrl = addSegValuesToUrl(joinUrlAndQueryString(url, buildQueryStringFromParams(authQueryParams.length ? params.concat(authQueryParams) : params)), segs);
+  const customUrl = addSegValuesToUrl(joinUrlAndQueryString(url, buildQueryStringFromParams(authQueryParams.length ? params.concat(authQueryParams) : params)), segs, shouldEncode);
   const isUnixSocket = customUrl.match(/https?:\/\/unix:\//);
   if (!isUnixSocket) {
     return { finalUrl: smartEncodeUrl(customUrl, shouldEncode) };

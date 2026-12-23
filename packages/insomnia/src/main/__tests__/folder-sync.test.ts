@@ -276,4 +276,26 @@ describe('FolderSync', () => {
       expect(read('Orders/Added.yaml')).toContain('url: https://shop.example.com/added');
     });
   });
+
+  it("keeps the app's change when its file can't be written, and writes it once it can", async () => {
+    await models.request.update((await models.request.getById(requestId))!, { url: 'https://shop.example.com/new' });
+    const writeFile = fs.promises.writeFile;
+    const spy = jest.spyOn(fs.promises, 'writeFile').mockImplementation((async (file: string, ...rest: [string]) => {
+      if (String(file).endsWith('List orders.yaml')) {
+        throw new Error('EPERM: operation not permitted');
+      }
+      return writeFile(file, ...rest);
+    }) as any);
+    try {
+      await sync.reconcile();
+      await sync.reconcile();
+      expect((await models.request.getById(requestId))?.url).toBe('https://shop.example.com/new');
+      expect(sync.problems).toEqual(['Orders/List orders.yaml: EPERM: operation not permitted']);
+    } finally {
+      spy.mockRestore();
+    }
+    await sync.reconcile();
+    expect(read('Orders/List orders.yaml')).toContain('url: https://shop.example.com/new');
+    expect(sync.problems).toEqual([]);
+  });
 });

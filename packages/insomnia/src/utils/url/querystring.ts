@@ -45,14 +45,8 @@ export const extractQueryStringFromUrl = (url: string) => {
     return '';
   }
 
-  // NOTE: This only splits on first ? sign. '1=2=3' --> ['1', '2=3']
-  const things = url.split('?');
-  if (things.length === 1) {
-    return '';
-  } else {
-    const qsWithHash = things.slice(1).join('?');
-    return qsWithHash.replace(/#.*/, '');
-  }
+  // the hash first: a ? after it is the hash's own. Then only the first ? splits.
+  return url.split('#')[0].split('?').slice(1).join('?');
 };
 
 /**
@@ -107,13 +101,20 @@ export const buildQueryStringFromParams = (
   return items.join('&');
 };
 
-export const addSegValuesToUrl = (fullUrl: string, segmentParams?: RequestSegment[]) => {
+/**
+ * Put path parameters' values in place of their :names, each encoded so a / ? or #
+ * in it stays in its segment (unless the request's URL isn't to be encoded)
+ */
+export const addSegValuesToUrl = (fullUrl: string, segmentParams?: RequestSegment[], encode = true) => {
   if (!segmentParams) {
- return fullUrl;
-}
+    return fullUrl;
+  }
   return fullUrl.replace((/\:([\w_-]*?)(?=($|[^[\w_-]))/g), (match, p1) => {
     const seg = segmentParams.find(a => a.name === p1);
-    return seg?.value || match;
+    if (!seg?.value) {
+      return match;
+    }
+    return encode ? flexibleEncodeComponent(seg.value, URL_PATH_CHARACTER_WHITELIST) : seg.value;
   });
 };
 
@@ -169,6 +170,19 @@ export const deconstructQueryStringToParams = (
   return pairs;
 };
 
+// A part of a query as it's sent: decoded, then encoded again. What's still
+// %-encoded after decoding (%2520, an encoded %20) keeps its own % encoded.
+const reencodeQueryPart = (part: string) => {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(part).replace(/%(?=[0-9a-f]{2})/gi, '%25');
+  } catch {
+    // Just leave it
+    decoded = part;
+  }
+  return flexibleEncodeComponent(decoded);
+};
+
 /**
  * Automatically encode the path and querystring components
  * @param url url to encode
@@ -202,14 +216,10 @@ export const smartEncodeUrl = (url: string, encode?: boolean) => {
     // ~~~~~~~~~~~~~~ //
 
     if (parsedUrl.query) {
-      const qsParams = deconstructQueryStringToParams(parsedUrl.query);
-      const encodedQsParams = [];
-      for (const { name, value } of qsParams) {
-        encodedQsParams.push({
-          name: flexibleEncodeComponent(name),
-          value: flexibleEncodeComponent(value),
-        });
-      }
+      const encodedQsParams = parsedUrl.query.split('&').map(pair => {
+        const [name, ...values] = pair.split('=');
+        return { name: reencodeQueryPart(name), value: reencodeQueryPart(values.join('=')) };
+      });
 
       parsedUrl.query = buildQueryStringFromParams(encodedQsParams);
       parsedUrl.search = `?${parsedUrl.query}`;

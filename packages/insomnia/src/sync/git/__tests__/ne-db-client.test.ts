@@ -276,6 +276,13 @@ describe('NeDBClient', () => {
 
       expect(await readClonedDocs(fsClient)).toEqual([request, workspace]);
     });
+
+    it("names the file that doesn't parse", async () => {
+      const fsClient = MemClient.createClient();
+      await fsClient.promises.mkdir(path.join(GIT_INSOMNIA_DIR, models.request.type), { recursive: true });
+      await fsClient.promises.writeFile(path.join(GIT_INSOMNIA_DIR, models.request.type, 'req_9.yml'), '<<<<<<< HEAD\nname: a\n=======\nname: b\n>>>>>>> theirs\n');
+      await expect(readClonedDocs(fsClient)).rejects.toThrow(/^\.insomnium\/Request\/req_9\.yml in the repository can't be read: /);
+    });
   });
 
   describe('importClonedDocs()', () => {

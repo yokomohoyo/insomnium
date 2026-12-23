@@ -35,13 +35,18 @@ function hashFunction(signatureMethod: OAuth1SignatureMethod) {
   }
 
   if (signatureMethod === SIGNATURE_METHOD_PLAINTEXT) {
-    return function(baseString: string) {
-      return baseString;
+    // the signature is the key itself
+    return function(_baseString: string, key: string) {
+      return key;
     };
   }
 
   throw new Error(`Invalid signature method ${signatureMethod}`);
 }
+
+// the body's hash, as the body hash extension has it: SHA-256 with HMAC-SHA256, else SHA-1
+const bodyHash = (signatureMethod: OAuth1SignatureMethod, text: string) =>
+  crypto.createHash(signatureMethod === SIGNATURE_METHOD_HMAC_SHA256 ? 'sha256' : 'sha1').update(text).digest('base64');
 
 export default async function(
   url: string,
@@ -59,13 +64,26 @@ export default async function(
     hash_function: hashFunction(authentication.signatureMethod),
     realm: authentication.realm || null,
   });
+  // What's signed besides the oauth_ values: the URL's query and a form's
+  // fields, every value of a name (RFC 5849 3.4.1.3). The query is read here, as
+  // oauth-1.0a keeps only it where a form has the same name.
+  const [address, ...query] = url.split('#')[0].split('?');
+  const isForm = body?.mimeType === CONTENT_TYPE_FORM_URLENCODED;
+  const signed: Record<string, string | string[]> = {};
+  const sign = (name: string, value: string) => {
+    signed[name] = Object.hasOwn(signed, name) ? [signed[name], value].flat() : value;
+  };
+  new URLSearchParams(query.join('?')).forEach((value, name) => sign(name, value));
+  if (isForm) {
+    // (as request-body.ts sends them)
+    (body.params || []).filter(param => !param.disabled).forEach(({ name, value }) => sign(name, value || ''));
+  }
+
+  // oauth-1.0a signs these, and puts the oauth_ ones in the header
   const requestData: OAuth1.RequestOptions = {
-    url: url,
+    url: address,
     method: method,
-    includeBodyHash: false,
-    data: {
-      // These are conditionally filled in below
-    },
+    data: signed,
   };
 
   if (authentication.callback) {
@@ -84,12 +102,9 @@ export default async function(
     requestData.data.oauth_verifier = authentication.verifier;
   }
 
-  if (authentication.includeBodyHash && body && body.mimeType === CONTENT_TYPE_FORM_URLENCODED) {
-    requestData.includeBodyHash = true;
-
-    for (const p of body.params || []) {
-      requestData.data[p.name] = p.value;
-    }
+  // a form's fields are signed instead: the extension allows it no hash
+  if (authentication.includeBodyHash && !isForm && body?.text) {
+    requestData.data.oauth_body_hash = bodyHash(authentication.signatureMethod, body.text);
   }
 
   let token: OAuth1.Token | undefined;

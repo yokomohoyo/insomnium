@@ -155,6 +155,7 @@ export class FolderSync {
   }
 
   async reconcile() {
+    this.problems = [];
     const { files, unreadable } = await readFolder(this.root);
     const changed = new Set([...files.keys()].filter(rel => files.get(rel) !== this.written.get(rel)));
     const deleted = new Set([...this.written.keys()].filter(rel => !files.has(rel) && !isUnder(rel, unreadable)));
@@ -346,6 +347,12 @@ export class FolderSync {
         written.set(rel, content);
       } catch (err) {
         this.problem(`${rel}: ${err instanceof Error ? err.message : err}`);
+        // still as the sync left it: forgotten, it'd come in as a change made
+        // in the folder, over the app's own
+        const previous = this.written.get(rel);
+        if (previous !== undefined) {
+          written.set(rel, previous);
+        }
       }
     }
     for (const [rel, content] of this.written) {

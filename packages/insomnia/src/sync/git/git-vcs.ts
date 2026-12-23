@@ -250,7 +250,8 @@ export class GitVCS {
         path: 'remote.origin.url',
       });
 
-      return remoteOriginURI;
+      // (undefined, not an error, when there's none)
+      return remoteOriginURI || this._baseOpts.uri || '';
     } catch (err) {
       // Ignore error
       return this._baseOpts.uri || '';
@@ -310,6 +311,11 @@ export class GitVCS {
   // The _ids of the workspaces a commit holds
   async workspaceIdsAt(ref: string) {
     return workspaceIdsIn(await git.listFiles({ ...this._baseOpts, ref }), this.dataDirName);
+  }
+
+  // the open repository's new sign-in, for what isn't given one (fetchRemoteBranches, checkout)
+  setCredentials(gitCredentials?: GitCredentials | null) {
+    this._baseOpts = { ...this._baseOpts, ...gitCallbacks(gitCredentials) };
   }
 
   isInitializedForRepo(id: string) {

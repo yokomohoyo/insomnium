@@ -69,6 +69,22 @@ export interface RequestLoaderData {
   examples?: ResponseExample[];
 }
 
+// A Content-Disposition header's file name, without any folders a server puts
+// in it (../../etc/passwd), or '' without one. Many servers send headers that
+// don't parse (filename=my file.pdf, or a ; at the end), so then it's looked for.
+export const dispositionFilename = (header: string) => {
+  let filename = '';
+  try {
+    filename = contentDisposition.parse(header).parameters.filename || '';
+  } catch {
+    const at = header.toLowerCase().indexOf('filename=');
+    const value = at === -1 ? '' : header.slice(at + 'filename='.length).trim();
+    filename = (value.startsWith('"') ? value.slice(1).split('"')[0] : value.split(';')[0]).trim();
+  }
+  const name = path.basename(filename);
+  return name === '.' || name === '..' ? '' : name;
+};
+
 const LAST_ACTIVE_EVERY_MS = 60_000;
 
 export const loader: LoaderFunction = async ({ params }): Promise<RequestLoaderData | WebSocketRequestLoaderData | GrpcRequestLoaderData | McpRequestLoaderData> => {
@@ -426,12 +442,8 @@ export const sendAction: ActionFunction = async ({ request, params }) => {
   const is2XXWithBodyPath = responsePatch.statusCode && responsePatch.statusCode >= 200 && responsePatch.statusCode < 300 && responsePatch.bodyPath;
   const shouldWriteToFile = shouldPromptForPathAfterResponse && is2XXWithBodyPath;
   const header = getContentDispositionHeader(responsePatch.headers || []);
-  // path.basename strips any directory components a malicious server might
-  // include in Content-Disposition's filename (e.g. "../../etc/passwd"),
-  // confining the write to the user's chosen downloadPath.
-  const name = header
-    ? path.basename(contentDisposition.parse(header.value).parameters.filename || '')
-    : `${req.name.replace(/\s/g, '-').toLowerCase()}.${responsePatch.contentType && mimeExtension(responsePatch.contentType) || 'unknown'}`;
+  const name = (header && dispositionFilename(header.value))
+    || `${req.name.replace(/\s/g, '-').toLowerCase()}.${responsePatch.contentType && mimeExtension(responsePatch.contentType) || 'unknown'}`;
   if (!shouldWriteToFile) {
     const response = await models.response.create(responsePatch, settings.maxHistoryResponses);
     await models.requestMeta.update(requestMeta, { activeResponseId: response._id });
@@ -441,12 +453,13 @@ export const sendAction: ActionFunction = async ({ request, params }) => {
   if (requestMeta.downloadPath) {
     return writeToDownloadPath(path.join(requestMeta.downloadPath, name), responsePatch, requestMeta, settings.maxHistoryResponses);
   } else {
-    const defaultPath = window.localStorage.getItem('insomnia.sendAndDownloadLocation') + '/' + name;
+    // the last file saved: the next is offered beside it
+    const last = window.localStorage.getItem('insomnia.sendAndDownloadLocation');
+    const defaultPath = last ? path.join(path.dirname(last), name) : name;
     const { filePath } = await window.dialog.showSaveDialog({
       title: 'Select Download Location',
       buttonLabel: 'Save',
-      // NOTE: An error will be thrown if defaultPath is supplied but not a String
-      ...(defaultPath ? { defaultPath } : {}),
+      defaultPath,
     });
     if (!filePath) {
       // setLoading(false);

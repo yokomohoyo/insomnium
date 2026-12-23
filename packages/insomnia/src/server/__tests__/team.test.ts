@@ -275,6 +275,10 @@ describe('the team server', () => {
       }
     });
 
+    it("refuses an address that isn't encoded properly", async () => {
+      expect((await api('GET', '/collections/%zz', basic('lee', 'lees long password'))).status).toBe(400);
+    });
+
     it('takes only JSON, so a form on another site posts nothing', async () => {
       const res = await fetch(`${base}/api/tokens`, { method: 'POST', headers: { Authorization: basic('lee', 'lees long password'), 'Content-Type': 'text/plain' }, body: '{"label":"x"}' });
       expect(res.status).toBe(415);
