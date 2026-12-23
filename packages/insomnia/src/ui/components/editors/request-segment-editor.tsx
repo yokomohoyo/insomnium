@@ -2,6 +2,7 @@ import React, { type FC, useCallback, useEffect, useMemo } from 'react';
 import { useParams, useRouteLoaderData } from 'react-router-dom';
 
 import { generateId } from '../../../common/misc';
+import { pairRows } from '../../../common/pair-rows';
 import type { RequestSegment } from '../../../models/request';
 import { useRequestSetter } from '../../hooks/use-request';
 import type { RequestLoaderData, WebSocketRequestLoaderData } from '../../routes/request';
@@ -28,13 +29,17 @@ export const RequestSegmentEditor: FC<Props> = () => {
 
   // pairs : empty with strings
   const segmentedCreatedViaUI = useMemo(() => {
-    return matches.map((a, i) => {
-      const seg = activeRequest?.segmentParams?.find?.(b => b.id?.endsWith('ending' + i));
+    // a value stays with its name as others come and go, and with its place when it's renamed
+    const saved = activeRequest?.segmentParams || [];
+    const names = matches.map(a => ({ name: a[1] }));
+    const was = pairRows<{ name: string }>(saved, names, (a, b) => a.name === b.name);
+    return names.map(({ name }, i) => {
+      const seg = saved[was[i]];
       return {
-        name: a[1],
+        name,
         value: seg?.value || '',
         disabled: seg?.disabled || false,
-        id: seg?.id || generateId('pair') + 'ending' + i,
+        id: seg?.id || generateId('pair'),
         fileName: seg?.fileName || '',
       };
     });

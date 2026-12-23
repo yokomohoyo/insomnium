@@ -1,7 +1,8 @@
-import React, { type FC, useCallback } from 'react';
+import React, { type FC, useCallback, useEffect, useRef } from 'react';
 import { useParams, useRouteLoaderData } from 'react-router-dom';
 
 import { getCommonHeaderNames, getCommonHeaderValues } from '../../../common/common-headers';
+import { bulkText, rowsFromBulkText } from '../../../common/pair-rows';
 import type { RequestHeader } from '../../../models/request';
 import { isWebSocketRequest } from '../../../models/websocket-request';
 import { useRequestSetter } from '../../hooks/use-request';
@@ -22,43 +23,15 @@ export const RequestHeadersEditor: FC<Props> = ({
   const patchRequest = useRequestSetter();
   const { requestId } = useParams() as { requestId: string };
 
-  const handleBulkUpdate = useCallback((headersString: string) => {
-    const headers: {
-      name: string;
-      value: string;
-    }[] = [];
-
-    const rows = headersString.split(/\n+/);
-    for (const row of rows) {
-      const [rawName, rawValue] = row.split(/:(.*)$/);
-      const name = (rawName || '').trim();
-      const value = (rawValue || '').trim();
-
-      if (!name && !value) {
-        continue;
-      }
-
-      headers.push({
-        name,
-        value,
-      });
-    }
-    patchRequest(requestId, { headers });
+  // by what's saved last: the loader's copy lags behind a quick edit
+  const latest = useRef(activeRequest.headers);
+  useEffect(() => {
+    latest.current = activeRequest.headers;
+  }, [activeRequest.headers]);
+  const handleBulkUpdate = useCallback((text: string) => {
+    latest.current = rowsFromBulkText(text, latest.current);
+    patchRequest(requestId, { headers: latest.current });
   }, [patchRequest, requestId]);
-
-  let headersString = '';
-  for (const header of activeRequest.headers) {
-    // Make sure it's not disabled
-    if (header.disabled) {
-      continue;
-    }
-    // Make sure it's not blank
-    if (!header.name && !header.value) {
-      continue;
-    }
-
-    headersString += `${header.name}: ${header.value}\n`;
-  }
 
   const onChangeHeaders = useCallback((headers: RequestHeader[]) => {
     patchRequest(requestId, { headers });
@@ -70,7 +43,7 @@ export const RequestHeadersEditor: FC<Props> = ({
         <CodeEditor
           id="request-headers-editor"
           onChange={handleBulkUpdate}
-          defaultValue={headersString}
+          defaultValue={bulkText(activeRequest.headers)}
           enableNunjucks
         />
       </div>

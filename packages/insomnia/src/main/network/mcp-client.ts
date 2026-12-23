@@ -52,13 +52,29 @@ const loadSdk = async () => {
 };
 type Sdk = Awaited<ReturnType<typeof loadSdk>>;
 
+// all the pages of a list, up to one a server has sent before
+const allPages = async <T>(list: (params?: { cursor: string }) => Promise<{ items: T[]; nextCursor?: string }>) => {
+  const all: T[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const { items, nextCursor } = await list(cursor ? { cursor } : undefined);
+    all.push(...items);
+    cursor = nextCursor && !seen.has(nextCursor) ? nextCursor : undefined;
+    if (cursor) {
+      seen.add(cursor);
+    }
+  } while (cursor);
+  return all;
+};
+
 const summarize = async (client: Client, transport: McpServerSummary['transport']): Promise<McpServerSummary> => {
   const capabilities = client.getServerCapabilities() || {};
   const server = client.getServerVersion();
   const [tools, prompts, resources] = await Promise.all([
-    capabilities.tools ? client.listTools().then(result => result.tools) : [],
-    capabilities.prompts ? client.listPrompts().then(result => result.prompts) : [],
-    capabilities.resources ? client.listResources().then(result => result.resources) : [],
+    capabilities.tools ? allPages(params => client.listTools(params).then(({ tools, nextCursor }) => ({ items: tools, nextCursor }))) : [],
+    capabilities.prompts ? allPages(params => client.listPrompts(params).then(({ prompts, nextCursor }) => ({ items: prompts, nextCursor }))) : [],
+    capabilities.resources ? allPages(params => client.listResources(params).then(({ resources, nextCursor }) => ({ items: resources, nextCursor }))) : [],
   ]);
   return { name: server?.name, version: server?.version, instructions: client.getInstructions(), transport, tools, prompts, resources };
 };
@@ -111,7 +127,16 @@ export async function mcpConnect(options: McpConnectOptions): Promise<McpServerS
     }
   };
   connections.set(requestId, client);
-  return summarize(client, transport);
+  try {
+    return await summarize(client, transport);
+  } catch (err) {
+    // it's said to have failed, so it isn't left connected
+    if (connections.get(requestId) === client) {
+      connections.delete(requestId);
+    }
+    await client.close().catch(() => undefined);
+    throw err;
+  }
 }
 
 // Connects the client to the server, by stdio or HTTP (streamable, or else SSE

@@ -3,6 +3,7 @@ import * as models from '../models';
 import type { Environment } from '../models/environment';
 import { isEnvironment } from '../models/environment';
 import { GLOBAL_ENVIRONMENT_IMPORT_ID } from '../utils/importers/entities';
+import { setEnvironmentData } from './environment-secrets';
 
 // A project's global environments hold variables for every collection in it:
 // a base one, whose parent is the project, and sub environments under it, of
@@ -35,7 +36,8 @@ export async function importGlobalEnvironments<T extends BaseModel>(projectId: s
   if (globals.length) {
     const base = await models.environment.getOrCreateForParentId(projectId);
     const data = globals.reduce((merged, { data }) => ({ ...merged, ...data }), base.data);
-    await models.environment.update(base, { data });
+    // (a secret variable's value goes to its secrets, not the data)
+    await setEnvironmentData(base, data);
   }
   return resources.filter(resource => !isGlobalImport(resource));
 }

@@ -88,7 +88,8 @@ const generateTestLines = (num: number, test?: Test | null) => {
 
   // Add user-defined test source
   if (test.code) {
-    lines.push(indent(num + 1, test.code));
+    // (as it is: indenting would change a string of several lines)
+    lines.push(test.code);
   }
 
   // Close the it() block

@@ -16,10 +16,13 @@ export interface SandboxResult<T> {
   output?: T;
   logs: ScriptLog[];
   error?: string;
+  // what it had done when it failed
+  partial?: T;
 }
 
 const TIMEOUT_MS = 10_000;
 const MEMORY_BYTES = 64 * 1024 * 1024;
+const PARTIAL_TIMEOUT_MS = 1000;
 const MAX_LOGS = 500;
 const MAX_LOG_LENGTH = 10_000;
 
@@ -114,6 +117,22 @@ export async function runInSandbox<T>(code: string, input: object, { timeoutMs =
     settled.finally(() => {
       done = true;
     });
+    const failed = (error: string): SandboxResult<T> => {
+      // (the script may have used up its own time)
+      runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + PARTIAL_TIMEOUT_MS));
+      const output = vm.evalCode('__output()');
+      if (output.error) {
+        output.error.dispose();
+        return { logs, error };
+      }
+      const json = vm.getString(output.value);
+      output.value.dispose();
+      try {
+        return { logs, error, partial: JSON.parse(json) as T };
+      } catch {
+        return { logs, error };
+      }
+    };
     // run the script's jobs until its promise settles; nothing it can await
     // waits on the host, so this ends unless the script is still busy at the deadline
     while (!done) {
@@ -121,18 +140,18 @@ export async function runInSandbox<T>(code: string, input: object, { timeoutMs =
       if (jobs.error) {
         const error = describeError(vm, jobs.error, timeoutMs);
         jobs.error.dispose();
-        return { logs, error };
+        return failed(error);
       }
       await new Promise(resolve => setTimeout(resolve, 0));
       if (!done && Date.now() > deadline) {
-        return { logs, error: `It ran for more than ${timeoutMs / 1000} seconds` };
+        return failed(`It ran for more than ${timeoutMs / 1000} seconds`);
       }
     }
     const result = await settled;
     if (result.error) {
       const error = describeError(vm, result.error, timeoutMs);
       result.error.dispose();
-      return { logs, error };
+      return failed(error);
     }
     result.value.dispose();
 

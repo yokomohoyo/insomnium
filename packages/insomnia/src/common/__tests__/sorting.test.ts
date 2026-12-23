@@ -21,6 +21,7 @@ import {
   ascendingNumberSort,
   descendingNumberSort,
   metaSortKeySort as modelMetaSortKeySort,
+  sortKeysForDrop,
   sortMethodMap,
 } from '../sorting';
 
@@ -1020,5 +1021,30 @@ describe('Sorting methods', () => {
     expect(descendingNumberSort(-2, 1)).toBe(1);
     expect(descendingNumberSort(2, 1)).toBe(-1);
     expect(descendingNumberSort(1, -2)).toBe(-1);
+  });
+});
+
+describe('sortKeysForDrop()', () => {
+  const list = (...keys: number[]) => keys.map((metaSortKey, index) => ({ _id: 'abcd'[index], metaSortKey }));
+  const dropped = (items: ReturnType<typeof list>, id: string, target: string, position: string) => {
+    const keys = sortKeysForDrop(items, id, target, position);
+    return items.map(item => ({ ...item, metaSortKey: keys.get(item._id) ?? item.metaSortKey })).sort((a, b) => a.metaSortKey - b.metaSortKey).map(({ _id }) => _id).join('');
+  };
+
+  it('puts an item between its new neighbours', () => {
+    expect([...sortKeysForDrop(list(1, 2, 3), 'c', 'a', 'after')]).toEqual([['c', 1.5]]);
+    expect(dropped(list(1, 2, 3), 'c', 'a', 'after')).toBe('acb');
+    expect(dropped(list(1, 2, 3), 'c', 'a', 'before')).toBe('cab');
+    expect(dropped(list(1, 2, 3), 'a', 'c', 'after')).toBe('bca');
+  });
+
+  it('makes room among equal keys', () => {
+    expect(dropped(list(5, 5, 5, 5), 'd', 'a', 'after')).toBe('adbc');
+    expect(dropped(list(5, 5, 5), 'a', 'b', 'after')).toBe('bac');
+  });
+
+  it('changes nothing for an item dropped on itself or on none', () => {
+    expect(sortKeysForDrop(list(1, 2), 'a', 'a', 'after').size).toBe(0);
+    expect(sortKeysForDrop(list(1, 2), 'a', 'z', 'after').size).toBe(0);
   });
 });

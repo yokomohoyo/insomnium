@@ -137,3 +137,24 @@ export const sortMethodMap = {
   [SORT_TYPE_ASC]: ascendingTypeSort,
   [SORT_TYPE_MANUAL]: metaSortKeySort,
 };
+
+// The sort keys to change for an item dropped before or after another, of the
+// list as it's shown: the item's alone, between its new neighbours', or
+// everyone's when those leave no room
+export function sortKeysForDrop(items: { _id: string; metaSortKey: number }[], id: string, targetId: string, position: 'before' | 'after' | string) {
+  const item = items.find(({ _id }) => _id === id);
+  const rest = items.filter(({ _id }) => _id !== id);
+  const target = rest.findIndex(({ _id }) => _id === targetId);
+  if (!item || target === -1) {
+    return new Map<string, number>();
+  }
+  const place = position === 'before' ? target : target + 1;
+  const before = rest[place - 1]?.metaSortKey;
+  const after = rest[place]?.metaSortKey;
+  const key = before === undefined ? after - 100 : after === undefined ? before + 100 : (before + after) / 2;
+  if ((before === undefined || before < key) && (after === undefined || key < after)) {
+    return new Map([[id, key]]);
+  }
+  const first = items[0].metaSortKey;
+  return new Map([...rest.slice(0, place), item, ...rest.slice(place)].map(({ _id }, index) => [_id, first + index * 100]));
+}

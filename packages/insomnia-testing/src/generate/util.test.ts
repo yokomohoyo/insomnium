@@ -27,6 +27,10 @@ describe('util', () => {
       expect(escapeJsStr('Hello World')).toBe('Hello World');
     });
 
+    it('keeps a name of several lines on one', () => {
+      expect(escapeJsStr('two\r\nlines\u2028')).toBe('two\\r\\nlines\\u2028');
+    });
+
     it('escapes something with quotes', () => {
       // eslint-disable-next-line @stylistic/quotes -- want to test both quote styles
       expect(escapeJsStr(`"Hello" 'World'`)).toBe(`"Hello" \\'World\\'`);

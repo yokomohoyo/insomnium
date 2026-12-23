@@ -41,8 +41,8 @@ interface Header {
 // Insomnia's "inherit from parent" is an auth without a type
 const hasAuth = (authentication?: UNKNOWN_OBJ) => typeof authentication?.type === 'string';
 
-// The editor pairs segment params with the URL's :name segments by position,
-// through an id ending in `ending<index>` (request-segment-editor.tsx)
+// A value for each of the URL's :name segments, as the editor has them
+// (request-segment-editor.tsx)
 const segmentParams = (url: string, pathParameters?: { name?: string; value?: string }[]) => {
   if (!pathParameters?.length) {
     return undefined;

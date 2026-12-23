@@ -120,3 +120,10 @@ describe('folderDocs()', () => {
     expect(folderDocs(new Map([['a.yaml', 'type: Request']]), () => 'x').problems).toEqual([expect.stringContaining('insomnium.yaml')]);
   });
 });
+
+it('cuts a long name where it can be a file name', () => {
+  const pathFor = (name: string) => [...collectionFiles([docs[0], { _id: 'req_9', type: 'Request', parentId: 'wrk_1', name }]).keys()].find(file => file !== 'insomnium.yaml');
+  expect(pathFor(`${'a'.repeat(79)} more`)).toBe(`${'a'.repeat(79)}.yaml`);
+  expect(pathFor(`${'a'.repeat(78)}\u{1f680} more`)).toBe(`${'a'.repeat(78)}\u{1f680}.yaml`);
+  expect(pathFor('half \ud83d')).toBe('half -.yaml');
+});

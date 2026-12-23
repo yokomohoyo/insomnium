@@ -55,6 +55,15 @@ const FORMAT_MAP: Record<Format, string> = {
   xml: 'application/xml',
 };
 
+// form-encoded text, as it is when it isn't encoded right
+const decoded = (text: string) => {
+  try {
+    return decodeURIComponent(text.replace(/\+/g, ' '));
+  } catch {
+    return text;
+  }
+};
+
 const importRequestGroupItem = (item: Item): ImportRequest => {
   const environment = item.environments?.base ?? {};
 
@@ -105,12 +114,11 @@ const importRequestItem = (parentId?: string) => ({
     const mimeType = contentTypeHeader ? contentTypeHeader.value.split(';')[0] : '';
     const params = (typeof itemBody === 'string' ? itemBody : '')
       .split('&')
+      .filter(Boolean)
       .map(param => {
-        const [name, value] = param.split('=');
-        return {
-          name: decodeURIComponent(name),
-          value: decodeURIComponent(value || ''),
-        };
+        // (only the first = is between them)
+        const [name, ...value] = param.split('=');
+        return { name: decoded(name), value: decoded(value.join('=')) };
       });
     body = {
       mimeType,

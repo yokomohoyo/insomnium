@@ -57,6 +57,20 @@ describe('FolderSync', () => {
     expect((await models.request.getById(requestId))?.url).toBe('https://shop.example.com/orders?limit=5');
   });
 
+  it('keeps a folder and a request whose long names would be cut in an emoji', async () => {
+    const long = `${'a'.repeat(79)}\u{1f680} go`;
+    await models.requestGroup.update((await models.requestGroup.getById(folderId))!, { name: long });
+    await models.request.update((await models.request.getById(requestId))!, { name: long });
+
+    await sync.reconcile();
+    await sync.reconcile();
+    await sync.reconcile();
+
+    expect((await models.requestGroup.getById(folderId))?.name).toBe(long);
+    expect((await models.request.getById(requestId))?.name).toBe(long);
+    expect(fs.existsSync(path.join(root, 'a'.repeat(79), `${'a'.repeat(79)}.yaml`))).toBe(true);
+  });
+
   it('takes in a new file, and gives it its id', async () => {
     write('Orders/Refund.yaml', 'type: Request\nname: Refund\nmethod: POST\nurl: https://shop.example.com/refunds\n');
 

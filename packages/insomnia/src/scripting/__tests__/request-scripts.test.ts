@@ -7,6 +7,7 @@ import * as models from '../../models';
 import * as networkUtils from '../../network/network';
 import { listRunnableRequests, runRequests } from '../../network/runner';
 import { runAfterResponseScript, runPreRequestScript } from '../request-scripts';
+import { runInSandbox } from '../sandbox';
 
 window.app = electron.app;
 
@@ -73,6 +74,24 @@ describe('request scripts', () => {
     const { results } = await runAfterResponseScript(request, notJson);
     expect(results).toEqual([{ id: 'script_error', passed: false, message: expect.stringMatching(/^The after-response script failed: SyntaxError: The response body is not JSON/) }]);
     expect(await runAfterResponseScript(request, { elapsedTime: 0, error: 'Could not resolve host' })).toEqual({ results: [], logs: [] });
+  });
+
+  it('keeps the tests from before an after-response script failed, or ran too long', async () => {
+    const tests = "insomnia.test('first', () => { throw new Error('no'); }); insomnia.test('second', () => {}); insomnia.environment.set('seen', 1);";
+    const response = { elapsedTime: 1, statusCode: 200, bodyPath: '', bytesContent: 0 } as any;
+    const request = await models.request.create({ parentId: workspaceId, afterResponseScript: `${tests} missing();` });
+
+    expect((await runAfterResponseScript(request, response)).results).toEqual([
+      { id: 'script_test_1', passed: false, message: 'first: no' },
+      { id: 'script_test_2', passed: true, message: 'second' },
+      { id: 'script_error', passed: false, message: expect.stringContaining('missing') },
+    ]);
+    // but not what it had set
+    expect((await models.environment.getOrCreateForParentId(workspaceId)).data).not.toHaveProperty('seen');
+
+    const slow = await runInSandbox<{ tests: object[] }>(`${tests} while (true) {}`, { request: { url: '', headers: [], parameters: [], body: {} }, environment: {}, baseEnvironment: {}, globals: {}, variables: {}, iterationData: {}, tests: [] }, { timeoutMs: 500 });
+    expect(slow.error).toBe('It ran for more than 0.5 seconds');
+    expect(slow.partial?.tests).toHaveLength(2);
   });
 
   it('keeps what the after-response script set to visualize, within limits', async () => {

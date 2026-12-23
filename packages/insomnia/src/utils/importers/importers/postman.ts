@@ -260,8 +260,8 @@ export class ImportPostman {
     }) as Parameter);
   };
 
-  // The editor pairs segment params with the URL's :name segments by position,
-  // through an id ending in `ending<index>` (request-segment-editor.tsx)
+  // A value for each of the URL's :name segments, as the editor has them
+  // (request-segment-editor.tsx)
   importPathVariables = (url: string, variables?: { key?: string | null; value?: unknown }[]) => {
     if (!variables?.length) {
       return undefined;

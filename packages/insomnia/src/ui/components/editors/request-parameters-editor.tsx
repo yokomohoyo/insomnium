@@ -1,6 +1,7 @@
-import React, { type FC, useCallback } from 'react';
+import React, { type FC, useCallback, useEffect, useRef } from 'react';
 import { useParams, useRouteLoaderData } from 'react-router-dom';
 
+import { bulkText, rowsFromBulkText } from '../../../common/pair-rows';
 import type { RequestParameter } from '../../../models/request';
 import { useRequestSetter } from '../../hooks/use-request';
 import type { RequestLoaderData, WebSocketRequestLoaderData } from '../../routes/request';
@@ -19,43 +20,15 @@ export const RequestParametersEditor: FC<Props> = ({
   const { requestId } = useParams() as { requestId: string };
   const { activeRequest } = useRouteLoaderData('request/:requestId') as RequestLoaderData | WebSocketRequestLoaderData;
   const patchRequest = useRequestSetter();
-  const handleBulkUpdate = useCallback((paramsString: string) => {
-    const parameters: {
-      name: string;
-      value: string;
-    }[] = [];
-
-    const rows = paramsString.split(/\n+/);
-    for (const row of rows) {
-      const [rawName, rawValue] = row.split(/:(.*)$/);
-      const name = (rawName || '').trim();
-      const value = (rawValue || '').trim();
-
-      if (!name && !value) {
-        continue;
-      }
-
-      parameters.push({
-        name,
-        value,
-      });
-    }
-    patchRequest(requestId, { parameters });
+  // by what's saved last: the loader's copy lags behind a quick edit
+  const latest = useRef(activeRequest.parameters);
+  useEffect(() => {
+    latest.current = activeRequest.parameters;
+  }, [activeRequest.parameters]);
+  const handleBulkUpdate = useCallback((text: string) => {
+    latest.current = rowsFromBulkText(text, latest.current);
+    patchRequest(requestId, { parameters: latest.current });
   }, [patchRequest, requestId]);
-
-  let paramsString = '';
-  for (const param of activeRequest.parameters) {
-    // Make sure it's not disabled
-    if (param.disabled) {
-      continue;
-    }
-    // Make sure it's not blank
-    if (!param.name && !param.value) {
-      continue;
-    }
-
-    paramsString += `${param.name}: ${param.value}\n`;
-  }
 
   const onChangeParameter = useCallback((parameters: RequestParameter[]) => {
     patchRequest(requestId, { parameters });
@@ -66,7 +39,7 @@ export const RequestParametersEditor: FC<Props> = ({
       <CodeEditor
         id="request-parameters-editor"
         onChange={handleBulkUpdate}
-        defaultValue={paramsString}
+        defaultValue={bulkText(activeRequest.parameters)}
         enableNunjucks
         readOnly={disabled}
       />

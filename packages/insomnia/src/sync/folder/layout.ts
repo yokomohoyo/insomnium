@@ -38,8 +38,13 @@ const LEFT_OUT = new Set(['_id', 'type', 'parentId', 'modified', 'created', 'met
 // names Windows keeps for devices, with any extension
 const RESERVED_ON_WINDOWS = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(\..*)?$/i;
 
+// (half of a surrogate pair, an emoji cut in two say, can't be written: the
+// file would have another name than the one it was given, and look deleted)
+const HALF_A_PAIR = /[\ud800-\udfff]/gu;
+
 const fileName = (name: string | undefined) => {
-  const cleaned = (name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 80);
+  const cleaned = (name || '').replace(HALF_A_PAIR, '-').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^[\s.]+/, '')
+    .slice(0, 80).replace(HALF_A_PAIR, '').replace(/[\s.]+$/, '');
   if (RESERVED_ON_WINDOWS.test(cleaned)) {
     return `${cleaned}_`;
   }
