@@ -96,6 +96,25 @@ const basePaths = (spec: Record<string, any>): string[] => {
   });
 };
 
+// What's in the spec at a path of keys, following a $ref to elsewhere in it,
+// and the keys it's really at
+const follow = (spec: Record<string, any>, keys: string[], depth = 0): { value: any; keys: string[] } => {
+  const value = keys.reduce<any>((node, key) => node && typeof node === 'object' && Object.prototype.hasOwnProperty.call(node, key) ? node[key] : undefined, spec);
+  if (typeof value?.$ref !== 'string' || !value.$ref.startsWith('#/') || depth > 8) {
+    return { value, keys };
+  }
+  let ref = value.$ref.slice(2);
+  try {
+    ref = decodeURIComponent(ref);
+  } catch {
+    // as it is
+  }
+  return follow(spec, ref.split('/').map((part: string) => part.replace(/~1/g, '/').replace(/~0/g, '~')), depth + 1);
+};
+
+// stands for a slash inside a path's value (%2F), which doesn't end the segment
+const INNER_SLASH = '\uE000';
+
 interface SpecOperation {
   // e.g. GET /pets/{id} 200
   label: string;
@@ -117,7 +136,7 @@ export const findSpecOperation = (specText: string, method: string, url: string,
   }
   let pathname: string;
   try {
-    pathname = decodeURIComponent(new URL(url).pathname);
+    pathname = new URL(url).pathname.split('/').map(segment => decodeURIComponent(segment).replace(/\//g, INNER_SLASH)).join('/');
   } catch {
     return { error: `can't read the URL ${url}` };
   }
@@ -131,7 +150,13 @@ export const findSpecOperation = (specText: string, method: string, url: string,
     const path = pathname.slice(base.length) || '/';
     for (const template of templates) {
       const matches = new RegExp(`^${escapeRegExp(template).replace(/\\{[^}]*\\}/g, '[^/]+')}/?$`).test(path);
-      const operation = matches ? spec.paths[template]?.[lowerMethod] : undefined;
+      if (!matches) {
+        continue;
+      }
+      // the path's own operation, or that of the path item it refers to
+      const own = ['paths', template];
+      const operationKeys = [...(spec.paths[template]?.[lowerMethod] ? own : follow(spec, own).keys), lowerMethod];
+      const operation = follow(spec, operationKeys).value;
       if (!operation) {
         continue;
       }
@@ -141,18 +166,19 @@ export const findSpecOperation = (specText: string, method: string, url: string,
       if (!code) {
         return { error: `the spec has no ${statusCode} response for ${method.toUpperCase()} ${template}` };
       }
+      const { value: response, keys } = follow(spec, [...operationKeys, 'responses', code]);
       if (spec.swagger) {
-        return responses[code].schema ? { label, schemaPointer: pointer('paths', template, lowerMethod, 'responses', code, 'schema') } : { error: `the spec gives no schema for ${label}` };
+        return response?.schema ? { label, schemaPointer: pointer(...keys, 'schema') } : { error: `the spec gives no schema for ${label}` };
       }
-      const content = responses[code].content || {};
+      const content = response?.content || {};
       const mediaType = Object.keys(content).find(type => /json/i.test(type));
       if (!mediaType || !content[mediaType].schema) {
         return { error: `the spec gives no JSON schema for ${label}` };
       }
-      return { label, schemaPointer: pointer('paths', template, lowerMethod, 'responses', code, 'content', mediaType, 'schema') };
+      return { label, schemaPointer: pointer(...keys, 'content', mediaType, 'schema') };
     }
   }
-  return { error: `the spec has no operation for ${method.toUpperCase()} ${pathname}` };
+  return { error: `the spec has no operation for ${method.toUpperCase()} ${pathname.replaceAll(INNER_SLASH, '%2F')}` };
 };
 
 // The ways the data doesn't match the schema the spec points at, whose

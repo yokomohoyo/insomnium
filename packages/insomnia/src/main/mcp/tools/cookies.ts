@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { v4 as uuidv4 } from 'uuid';
 import { z } from 'zod';
 
+import { canonicalCookieDomain } from '../../../common/cookies';
 import * as models from '../../../models';
 import type { Cookie } from '../../../models/cookie-jar';
 import { text } from './util';
@@ -11,7 +12,7 @@ const MAX_TIME = 2147483647000;
 
 // a cookie is the one with this domain, path and name, as a browser keys it
 const sameCookie = (cookie: Cookie, domain: string, path: string, key: string) =>
-  cookie.domain === domain && cookie.path === path && cookie.key === key;
+  canonicalCookieDomain(cookie.domain) === domain && cookie.path === path && cookie.key === key;
 
 // Changing the cookie jar, past list_cookies, as the Manage Cookies dialog does
 export function registerCookieTools(server: McpServer) {
@@ -28,7 +29,8 @@ export function registerCookieTools(server: McpServer) {
       secure: z.boolean().default(false),
       httpOnly: z.boolean().default(false),
     },
-    async ({ workspaceId, domain, name, value, path, expires, secure, httpOnly }) => {
+    async ({ workspaceId, domain: given, name, value, path, expires, secure, httpOnly }) => {
+      const domain = canonicalCookieDomain(given);
       if (!await models.workspace.getById(workspaceId)) {
         return text({ error: 'workspace not found' }, true);
       }
@@ -53,7 +55,7 @@ export function registerCookieTools(server: McpServer) {
         return text({ error: 'workspace not found' }, true);
       }
       const jar = await models.cookieJar.getOrCreateForParentId(workspaceId);
-      const matches = jar.cookies.filter(cookie => cookie.domain === domain && cookie.key === name && (path === undefined || cookie.path === path));
+      const matches = jar.cookies.filter(cookie => canonicalCookieDomain(cookie.domain) === canonicalCookieDomain(domain) && cookie.key === name && (path === undefined || cookie.path === path));
       if (!matches.length) {
         return text({ error: 'cookie not found' }, true);
       }
@@ -74,7 +76,7 @@ export function registerCookieTools(server: McpServer) {
         return text({ error: 'workspace not found' }, true);
       }
       const jar = await models.cookieJar.getOrCreateForParentId(workspaceId);
-      const kept = domain === undefined ? [] : jar.cookies.filter(cookie => cookie.domain !== domain);
+      const kept = domain === undefined ? [] : jar.cookies.filter(cookie => canonicalCookieDomain(cookie.domain) !== canonicalCookieDomain(domain));
       await models.cookieJar.update(jar, { cookies: kept });
       return text({ ok: true, deleted: jar.cookies.length - kept.length });
     },

@@ -3,6 +3,9 @@ import electron from 'electron';
 
 import { globalBeforeEach } from '../../../../__jest__/before-each';
 import * as models from '../../../../models';
+import { registerAuthTools } from '../auth';
+import { registerGrpcTools } from '../grpc';
+import { registerEnvironmentMutationTools } from '../mutate-environments';
 import { registerRequestMutationTools } from '../mutate-requests';
 import { registerRequestTools } from '../requests';
 
@@ -15,6 +18,9 @@ const server = { tool: (name: string, _description: string, _schema: unknown, ha
 } } as any;
 registerRequestTools(server);
 registerRequestMutationTools(server);
+registerAuthTools(server);
+registerGrpcTools(server);
+registerEnvironmentMutationTools(server);
 
 const call = async (name: string, args: Record<string, unknown>) => {
   const result = await handlers[name](args);
@@ -107,5 +113,75 @@ describe('the request tools', () => {
 
     const failed = await models.response.create({ parentId: request._id, error: 'Could not resolve host', statusCode: 0 });
     expect(await call('audit_response', { responseId: failed._id })).toEqual({ body: { error: 'the request got no response to audit' }, isError: true });
+  });
+});
+
+describe('changing a request that has secrets', () => {
+  const MASK = '***REDACTED***';
+  let workspaceId: string;
+  let requestId: string;
+  const stored = async () => (await models.request.getById(requestId))!;
+
+  beforeEach(async () => {
+    await globalBeforeEach();
+    workspaceId = (await models.workspace.create({ name: 'Shop' }))._id;
+    requestId = (await models.request.create({
+      parentId: workspaceId,
+      url: 'https://kim:pw@shop.example.com/orders?api_key=s3cret&page=1',
+      headers: [{ name: 'Authorization', value: 'Bearer real' }, { name: 'Accept', value: '*/*' }],
+      authentication: [{ type: 'basic', username: 'kim', password: 'hunter2' }, { type: 'apikey', key: 'X-Key', value: 'k3y', addTo: 'header' }],
+    }))._id;
+  });
+
+  it('keeps the stored ones where a client writes back what it read', async () => {
+    const before = await stored();
+    const { body: read } = await call('get_request', { requestId });
+    expect(JSON.stringify(read)).not.toMatch(/real|hunter2|k3y|s3cret|kim:pw/);
+    // the list in another order, with one more
+    const headers = [{ name: 'X-New', value: '1' }, ...read.headers];
+    expect((await call('update_request', { requestId, patch: { headers, url: read.url, authentication: [...read.authentication].reverse() } })).isError).toBe(false);
+    const after = await stored();
+    expect(after.url).toBe(before.url);
+    expect(after.headers).toEqual([{ name: 'X-New', value: '1' }, ...before.headers]);
+    expect(after.authentication).toEqual([...(before.authentication as object[])].reverse());
+  });
+
+  it('keeps a key in a URL whose other parts changed', async () => {
+    await call('update_request', { requestId, patch: { url: `https://shop.example.com/refunds?api_key=${MASK}&page=2` } });
+    expect((await stored()).url).toBe('https://shop.example.com/refunds?api_key=s3cret&page=2');
+  });
+
+  it('refuses a mask with no secret behind it, and changes nothing', async () => {
+    const before = await stored();
+    expect((await call('update_request', { requestId, patch: { headers: [{ name: 'Cookie', value: MASK }] } })).body.error).toMatch(/stands for a secret/);
+    // another type's secret isn't put where it could be read
+    expect((await call('update_request', { requestId, patch: { authentication: { type: 'basic', value: MASK } } })).isError).toBe(true);
+    expect((await call('add_auth_strategy', { requestId, strategy: { type: 'bearer', token: MASK } })).isError).toBe(true);
+    expect((await call('update_auth_strategy', { requestId, index: 1, patch: { type: 'basic', value: MASK } })).isError).toBe(true);
+    expect(await stored()).toEqual(before);
+  });
+
+  it('keeps the stored one in a patch to an auth strategy', async () => {
+    await call('update_auth_strategy', { requestId, index: 1, patch: { key: 'X-Other', value: MASK } });
+    expect((await stored()).authentication).toMatchObject([{ password: 'hunter2' }, { key: 'X-Other', value: 'k3y' }]);
+  });
+
+  it("keeps a gRPC request's stored metadata", async () => {
+    const metadata = [{ name: 'authorization', value: 'Bearer real' }];
+    const id = (await models.grpcRequest.create({ parentId: workspaceId, metadata }))._id;
+    const { body: read } = await call('get_request', { requestId: id });
+    expect(read.metadata[0].value).toBe(MASK);
+    expect((await call('update_grpc_metadata', { requestId: id, metadata: [{ name: 'x-new', value: '1' }, ...read.metadata] })).isError).toBe(false);
+    expect((await models.grpcRequest.getById(id))?.metadata).toEqual([{ name: 'x-new', value: '1' }, ...metadata]);
+    expect((await call('update_grpc_metadata', { requestId: id, metadata: [{ name: 'cookie', value: MASK }] })).isError).toBe(true);
+  });
+
+  it('refuses a parent that is not there', async () => {
+    const error = { body: { error: 'parentId is not a workspace or folder' }, isError: true };
+    expect(await call('update_request', { requestId, patch: { parentId: 'fld_nope' } })).toEqual(error);
+    expect((await stored()).parentId).toBe(workspaceId);
+    expect(await call('create_request', { parentId: 'fld_nope', type: 'HTTP', url: '' })).toEqual(error);
+    expect(await call('create_environment', { workspaceId: 'wrk_nope', name: 'E' })).toEqual({ body: { error: 'workspace not found' }, isError: true });
+    expect(await models.environment.getByParentId('wrk_nope')).toBeFalsy();
   });
 });

@@ -51,6 +51,7 @@ export const parseHeaderStrings = ({ req, finalUrl, requestBody, requestBodyPath
       contentTypeHeader,
       body: requestBody,
       method,
+      amzHeaders: req.headers.filter((header: any) => header.name && !header.disabled && /^x-amz-/i.test(header.name)),
     }).forEach(header => headers.push(header));
   }
   const isMultipartForm = req.body.mimeType === CONTENT_TYPE_FORM_DATA;
@@ -100,17 +101,25 @@ interface AWSOptions {
   hostHeader?: string;
   contentTypeHeader?: string;
   body?: string;
+  // the request's own X-Amz-* headers, which AWS wants signed with the rest
+  amzHeaders?: { name: string; value: string }[];
 }
-export function _getAwsAuthHeaders({ authentication, url, method, hostHeader, contentTypeHeader, body }: AWSOptions): { name: string; value: any }[] {
+export function _getAwsAuthHeaders({ authentication, url, method, hostHeader, contentTypeHeader, body, amzHeaders = [] }: AWSOptions): { name: string; value: any }[] {
   const { path, host } = urlParse(url);
   const onlyContentTypeHeader = contentTypeHeader ? { 'content-type': contentTypeHeader } : {};
+  const ownHeaders: Record<string, string> = {};
+  for (const { name, value } of amzHeaders) {
+    const key = name.toLowerCase();
+    // one given twice is signed as its values together
+    ownHeaders[key] = key in ownHeaders ? `${ownHeaders[key]},${value}` : value;
+  }
   const { service, region, accessKeyId, secretAccessKey, sessionToken } = authentication;
   const signature = aws4.sign({
     service,
     region,
     body,
     method,
-    headers: onlyContentTypeHeader,
+    headers: { ...ownHeaders, ...onlyContentTypeHeader },
     path: path || undefined,
     // AWS uses host header for signing so prioritize that if the user set it manually
     host: hostHeader || host || undefined,
@@ -119,6 +128,6 @@ export function _getAwsAuthHeaders({ authentication, url, method, hostHeader, co
     return [];
   }
   return Object.entries(signature.headers)
-    .filter(([name]) => name !== 'content-type') // Don't add this because we already have it
+    .filter(([name]) => name !== 'content-type' && !(name in ownHeaders)) // Don't add these because we already have them
     .map(([name, value]) => ({ name, value }));
 }

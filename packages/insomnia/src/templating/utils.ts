@@ -202,8 +202,9 @@ export function unTokenizeTag(tagData: NunjucksParsedTag) {
   for (const arg of tagData.args) {
     if (['string', 'model', 'file', 'enum'].includes(arg.type)) {
       const q = arg.quotedBy || "'";
-      const re = new RegExp(`([^\\\\])${q}`, 'g');
-      const str = arg.value?.toString().replace(re, `$1\\${q}`);
+      // the value has its backslashes escaped already, and maybe its quotes:
+      // those are passed over in pairs, so only a bare quote gets one
+      const str = arg.value?.toString().replace(/\\[^]|['"]/g, found => found === q ? `\\${q}` : found);
       args.push(`${q}${str}${q}`);
     } else if (arg.type === 'boolean') {
       args.push(arg.value ? 'true' : 'false');

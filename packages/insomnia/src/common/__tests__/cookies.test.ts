@@ -70,3 +70,9 @@ describe('cookiesFromJar()', () => {
     expect(cookies.length).toBe(0);
   });
 });
+
+it('sends a cookie whose domain was typed with a dot or capitals', () => {
+  for (const domain of ['.example.com', 'Example.com']) {
+    expect(jarFromCookies([{ key: 'a', value: 'b', domain, path: '/' } as Cookie]).getCookieStringSync('http://example.com/')).toBe('a=b');
+  }
+});

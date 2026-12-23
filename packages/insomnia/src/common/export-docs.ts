@@ -66,7 +66,8 @@ interface DocsModel {
 
 // a heading's anchor: lowercase words, unique in the page
 const anchors = () => {
-  const taken = new Set<string>();
+  // the page's own: its top, and its section of schemas
+  const taken = new Set<string>(['top', 'schemas']);
   return (text: string) => {
     const base = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'section';
     let anchor = base;
@@ -146,54 +147,91 @@ export function docsModel(spec: Doc): DocsModel {
   };
 
   // a value like the schema's, for an example where the spec gives none
-  const sampleOf = (schema: unknown, depth = 0): unknown => {
-    const resolved = resolve(schema);
-    if (!isObject(resolved) || depth > 6) {
+  const sampleOf = (root: unknown) => {
+    // a schema can expand to far more than itself, so it has this many parts at most
+    let left = 2000;
+    const sample = (schema: unknown, inside: unknown[]): unknown => {
+      const resolved = resolve(schema);
+      if (!isObject(resolved) || inside.length > 6 || left-- <= 0) {
+        return null;
+      }
+      // one inside itself: an example shows it once
+      if (inside.includes(resolved)) {
+        return {};
+      }
+      const within = [...inside, resolved];
+      for (const key of ['example', 'default', 'const']) {
+        if (resolved[key] !== undefined) {
+          return resolved[key];
+        }
+      }
+      if (Array.isArray(resolved.enum) && resolved.enum.length) {
+        return resolved.enum[0];
+      }
+      if (Array.isArray(resolved.allOf) && resolved.allOf.length) {
+        return Object.assign({}, ...resolved.allOf.map((part: unknown) => sample(part, within)).filter(isObject));
+      }
+      const alternatives = resolved.oneOf || resolved.anyOf;
+      if (Array.isArray(alternatives) && alternatives.length) {
+        return sample(alternatives[0], within);
+      }
+      const type = Array.isArray(resolved.type) ? resolved.type[0] : resolved.type;
+      if (type === 'array') {
+        return [sample(resolved.items, within)];
+      }
+      if (type === 'object' || isObject(resolved.properties)) {
+        return Object.fromEntries(Object.entries(isObject(resolved.properties) ? resolved.properties : {}).map(([name, property]) => [name, sample(property, within)]));
+      }
+      if (type === 'integer' || type === 'number') {
+        return 0;
+      }
+      if (type === 'boolean') {
+        return true;
+      }
+      if (type === 'string') {
+        return ({ 'date-time': '2026-01-01T00:00:00Z', date: '2026-01-01', uuid: '00000000-0000-0000-0000-000000000000', email: 'name@example.com', uri: 'https://example.com' } as Record<string, string>)[resolved.format] ?? 'string';
+      }
       return null;
-    }
-    for (const key of ['example', 'default', 'const']) {
-      if (resolved[key] !== undefined) {
-        return resolved[key];
+    };
+    return sample(root, []);
+  };
+
+  // the first of named examples that has a value
+  const firstExample = (examples: unknown) => isObject(examples)
+    ? Object.values(examples).map(example => resolve(example)).find(example => isObject(example) && example.value !== undefined)?.value
+    : undefined;
+
+  // JSON's example as text: one the spec has as text of its own already is
+  // (with a template tag in it, it can't be read), unless a string is what it's of
+  const jsonExample = (value: unknown, schema: unknown) => {
+    if (typeof value === 'string' && resolve(schema)?.type !== 'string' && /^\s*[[{]/.test(value)) {
+      try {
+        return JSON.stringify(JSON.parse(value), null, 2);
+      } catch {
+        return value;
       }
     }
-    if (Array.isArray(resolved.enum) && resolved.enum.length) {
-      return resolved.enum[0];
-    }
-    if (Array.isArray(resolved.allOf) && resolved.allOf.length) {
-      return Object.assign({}, ...resolved.allOf.map((part: unknown) => sampleOf(part, depth + 1)).filter(isObject));
-    }
-    const alternatives = resolved.oneOf || resolved.anyOf;
-    if (Array.isArray(alternatives) && alternatives.length) {
-      return sampleOf(alternatives[0], depth + 1);
-    }
-    const type = Array.isArray(resolved.type) ? resolved.type[0] : resolved.type;
-    if (type === 'array') {
-      return [sampleOf(resolved.items, depth + 1)];
-    }
-    if (type === 'object' || isObject(resolved.properties)) {
-      return Object.fromEntries(Object.entries(isObject(resolved.properties) ? resolved.properties : {}).map(([name, property]) => [name, sampleOf(property, depth + 1)]));
-    }
-    if (type === 'integer' || type === 'number') {
-      return 0;
-    }
-    if (type === 'boolean') {
-      return true;
-    }
-    if (type === 'string') {
-      return ({ 'date-time': '2026-01-01T00:00:00Z', date: '2026-01-01', uuid: '00000000-0000-0000-0000-000000000000', email: 'name@example.com', uri: 'https://example.com' } as Record<string, string>)[resolved.format] ?? 'string';
-    }
-    return null;
+    return JSON.stringify(value, null, 2);
+  };
+
+  // a parameter's schema and example, which can be in its content instead
+  const parameterShape = (parameter: Doc) => {
+    const media = isObject(parameter.content) ? Object.values(parameter.content).find(isObject) || {} : {};
+    const schema = parameter.schema ?? media.schema;
+    const example = [parameter.example, firstExample(parameter.examples), media.example, firstExample(media.examples), resolve(schema)?.example].find(value => value !== undefined && value !== null);
+    const isPlain = !Array.isArray(example) ? typeof example !== 'object' : example.every(item => typeof item !== 'object');
+    return { type: typeOf(schema), example: example === undefined ? '' : isPlain ? String(example) : JSON.stringify(example) };
   };
 
   const contentsOf = (content: unknown): Content[] => Object.entries(isObject(content) ? content : {}).map(([type, rawMedia]) => {
     const media = isObject(rawMedia) ? rawMedia : {};
-    const named = isObject(media.examples) ? Object.values(media.examples).map(example => resolve(example)).find(example => isObject(example) && example.value !== undefined) : undefined;
-    const value = media.example !== undefined ? media.example : named ? named.value : media.schema ? sampleOf(media.schema) : undefined;
+    const named = firstExample(media.examples);
+    const value = media.example !== undefined ? media.example : named !== undefined ? named : media.schema ? sampleOf(media.schema) : undefined;
     const json = /json/i.test(type);
     return {
       type,
       rows: rowsOf(media.schema),
-      ...(value === undefined || value === null && !json ? {} : { example: typeof value === 'string' && !json ? value : JSON.stringify(value, null, 2) }),
+      ...(value === undefined || value === null && !json ? {} : { example: json ? jsonExample(value, media.schema) : typeof value === 'string' ? value : JSON.stringify(value, null, 2) }),
       exampleLanguage: json ? 'json' : /xml/i.test(type) ? 'xml' : '',
     };
   });
@@ -245,10 +283,9 @@ export function docsModel(spec: Doc): DocsModel {
         parameters: [...parameters.values()].map(parameter => ({
           name: parameter.name,
           in: text(parameter.in),
-          type: typeOf(parameter.schema),
+          ...parameterShape(parameter),
           required: parameter.in === 'path' || parameter.required === true,
           description: text(parameter.description),
-          example: parameter.example !== undefined ? String(parameter.example) : parameter.schema?.example !== undefined ? String(parameter.schema.example) : '',
         })),
         requestBody: isObject(requestBody) && isObject(requestBody.content)
           ? { required: requestBody.required === true, description: text(requestBody.description), contents: contentsOf(requestBody.content) }
@@ -414,17 +451,21 @@ export function toMarkdownDocs(spec: Doc): string {
 // only links that can't run script: the web, mail, and the page's own anchors
 const safeHref = (href: string | null) => (href && /^(https?:|mailto:|#)/i.test(href.trim()) ? href.trim() : null);
 
+// marked has escaped a link's title and an image's text already: what's left to
+// escape in them, without doing it twice
+const escapeRest = (value: string) => value.replace(/[<>"']|&(?!(?:#\d{1,7}|#x[a-f0-9]{1,6}|\w+);)/gi, escapeHtml);
+
 class SafeRenderer extends marked.Renderer {
   html(html: string) {
     return escapeHtml(html);
   }
   link(href: string | null, title: string | null, linkText: string) {
     const safe = safeHref(href);
-    return safe ? `<a href="${escapeHtml(safe)}"${title ? ` title="${escapeHtml(title)}"` : ''} rel="noopener noreferrer">${linkText}</a>` : linkText;
+    return safe ? `<a href="${escapeHtml(safe)}"${title ? ` title="${escapeRest(title)}"` : ''} rel="noopener noreferrer">${linkText}</a>` : linkText;
   }
   image(href: string | null, title: string | null, altText: string) {
     const safe = safeHref(href);
-    return safe && !safe.startsWith('mailto:') ? `<img src="${escapeHtml(safe)}" alt="${escapeHtml(altText)}"${title ? ` title="${escapeHtml(title)}"` : ''}>` : escapeHtml(altText);
+    return safe && !safe.startsWith('mailto:') ? `<img src="${escapeHtml(safe)}" alt="${escapeRest(altText)}"${title ? ` title="${escapeRest(title)}"` : ''}>` : escapeRest(altText);
   }
 }
 

@@ -20,6 +20,12 @@ export const cookiesFromJar = (cookieJar: CookieJar): Promise<CookieJSON[]> => {
 };
 
 /**
+ * A cookie's domain as a jar looks it up: with no dot before it, in lower case.
+ * One with a template tag in it is left as it is.
+ */
+export const canonicalCookieDomain = (domain: string) => /{[{%#]/.test(domain) ? domain : domain.trim().replace(/^\./, '').toLowerCase();
+
+/**
  * Get a request.jar() from a list of cookie objects
  */
 export const jarFromCookies = (cookies: Cookie[] | CookieModel[]) => {
@@ -28,7 +34,13 @@ export const jarFromCookies = (cookies: Cookie[] | CookieModel[]) => {
   try {
     // For some reason, fromJSON modifies `cookies`.
     // Create a copy first just to be sure.
-    const copy = JSON.stringify({ cookies });
+    // (a domain typed in the cookie editor can be ".Example.com")
+    const copy = JSON.stringify({
+      cookies: (cookies as CookieModel[]).map(cookie => {
+        const plain = cookie instanceof Cookie ? cookie.toJSON() : cookie;
+        return typeof plain?.domain === 'string' ? { ...plain, domain: canonicalCookieDomain(plain.domain) } : plain;
+      }),
+    });
     jar = CookieJar.fromJSON(copy);
   } catch (error) {
     console.log('[cookies] Failed to initialize cookie jar', error);

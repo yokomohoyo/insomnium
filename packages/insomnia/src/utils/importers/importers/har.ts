@@ -29,7 +29,8 @@ const extractRequests = (harRoot: HarRoot): ImportRequest[] => {
     return [harRoot];
   }
 
-  return log.entries.map(({ comment, request }) => {
+  // an entry with no request has nothing to import
+  return log.entries.filter(entry => entry?.request).map(({ comment, request }) => {
     if (comment && request && !request.comment) {
       // Preserve the entry comment for request name generation
       request.comment = comment;

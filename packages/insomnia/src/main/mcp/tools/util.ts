@@ -107,18 +107,21 @@ const SECRET_PARAM = /^(key|apikey|sig|signature|code|auth|session|x-amz-signatu
 
 const isSecretParam = (name: string) => SECRET_PARAM.test(name) || isSecretKey(name.replace(/[_-]/g, '').toLowerCase(), undefined);
 
+// a query parameter's name, from how it's written in the URL
+const paramName = (written: string) => {
+  try {
+    return decodeURIComponent(written);
+  } catch {
+    return written;
+  }
+};
+
 // The same for what isn't a whole URL: it starts with a {{ variable }}, or has
 // no scheme. A value that is only a variable or a tag says nothing, and stays
 const redactUrlText = (url: string) => url
   .replace(/^((?:[^/?#]*:)?\/\/)?[^/?#@]*:[^/?#]*@/, '$1')
   .replace(/([?&])([^=&#?]+)=([^&#]*)/g, (match, joiner, name, value) => {
-    let plain = name;
-    try {
-      plain = decodeURIComponent(name);
-    } catch {
-      // as it is
-    }
-    return value && isSecretParam(plain) && !/^\s*({{[^}]*}}|{%[^%]*%})\s*$/.test(value) ? `${joiner}${name}=${REDACTED}` : match;
+    return value && isSecretParam(paramName(name)) && !/^\s*({{[^}]*}}|{%[^%]*%})\s*$/.test(value) ? `${joiner}${name}=${REDACTED}` : match;
   });
 
 // A URL as a client may see it: no user name or password in it, and the
@@ -148,6 +151,57 @@ export function redactUrl(url: string): string {
   }
   // as it was written when there's nothing to mask
   return changed ? parsed.toString() : url;
+}
+
+// The value of a query parameter as it's written in a URL, by name
+const rawParam = (url: string, name: string) =>
+  [...url.matchAll(/[?&]([^=&#?]+)=([^&#]*)/g)].find(([, key]) => paramName(key) === paramName(name))?.[2];
+
+// What a client writes back after reading it through redactSecrets, with the
+// secrets it saw masked as they're stored: or the mask would be saved over
+// them. Items of a list go by their name (a header's, a parameter's), or
+// else their type (an auth strategy's). Throws for a mask with nothing behind it.
+export function restoreRedacted<T>(value: T, stored: unknown): T {
+  return restoreWalk(value, stored, '') as T;
+}
+
+function restoreWalk(value: any, stored: any, key: string): any {
+  if (typeof value === 'string') {
+    if (typeof stored === 'string' && (key === 'url' || key === 'uri') && value === redactUrl(stored)) {
+      return stored;
+    }
+    if (!value.includes(REDACTED)) {
+      return value;
+    }
+    if (value === REDACTED && stored !== undefined && stored !== null && stored !== '') {
+      return stored;
+    }
+    const restored = typeof stored !== 'string' ? value : value.replace(/([?&])([^=&#?]+)=([^&#]*)/g, (match, joiner, name, masked) =>
+      masked === REDACTED ? `${joiner}${name}=${rawParam(stored, name) ?? masked}` : match);
+    if (restored.includes(REDACTED)) {
+      throw new Error(`${key || 'a value'} is ${REDACTED}, which stands for a secret you can't read, and there is no stored one to keep: give the real value, or leave it out`);
+    }
+    return restored;
+  }
+  if (Array.isArray(value)) {
+    const candidates: any[] = Array.isArray(stored) ? stored : stored ? [stored] : [];
+    const used = new Set<number>();
+    return value.map((item, index) => {
+      const same = (other: any) => other && typeof other === 'object' && item && typeof item === 'object'
+        && (typeof item.name === 'string' ? other.name === item.name : other.type === item.type);
+      const at = same(candidates[index]) && !used.has(index) ? index : candidates.findIndex((other, place) => !used.has(place) && same(other));
+      used.add(at);
+      return restoreWalk(item, candidates[at], key);
+    });
+  }
+  if (value !== null && typeof value === 'object') {
+    // one auth strategy for a list of them; and never another type's, whose
+    // secret can be in a field that isn't masked in this one
+    const from = Array.isArray(stored) ? stored.find(other => other?.type === value.type)
+      : key === 'authentication' && stored?.type !== value.type ? undefined : stored;
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, restoreWalk(item, from?.[name], name)]));
+  }
+  return value;
 }
 
 // The secret values a request was sent with (its auth's, and its secret

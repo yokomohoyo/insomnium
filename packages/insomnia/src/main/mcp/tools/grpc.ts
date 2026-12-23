@@ -12,7 +12,7 @@ import { getMethodType, getSelectedMethod } from '../../ipc/grpc';
 import { assertGrpcAuthSupported, getGrpcCredentials } from '../../network/grpc-credentials';
 import { type GrpcMetadata, plainMetadata } from '../../network/grpc-metadata';
 import { makeGrpcClient } from '../../network/proxy';
-import { assertSafeHeaders, compact, fail, findWorkspaceForRequest, foreignEnvironment, json, notFound } from './util';
+import { assertSafeHeaders, compact, fail, findWorkspaceForRequest, foreignEnvironment, json, notFound, restoreRedacted } from './util';
 
 export function registerGrpcTools(server: McpServer) {
   server.tool(
@@ -42,7 +42,7 @@ export function registerGrpcTools(server: McpServer) {
 
   server.tool(
     'update_grpc_metadata',
-    'Replace the metadata (header) list on a gRPC request. Pass the full new list - each entry is {name, value, disabled?}.',
+    'Replace the metadata (header) list on a gRPC request. Pass the full new list - each entry is {name, value, disabled?}. A value get_request shows as ***REDACTED*** keeps what is stored when you send it back.',
     {
       requestId: z.string(),
       metadata: z.array(z.object({
@@ -57,7 +57,13 @@ export function registerGrpcTools(server: McpServer) {
       if (!req || !isGrpcRequest(req)) {
         return notFound('gRPC request');
       }
-      await models.grpcRequest.update(req, { metadata });
+      let restored;
+      try {
+        restored = restoreRedacted(metadata, req.metadata);
+      } catch (err) {
+        return fail((err as Error).message);
+      }
+      await models.grpcRequest.update(req, { metadata: restored });
       return compact({ ok: true, requestId, entries: metadata.length });
     },
   );

@@ -35,8 +35,12 @@ export function parseServerSentEvents(chunks: StreamChunk[]): ServerSentEvent[] 
     event = '';
     data = [];
   };
+  // a \r\n can be cut in two: the \n that starts the next chunk is then the
+  // rest of that line's end, not an empty line
+  let endedInReturn = false;
   for (const chunk of chunks) {
-    buffer += chunk.data;
+    buffer += endedInReturn && chunk.data.startsWith('\n') ? chunk.data.slice(1) : chunk.data;
+    endedInReturn = chunk.data ? chunk.data.endsWith('\r') : endedInReturn;
     // nothing ends in it: splitting what's put together so far again, for each
     // of an event's many chunks, took seconds
     if (!/[\r\n]/.test(chunk.data)) {

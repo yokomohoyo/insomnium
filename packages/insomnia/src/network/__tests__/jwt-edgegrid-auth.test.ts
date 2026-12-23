@@ -105,3 +105,12 @@ describe('Akamai EdgeGrid', () => {
     expect(() => edgeGridHeader({ clientToken: 'a', clientSecret: 'b' }, { method: 'GET', url: baseUrl, headers: [] })).toThrow('access token');
   });
 });
+
+it('signs an EdgeGrid form by the body it sends', async () => {
+  const auth = { type: 'edgegrid', clientToken: 'c', clientSecret: 's', accessToken: 'a' };
+  const url = 'https://akab.example.com/x';
+  const params = [{ name: 'a', value: '1 2' }, { name: 'b', value: '&' }];
+  const [{ value }] = await getAuthHeaders({ _id: 'req_1', method: 'POST', headers: [], authentication: auth, body: { mimeType: 'application/x-www-form-urlencoded', params } } as any, url);
+  const part = (name: string) => new RegExp(`${name}=([^;]+)`).exec(value)![1];
+  expect(value).toBe(edgeGridHeader(auth, { method: 'POST', url, headers: [], body: 'a=1+2&b=%26' }, { timestamp: part('timestamp'), nonce: part('nonce') }));
+});

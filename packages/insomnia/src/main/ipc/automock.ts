@@ -64,10 +64,10 @@ function mockMethodReturnType(
  * Mock a field type
  */
 function mockTypeFields(type: Type, stackDepth: StackDepth): object {
-  if (stackDepth.incrementAndCheckIfOverMax(`$type.${type.name}`)) {
-    return {};
-  }
+  return stackDepth.within(`$type.${type.fullName}`, () => mockFields(type, stackDepth));
+}
 
+function mockFields(type: Type, stackDepth: StackDepth): object {
   const fieldsData: { [key: string]: any } = {};
   if (!type.fieldsArray) {
     return fieldsData;
@@ -107,10 +107,10 @@ const nests = (field: Field) => field instanceof MapField || isProtoType(field.r
  * Mock a field
  */
 function mockField(field: Field, stackDepth: StackDepth): any {
-  if (nests(field) && stackDepth.incrementAndCheckIfOverMax(`$field.${field.name}`)) {
-    return {};
-  }
+  return nests(field) ? stackDepth.within(`$field.${field.name}`, () => mockFieldValue(field, stackDepth)) : mockFieldValue(field, stackDepth);
+}
 
+function mockFieldValue(field: Field, stackDepth: StackDepth): any {
   if (field instanceof MapField) {
     return mockMapField(field, stackDepth);
   }
@@ -221,24 +221,34 @@ function interpretMockViaFieldName(fieldName: string): string {
   return 'Hello';
 }
 
+// Stops a type that goes round: once it has been filled in a few times, it isn't
+// again inside itself. One used by many fields side by side always is, short
+// of a message with more in it than a template is any use for.
+const MAX_MESSAGES = 500;
+
 class StackDepth {
-  private readonly depths: { [type: string]: number };
+  private readonly depths: Record<string, number> = {};
+  private readonly path: string[] = [];
+  private entered = 0;
   readonly maxStackSize: number;
 
   constructor(maxStackSize = 3) {
-    this.depths = {};
     this.maxStackSize = maxStackSize;
   }
 
-  incrementAndCheckIfOverMax(key: string): boolean {
-    if (this.depths[key] > this.maxStackSize) {
-      return true;
+  // what's made inside the type or field, or {} when there's been enough
+  within<T extends object>(key: string, make: () => T): T | Record<string, never> {
+    if ((this.path.includes(key) && this.depths[key] > this.maxStackSize) || this.entered >= MAX_MESSAGES) {
+      return {};
     }
-    if (!this.depths[key]) {
-      this.depths[key] = 0;
+    this.depths[key] = (this.depths[key] || 0) + 1;
+    this.entered++;
+    this.path.push(key);
+    try {
+      return make();
+    } finally {
+      this.path.pop();
     }
-    this.depths[key]++;
-    return false;
   }
 }
 
@@ -255,9 +265,10 @@ export function generateRequestTemplate(service: Service, methodName: string): o
 }
 
 function templateTypeFields(type: Type, stackDepth: StackDepth): object {
-  if (stackDepth.incrementAndCheckIfOverMax(`$type.${type.name}`)) {
-    return {};
-  }
+  return stackDepth.within(`$type.${type.fullName}`, () => templateFields(type, stackDepth));
+}
+
+function templateFields(type: Type, stackDepth: StackDepth): object {
   const fieldsData: { [key: string]: any } = {};
   if (!type.fieldsArray) {
     return fieldsData;
@@ -276,9 +287,10 @@ function templateTypeFields(type: Type, stackDepth: StackDepth): object {
 }
 
 function templateField(field: Field, stackDepth: StackDepth): any {
-  if (nests(field) && stackDepth.incrementAndCheckIfOverMax(`$field.${field.name}`)) {
-    return {};
-  }
+  return nests(field) ? stackDepth.within(`$field.${field.name}`, () => templateFieldValue(field, stackDepth)) : templateFieldValue(field, stackDepth);
+}
+
+function templateFieldValue(field: Field, stackDepth: StackDepth): any {
   if (field instanceof MapField) {
     return {};
   }

@@ -15,6 +15,9 @@ export function registerEnvironmentMutationTools(server: McpServer) {
       data: z.record(z.string(), z.any()).optional(),
     },
     async ({ workspaceId, name, data }) => {
+      if (!await models.workspace.getById(workspaceId)) {
+        return notFound('workspace');
+      }
       const base = await models.environment.getOrCreateForParentId(workspaceId);
       const env = await models.environment.create({ parentId: base._id, name, data: data || {} });
       return compact({ id: env._id, name: env.name });

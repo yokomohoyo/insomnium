@@ -8,6 +8,7 @@ import type { RequestRunStats } from './run-stats';
 interface BaselineStats {
   requestId?: string;
   name: string;
+  method?: string;
   p50: number;
   p95: number;
   count?: number;
@@ -66,15 +67,29 @@ export function parseBaseline(text: string): Baseline {
 const round = (value: number) => Math.round(value * 1000) / 1000;
 
 export function compareRuns(now: RequestRunStats[], baseline: Baseline, { maxSlowdown = DEFAULT_MAX_SLOWDOWN, minChangeMs = DEFAULT_MIN_CHANGE_MS }: CompareOptions = {}): RunComparison {
-  const byId = new Map(baseline.byRequest.filter(row => row.requestId).map(row => [row.requestId!, row]));
-  const byName = new Map(baseline.byRequest.map(row => [row.name, row]));
+  // each request's row in the baseline: by its id, or else by its name and
+  // method, or else by its name. One row is one request's: two can share a name
   const matched = new Set<BaselineStats>();
+  const befores = new Map<RequestRunStats, BaselineStats>();
+  const same: ((row: RequestRunStats, before: BaselineStats) => boolean)[] = [
+    (row, before) => before.requestId === row.requestId,
+    (row, before) => before.name === row.name && before.method === row.method,
+    (row, before) => before.name === row.name,
+  ];
+  for (const isSame of same) {
+    for (const row of now) {
+      const before = befores.has(row) ? undefined : baseline.byRequest.find(candidate => !matched.has(candidate) && isSame(row, candidate));
+      if (before) {
+        befores.set(row, before);
+        matched.add(before);
+      }
+    }
+  }
   const requests = now.map(row => {
-    const before = byId.get(row.requestId) || byName.get(row.name);
+    const before = befores.get(row);
     if (!before) {
       return { requestId: row.requestId, name: row.name, now: { p50: row.p50, p95: row.p95 }, slower: false, faster: false };
     }
-    matched.add(before);
     const delta = row.p95 - before.p95;
     const change = before.p95 > 0 ? round(delta / before.p95) : undefined;
     const counts = Math.abs(delta) > minChangeMs;

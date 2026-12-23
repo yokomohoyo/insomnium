@@ -5,7 +5,7 @@ import { version } from '../../../../package.json';
 import { CONTENT_TYPE_EVENT_STREAM, CONTENT_TYPE_GRAPHQL, CONTENT_TYPE_JSON, METHOD_GET, METHOD_POST } from '../../../common/constants';
 import * as models from '../../../models';
 import * as requestOperations from '../../../models/helpers/request-operations';
-import { compact, fail, findWorkspaceForRequest, notFound, requestTypeLabel } from './util';
+import { compact, fail, findWorkspaceForRequest, notFound, requestTypeLabel, restoreRedacted } from './util';
 
 // the types the app's New menu makes, made as it makes them
 const REQUEST_TYPES = ['HTTP', 'GraphQL', 'Event Stream', 'gRPC', 'WebSocket', 'MCP'] as const;
@@ -14,7 +14,7 @@ const userAgent = { name: 'User-Agent', value: `insomnium/${version}` };
 export function registerRequestMutationTools(server: McpServer) {
   server.tool(
     'update_request',
-    'Patch fields on an existing request (HTTP/gRPC/WebSocket/MCP). The patch is a partial of the request shape: e.g. {url, method, body, headers, authentication, metadata, parameters, name, parentId (a folder or workspace to move it to)}. Read get_request first to see the current shape.',
+    'Patch fields on an existing request (HTTP/gRPC/WebSocket/MCP). The patch is a partial of the request shape: e.g. {url, method, body, headers, authentication, metadata, parameters, name, parentId (a folder or workspace to move it to)}. Read get_request first to see the current shape; a value it shows as ***REDACTED*** keeps what is stored when you send it back.',
     {
       requestId: z.string(),
       patch: z.record(z.string(), z.any()),
@@ -25,9 +25,17 @@ export function registerRequestMutationTools(server: McpServer) {
         return notFound();
       }
       // Drop identity/bookkeeping fields rather than corrupt the doc.
-      const safePatch = { ...patch };
+      let safePatch = { ...patch };
       for (const k of ['_id', 'type', 'created', 'modified']) {
         delete safePatch[k];
+      }
+      if (safePatch.parentId !== undefined && !await findWorkspaceForRequest(safePatch.parentId)) {
+        return fail('parentId is not a workspace or folder');
+      }
+      try {
+        safePatch = restoreRedacted(safePatch, req);
+      } catch (err) {
+        return fail((err as Error).message);
       }
       await requestOperations.update(req as any, safePatch);
       return compact({ ok: true, requestId });
@@ -45,6 +53,9 @@ export function registerRequestMutationTools(server: McpServer) {
       method: z.string().optional(),
     },
     async ({ parentId, type, name, url, method }) => {
+      if (!await findWorkspaceForRequest(parentId)) {
+        return fail('parentId is not a workspace or folder');
+      }
       let created;
       if (type === 'HTTP') {
         created = await models.request.create({ parentId, name: name || 'New Request', url, method: (method || METHOD_GET).toUpperCase(), headers: [userAgent] });
