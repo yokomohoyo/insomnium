@@ -29,7 +29,13 @@ const busy = (router: Router) =>
  * redirect: the change of a write arrives before its action finishes, so a
  * request just created (or duplicated) wouldn't open. What changes meanwhile
  * is revalidated once the window is idle, unless an action's load (which
- * began after it) has read it. Returns the unsubscribe.
+ * began after it) has read it.
+ *
+ * And revalidates again after a revalidation that a save overtook: begun
+ * before the save's write, it may have read what was there before, and React
+ * Router shows it all the same if it finishes after the save's own load. The
+ * save looked lost, and a cookie's next edit, made from what's shown, would
+ * have undone it. Returns the unsubscribe.
  */
 export function revalidateOnDatabaseChanges(router: Router, db: Pick<typeof database, 'onChange' | 'offChange'> = database) {
   let pending = false;
@@ -42,6 +48,8 @@ export function revalidateOnDatabaseChanges(router: Router, db: Pick<typeof data
   // what the routes had loaded then: after a failed action (4xx, 5xx) React
   // Router goes through 'loading' without loading them
   let dataThen: Router['state']['loaderData'] | undefined;
+  // whether a save was under way during the revalidation under way
+  let overtaken = false;
   // a revalidation waiting this long says on what, in the window's console
   let slow: ReturnType<typeof setTimeout> | undefined;
   const listener = (changes: ChangeBufferEvent[]) => {
@@ -67,7 +75,14 @@ export function revalidateOnDatabaseChanges(router: Router, db: Pick<typeof data
     if (pending && !loadedSince && [...actionLoads(router)].some(key => !loadingThen.has(key))) {
       loadedSince = true;
     }
-    if (pending && !busy(router)) {
+    if (router.state.revalidation === 'loading' && submitting(router)) {
+      overtaken = true;
+    }
+    if (busy(router)) {
+      return;
+    }
+    let again = false;
+    if (pending) {
       pending = false;
       clearTimeout(slow);
       slow = undefined;
@@ -75,9 +90,14 @@ export function revalidateOnDatabaseChanges(router: Router, db: Pick<typeof data
       // action's load (an action that failed with a 4xx or 5xx has none) read it
       // (a route's data is new once its loader has run: the root's settings, at least)
       const reloaded = !!dataThen && Object.keys(dataThen).some(id => router.state.loaderData[id] !== dataThen![id]);
-      if (!loadedSince || !reloaded) {
-        queueMicrotask(() => router.revalidate());
-      }
+      again = !loadedSince || !reloaded;
+    }
+    if (overtaken && router.state.revalidation === 'idle') {
+      again = true;
+    }
+    if (again) {
+      overtaken = false;
+      queueMicrotask(() => router.revalidate());
     }
   });
   db.onChange(listener);
@@ -89,6 +109,9 @@ export function revalidateOnDatabaseChanges(router: Router, db: Pick<typeof data
 }
 
 const SLOW = 5000;
+
+// a fetcher's action under way, which may not have written yet
+const submitting = (router: Router) => [...router.state.fetchers.values()].some(fetcher => fetcher.state === 'submitting');
 
 // the loads after an action (a fetcher's, or a submitting navigation's), which
 // React Router makes of every route

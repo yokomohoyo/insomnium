@@ -267,3 +267,107 @@ describe('revalidating on database changes', () => {
     stop();
   });
 });
+
+// a window that shows what's saved, each step run by hand: two saves (s, S
+// submit them, w, W write), a dialog that closes (C), a change elsewhere that
+// refreshes the window (R), and its loads, which finish in turn (1, 2)
+const showsWhatWasSaved = async (order: string) => {
+  let saved = 'nothing';
+  let hold = true;
+  const loads: (() => void)[] = [];
+  const writes: Record<string, () => void> = {};
+  const router = createMemoryRouter([{
+    path: '/',
+    id: 'root',
+    loader: async () => {
+      const read = saved;
+      if (hold && router.state.initialized) {
+        await new Promise<void>(resolve => loads.push(resolve));
+      }
+      return read;
+    },
+    action: async ({ request }) => {
+      const what = String((await request.formData()).get('what'));
+      await new Promise<void>(resolve => {
+        writes[what] = resolve;
+      });
+      saved = what;
+      return null;
+    },
+  }]);
+  await settled(router);
+  const db = fakeDatabase();
+  const stop = revalidateOnDatabaseChanges(router, db);
+  const save = (what: string) => {
+    const formData = new FormData();
+    formData.set('what', what);
+    router.getFetcher(what);
+    router.fetch(what, 'root', '/', { formMethod: 'post', formData });
+  };
+  const steps: Record<string, () => void> = {
+    s: () => save('first'),
+    S: () => save('second'),
+    w: () => writes.first(),
+    W: () => writes.second(),
+    C: () => router.deleteFetcher('second'),
+    R: () => db.emit('Request'),
+    1: () => loads[0]?.(),
+    2: () => loads[1]?.(),
+  };
+  for (const step of order) {
+    steps[step]();
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+  hold = false;
+  loads.forEach(finish => finish());
+  await settled(router);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await settled(router);
+  const shown = router.state.loaderData.root;
+  stop();
+  router.dispose();
+  return { order, shown, saved };
+};
+
+const orders = (steps: string): string[] => steps.length < 2
+  ? [steps]
+  : [...steps].flatMap((step, i) => orders(steps.slice(0, i) + steps.slice(i + 1)).map(rest => step + rest));
+
+describe('a save while the window refreshes', () => {
+  it('is shown, though the refresh read the data before it and finishes after it', async () => {
+    expect(await showsWhatWasSaved('Rsw21')).toMatchObject({ shown: 'first', saved: 'first' });
+  });
+
+  it('is shown in whatever order they finish', async () => {
+    const before = (order: string, a: string, b: string) => order.indexOf(a) < order.indexOf(b);
+    const possible = orders('SCwWR12')
+      .filter(order => before(order, 'S', 'W') && before(order, 'S', 'C') && before(order, 'w', 'W'))
+      .map(order => `s${order}`);
+    const results = await Promise.all(possible.map(showsWhatWasSaved));
+    expect(results).toHaveLength(1050);
+    expect(results.filter(({ shown, saved }) => saved !== 'second' || shown !== saved)).toEqual([]);
+  });
+
+  it('loads the routes no more than once again', async () => {
+    const { router, state } = await window();
+    const db = fakeDatabase();
+    const stop = revalidateOnDatabaseChanges(router, db);
+    const before = state.loads;
+
+    state.holdLoads = true;
+    db.emit('Request');
+    await until(() => state.loads === before + 1);
+    const finishRefresh = state.releaseLoad!;
+    state.holdLoads = false;
+    router.fetch('save', 'root', '/save', { formMethod: 'post', formData: new FormData() });
+    await until(() => state.finishAction);
+    state.finishAction!();
+    await until(() => state.loads === before + 2);
+    finishRefresh();
+    await until(() => state.loads === before + 3);
+    await settled(router);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(state.loads).toBe(before + 3);
+    stop();
+  });
+});
