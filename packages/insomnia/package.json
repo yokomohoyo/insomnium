@@ -1,6 +1,6 @@
 {
   "name": "insomnium",
-  "version": "0.17.1",
+  "version": "0.17.2",
   "productName": "Insomnium",
   "private": true,
   "description": "A 100% local and privacy-focused API client",
