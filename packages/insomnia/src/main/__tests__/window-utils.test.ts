@@ -118,7 +118,7 @@ describe('getOrCreateWindow()', () => {
 
 describe('the zoom menu', () => {
   const pick = (name: string, items = mockMenu.template): boolean => items.some(item => {
-    if (item.label?.replace('&', '') === name && item.click) {
+    if (item.label?.replaceAll('&', '') === name && item.click) {
       item.click();
       return true;
     }
