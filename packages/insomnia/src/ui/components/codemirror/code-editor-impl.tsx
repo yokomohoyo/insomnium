@@ -506,6 +506,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
       console.log('Failed to set CodeMirror option', err.message, { key, value });
     }
   };
+  useEffect(() => tryToSetOption('readOnly', !!readOnly), [readOnly]);
   useEffect(() => window.main.on('context-menu-command', (_, { key, tag }) =>
     id === key && codeMirror.current?.replaceSelection(tag)), [id]);
   useEffect(() => tryToSetOption('hintOptions', hintOptions), [hintOptions]);
@@ -533,7 +534,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
   }), []);
 
   const showFilter = !hideFilter && readOnly && (mode?.includes('json') || mode?.includes('xml'));
-  const showPrettify = showPrettifyButton && mode?.includes('json') || mode?.includes('xml');
+  const showPrettify = showPrettifyButton && (mode?.includes('json') || mode?.includes('xml'));
 
   return (
     <div
@@ -607,7 +608,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
                     </DropdownButton>
                   }
                 >
-                  {filterHistory.reverse().map(filter => (
+                  {[...filterHistory].reverse().map(filter => (
                     <DropdownItem
                       key={filter}
                       aria-label={filter}

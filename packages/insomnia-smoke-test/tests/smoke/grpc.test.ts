@@ -13,8 +13,6 @@ test('can send gRPC requests with reflection @ci', async ({ app, page }) => {
 
   await importIntoCollection(app, page, await loadFixture('grpc.yaml'));
 
-  await page.getByLabel('Request Collection').getByRole('row', { name: 'Route Guide Example' }).click();
-
   await page.getByLabel('Request Collection').getByRole('row', { name: 'UnaryWithOutProtoFile' }).click();
   await expect(page.getByRole('button', { name: 'No methods in proto' })).toBeDisabled();
   await page.getByTestId('button-server-reflection').click();

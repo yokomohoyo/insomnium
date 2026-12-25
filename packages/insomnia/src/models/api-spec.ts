@@ -44,15 +44,7 @@ export async function getOrCreateForParentId(
   workspaceId: string,
   patch: Partial<ApiSpec> = {},
 ) {
-  const spec = await db.getWhere<ApiSpec>(type, {
-    parentId: workspaceId,
-  });
-
-  if (!spec) {
-    return db.docCreate<ApiSpec>(type, { ...patch, parentId: workspaceId });
-  }
-
-  return spec;
+  return db.getOrCreateChild<ApiSpec>(type, workspaceId, patch);
 }
 
 export async function updateOrCreateForParentId(

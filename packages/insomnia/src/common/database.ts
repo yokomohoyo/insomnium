@@ -14,6 +14,7 @@ import * as models from '../models/index';
 import type { Workspace } from '../models/workspace';
 import type { CredentialGuard, GuardState, KeyWrapper } from './credential-guard';
 import { generateId } from './misc';
+import { createQueue } from './one-at-a-time';
 import type { SqliteStore, StoreDocStamp, StoreQuery, StoreStamp, StoreWrite } from './sqlite-store';
 
 export interface Query {
@@ -40,6 +41,8 @@ interface SpecificQuery {
 
 export type ModelQuery<T extends BaseModel> = Partial<Record<keyof T, SpecificQuery>>;
 type ChangeType = 'insert' | 'update' | 'remove';
+const inTurn = createQueue();
+
 export const database = {
   all: async function<T extends BaseModel>(type: string) {
     if (!store) {
@@ -121,19 +124,38 @@ export const database = {
     return database.insert<T>(doc);
   },
 
-  docUpdate: async <T extends BaseModel>(originalDoc: T, ...patches: Patch<T>[]) => {
-    // No need to re-initialize the model during update; originalDoc will be in a valid state by virtue of loading
-    const doc = await models.initModel<T>(
-      originalDoc.type,
-      originalDoc,
+  // Changes what the patches say of a document, as it's stored now: the caller's
+  // copy may be from before another save, a window's, or its own a moment ago,
+  // which writing all of it back would undo. Hence here and not in the window,
+  // and one at a time for each document.
+  docUpdate: async function<T extends BaseModel>(originalDoc: T, ...patches: Patch<T>[]) {
+    if (!store) {
+      return _send<T>('docUpdate', ...arguments);
+    }
+    return inTurn(originalDoc._id, async () => {
+      const stored = await database.get<T>(originalDoc.type, originalDoc._id);
+      const doc = await models.initModel<T>(
+        originalDoc.type,
+        stored ?? originalDoc,
 
-      // NOTE: This is before `patches` because we want `patch.modified` to win if it has it
-      {
-        modified: Date.now(),
-      },
-      ...patches,
-    );
-    return database.update<T>(doc);
+        // NOTE: This is before `patches` because we want `patch.modified` to win if it has it
+        {
+          modified: Date.now(),
+        },
+        ...patches,
+      );
+      return database.update<T>(doc);
+    });
+  },
+
+  // The one document of a type its parent has (a request's meta, a collection's
+  // cookie jar), made if there's none. Asked for twice at once, there's still one.
+  getOrCreateChild: async function<T extends BaseModel>(type: string, parentId: string, patch: Patch<T> = {}) {
+    if (!store) {
+      return _send<T>('getOrCreateChild', ...arguments);
+    }
+    return inTurn(`${type} ${parentId}`, async () =>
+      await database.getWhere<T>(type, { parentId }) ?? await database.docCreate<T>(type, { ...patch, parentId }));
   },
 
   duplicate: async function<T extends BaseModel>(originalDoc: T, patch: Patch<T> = {}) {
@@ -662,8 +684,8 @@ export const database = {
 // What a window can have the main process's database do (db.fn): the
 // functions that forward there (_send), and nothing else of it, init above all
 const FORWARDED_NAMES = [
-  'all', 'batchModifyDocs', 'bufferChanges', 'bufferChangesIndefinitely', 'changesSince', 'count', 'duplicate', 'find',
-  'findDescendants', 'findMostRecentlyModified', 'findStamps', 'flushChanges', 'get', 'getMostRecentlyModified', 'getWhere',
+  'all', 'batchModifyDocs', 'bufferChanges', 'bufferChangesIndefinitely', 'changesSince', 'count', 'docUpdate', 'duplicate', 'find',
+  'findDescendants', 'findMostRecentlyModified', 'findStamps', 'flushChanges', 'get', 'getMostRecentlyModified', 'getOrCreateChild', 'getWhere',
   'insert', 'remove', 'removeWhere', 'unsafeRemove', 'update', 'upsert', 'withAncestors', 'withDescendants',
 ] as const;
 type Forwarded = typeof FORWARDED_NAMES[number];

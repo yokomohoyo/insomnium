@@ -127,9 +127,8 @@ export async function findByActiveEnvironmentId(activeEnvironmentId: string) {
   return db.find<WorkspaceMeta>(type, { activeEnvironmentId });
 }
 
-export async function getOrCreateByParentId(parentId: string, patch: any = {}) {
-  const doc = await getByParentId(parentId);
-  return doc || create({ ...patch, parentId },);
+export async function getOrCreateByParentId(parentId: string, patch: Partial<WorkspaceMeta> = {}) {
+  return db.getOrCreateChild<WorkspaceMeta>(type, parentId, patch);
 }
 
 export function all() {

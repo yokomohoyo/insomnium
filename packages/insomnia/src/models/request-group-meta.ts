@@ -48,6 +48,10 @@ export function getByParentId(parentId: string) {
   return db.getWhere<RequestGroupMeta>(type, { parentId });
 }
 
+export async function updateOrCreateByParentId(parentId: string, patch: Partial<RequestGroupMeta>) {
+  return update(await db.getOrCreateChild<RequestGroupMeta>(type, parentId), patch);
+}
+
 export function all() {
   return db.all<RequestGroupMeta>(type);
 }

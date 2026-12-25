@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import React, { type ComponentProps } from 'react';
 
 import { WebSocketRequestForm } from '../websocket-request-pane';
@@ -43,16 +43,16 @@ const editorArrives = () => act(async () => {
   window.dispatchEvent(new Event('editor-arrives'));
 });
 
-const mockUpdate = jest.fn(async () => {});
 jest.mock('../../../../models', () => ({
   ...(jest.requireActual('../../../../models') as object),
   webSocketPayload: {
     getByParentId: async () => ({ _id: 'ws-payload_1', value: 'the saved message' }),
-    update: (...args: []) => mockUpdate(...args),
+    updateOrCreateByParentId: async () => {},
   },
+  webSocketRequest: { getById: async () => mockRequest },
 }));
 
-const request = {
+const mockRequest = {
   _id: 'ws-req_1',
   savedMessages: [{ name: 'Greeting', value: 'hello' }],
 } as unknown as ComponentProps<typeof WebSocketRequestForm>['request'];
@@ -68,7 +68,7 @@ describe('<WebSocketRequestForm /> when its editor loads after the message is re
   });
 
   const open = async () => {
-    const form = render(<WebSocketRequestForm request={request} previewMode="application/json" environmentId="" workspaceId="wrk_1" />);
+    const form = render(<WebSocketRequestForm request={mockRequest} previewMode="application/json" environmentId="" workspaceId="wrk_1" />);
     await act(async () => {});
     return form;
   };
@@ -80,7 +80,7 @@ describe('<WebSocketRequestForm /> when its editor loads after the message is re
     await act(async () => {
       fireEvent.submit(container.querySelector('form')!);
     });
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ payload: 'the saved message' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ payload: 'the saved message' })));
 
     fireEvent.change(getByLabelText('Saved messages'), { target: { value: '0' } });
     await editorArrives();

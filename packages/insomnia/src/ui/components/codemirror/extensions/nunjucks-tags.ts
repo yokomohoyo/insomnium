@@ -6,6 +6,7 @@ import { getTagDefinitions } from '../../../../templating/index';
 import { tokenizeTag } from '../../../../templating/utils';
 import { showModal } from '../../modals/index';
 import { NunjucksModal } from '../../modals/nunjucks-modal';
+import { tagRefreshers } from '../nunjucks-tag-refresh';
 
 CodeMirror.defineExtension('enableNunjucksTags', function(
   this: CodeMirror.Editor,
@@ -42,6 +43,21 @@ CodeMirror.defineExtension('enableNunjucksTags', function(
   this.on('viewportChange', debouncedRefreshFn);
   // Trigger once right away to snappy perf
   refreshFn();
+
+  // the values its tags show, again
+  const refreshValues = () => {
+    const renderCacheKey = Math.random() + '';
+    for (const mark of this.getDoc().getAllMarks()) {
+      // @ts-expect-error -- TSCONVERSION need to extend nunjucks
+      if (mark.__nunjucks) {
+        // @ts-expect-error -- as above
+        _updateElementText((text: any) => handleRender(text, renderCacheKey), mark, mark.__template, handleGetRenderContext, showVariableSourceAndValue);
+      }
+    }
+  };
+  tagRefreshers.add(refreshValues);
+  // set by closeEditor
+  this.on('closed' as any, () => tagRefreshers.delete(refreshValues));
 },
 );
 

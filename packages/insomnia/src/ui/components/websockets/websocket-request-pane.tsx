@@ -8,11 +8,14 @@ import { binaryEncodingOf } from '../../../main/network/websocket-frames';
 import * as models from '../../../models';
 import type { Environment } from '../../../models/environment';
 import type { WebSocketRequest } from '../../../models/websocket-request';
+import { renderWebSocketConnection, WebSocketSettingsError } from '../../../network/websocket-connect';
 import { tryToInterpolateRequestOrShowRenderErrorModal } from '../../../utils/try-interpolate';
-import { buildQueryStringFromParams, joinUrlAndQueryString } from '../../../utils/url/querystring';
+import { useOutsideChanges } from '../../hooks/use-outside-changes';
 import { useReadyState, useShowConnectionWhenOpened } from '../../hooks/use-ready-state';
 import { useRequestSetter } from '../../hooks/use-request';
-import { useActiveRequestSyncVCSVersion, useGitVCSVersion } from '../../hooks/use-vcs-version';
+import { useTagRefresh } from '../../hooks/use-tag-refresh';
+import { useGitVCSVersion } from '../../hooks/use-vcs-version';
+import { settleEdits, trackSave } from '../../pending-edits';
 import { requestPath } from '../../routes/paths';
 import type { ConnectActionParams, WebSocketRequestLoaderData } from '../../routes/request';
 import type { RootLoaderData } from '../../routes/root';
@@ -97,11 +100,12 @@ interface FormProps {
 }
 
 export const WebSocketRequestForm: FC<FormProps> = ({
-  request,
+  request: shown,
   previewMode,
   environmentId,
   workspaceId,
 }) => {
+  const request = shown;
   const editorRef = useRef<CodeEditorHandle>(null);
   // connecting goes through the route's connect action, as the URL bar's
   // button does, so the new response shows (it waits for it)
@@ -132,6 +136,12 @@ export const WebSocketRequestForm: FC<FormProps> = ({
   // NOTE: Nunjucks interpolation can throw errors
   const interpolateOpenAndSend = async (payload: string) => {
     try {
+      // what was typed last, saved first
+      await settleEdits();
+      const request = await models.webSocketRequest.getById(shown._id);
+      if (!request) {
+        return;
+      }
       const renderedMessage = await tryToInterpolateRequestOrShowRenderErrorModal({ request, environmentId, payload });
       const readyState = await window.main.webSocket.readyState.getCurrent({ requestId: request._id });
       if (socketIo) {
@@ -156,24 +166,8 @@ export const WebSocketRequestForm: FC<FormProps> = ({
         return;
       }
       if (!readyState) {
-        const workspaceCookieJar = await models.cookieJar.getOrCreateForParentId(workspaceId);
-        const rendered = await tryToInterpolateRequestOrShowRenderErrorModal({
-          request,
-          environmentId,
-          payload: {
-            url: request.url,
-            headers: request.headers,
-            authentication: request.authentication,
-            parameters: request.parameters.filter(p => !p.disabled),
-            workspaceCookieJar,
-          },
-        });
         const connectParams: ConnectActionParams = {
-          url: joinUrlAndQueryString(rendered.url, buildQueryStringFromParams(rendered.parameters)),
-          headers: rendered.headers,
-          authentication: rendered.authentication,
-          cookieJar: rendered.workspaceCookieJar,
-          suppressUserAgent: false,
+          ...await renderWebSocketConnection(request, environmentId, workspaceId),
           initialPayload: renderedMessage,
           initialPayloadBinary: binary,
         };
@@ -191,6 +185,8 @@ export const WebSocketRequestForm: FC<FormProps> = ({
           request,
           error: err,
         });
+      } else if (err instanceof WebSocketSettingsError) {
+        showAlert({ title: err.protocol, message: err.message });
       } else {
         showAlert({
           title: 'Unexpected Request Failure',
@@ -237,18 +233,8 @@ export const WebSocketRequestForm: FC<FormProps> = ({
     }
   };
 
-  const upsertPayloadWithValue = async (value: string) => {
-    const payload = await models.webSocketPayload.getByParentId(request._id);
-    if (payload) {
-      await models.webSocketPayload.update(payload, { value });
-    } else {
-      await models.webSocketPayload.create({
-        parentId: request._id,
-        value,
-        mode: previewMode,
-      });
-    }
-  };
+  // (each keystroke's save may come before the last one's is done)
+  const upsertPayloadWithValue = (value: string) => trackSave(models.webSocketPayload.updateOrCreateByParentId(request._id, { value, mode: previewMode }));
 
   // TODO(@dmarby): Wrap the CodeEditor in a NunjucksEnabledProvider here?
   // To allow for disabling rendering of messages based on a per-request setting.
@@ -349,7 +335,7 @@ interface Props {
 // currently this is blocked by the way page layout divide the panes with dragging functionality
 // TODO: @gatzjames discuss above assertion in light of request and settings drills
 export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
-  const { activeRequest, activeRequestMeta } = useRouteLoaderData('request/:requestId') as WebSocketRequestLoaderData;
+  const { activeRequest } = useRouteLoaderData('request/:requestId') as WebSocketRequestLoaderData;
 
   const { workspaceId, requestId } = useParams() as { organizationId: string; projectId: string; workspaceId: string; requestId: string };
   const readyState = useReadyState({ requestId: activeRequest._id, protocol: 'webSocket' });
@@ -379,35 +365,24 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
 
   const changeMode = (mode: string) => {
     setPreviewMode(mode);
-    upsertPayloadWithMode(mode);
+    // @TODO: multiple payloads
+    trackSave(models.webSocketPayload.updateOrCreateByParentId(requestId, { mode }));
   };
 
-  const upsertPayloadWithMode = async (mode: string) => {
-    // @TODO: multiple payloads
-    const payload = await models.webSocketPayload.getByParentId(requestId);
-    if (payload) {
-      await models.webSocketPayload.update(payload, { mode });
-    } else {
-      await models.webSocketPayload.create({
-        parentId: requestId,
-        value: '',
-        mode,
-      });
-    }
-  };
   const [isRequestSettingsModalOpen, setIsRequestSettingsModalOpen] = useState(false);
 
   const gitVersion = useGitVCSVersion();
-  const activeRequestSyncVersion = useActiveRequestSyncVCSVersion();
   const patchRequest = useRequestSetter();
-  // Reset the response pane state when we switch requests, the environment gets modified, or the (Git|Sync)VCS version changes
-  const uniqueKey = `${environment?.modified}::${requestId}::${gitVersion}::${activeRequestSyncVersion}::${activeRequestMeta.activeResponseId}`;
+  useTagRefresh();
+  // as in request-pane.tsx: never mounted again because of a response or an environment's save
+  const outside = useOutsideChanges(activeRequest);
+  const keyOf = (...fields: string[]) => `${gitVersion}::${outside(...fields)}`;
 
   return (
     <Pane type="request">
       <PaneHeader>
         <WebSocketActionBar
-          key={uniqueKey}
+          key={keyOf('url')}
           request={activeRequest}
           environmentId={environment?._id || ''}
           defaultValue={activeRequest.url}
@@ -434,7 +409,7 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
               </SendButton>
             </PaneSendButton>
             <WebSocketRequestForm
-              key={uniqueKey}
+              key={keyOf()}
               request={activeRequest}
               previewMode={previewMode}
               environmentId={environment?._id || ''}
@@ -456,7 +431,7 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
           }
         >
           {disabled && <PaneReadOnlyBanner />}
-          <SocketIoEditor key={uniqueKey} request={activeRequest} disabled={disabled} />
+          <SocketIoEditor key={keyOf('socketIo')} request={activeRequest} disabled={disabled} />
         </TabItem>
         <TabItem
           key="mqtt"
@@ -472,7 +447,7 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
           }
         >
           {disabled && <PaneReadOnlyBanner />}
-          <MqttEditor key={uniqueKey} request={activeRequest} disabled={disabled} />
+          <MqttEditor key={keyOf('mqtt')} request={activeRequest} disabled={disabled} />
         </TabItem>
         <TabItem
           key="graphql"
@@ -488,12 +463,12 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
           }
         >
           {disabled && <PaneReadOnlyBanner />}
-          <GraphqlSubscriptionEditor key={uniqueKey} request={activeRequest} disabled={disabled} />
+          <GraphqlSubscriptionEditor key={keyOf('graphqlSubscription')} request={activeRequest} disabled={disabled} />
         </TabItem>
         <TabItem key="auth" title={<AuthDropdown authTypes={supportedAuthTypes} disabled={disabled} />}>
           {disabled && <PaneReadOnlyBanner />}
           <AuthWrapper
-            key={uniqueKey}
+            key={keyOf('authentication')}
             disabled={disabled}
           />
         </TabItem>
@@ -504,7 +479,7 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
               <label className="label--small no-pad-top">Url Preview</label>
               <code className="txt-sm block faint">
                 <ErrorBoundary
-                  key={uniqueKey}
+                  key={`${keyOf()}::${environment?.modified}`}
                   errorClassName="tall wide vertically-align font-error pad text-center"
                 >
                   <RenderedQueryString request={activeRequest} />
@@ -513,7 +488,7 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
             </QueryEditorPreview>
             <QueryEditorWrapper>
               <ErrorBoundary
-                key={uniqueKey}
+                key={keyOf('parameters', 'segmentParams')}
                 errorClassName="tall wide vertically-align font-error pad text-center"
               >
                 <RequestParametersEditor
@@ -532,7 +507,7 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
         <TabItem key="headers" title="Headers">
           {disabled && <PaneReadOnlyBanner />}
           <RequestHeadersEditor
-            key={uniqueKey}
+            key={keyOf('headers')}
             bulk={false}
             isDisabled={readyState}
           />

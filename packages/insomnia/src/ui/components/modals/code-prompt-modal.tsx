@@ -1,6 +1,7 @@
-import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useImperativeHandle, useRef, useState } from 'react';
 
 import { NunjucksEnabledProvider } from '../../context/nunjucks/nunjucks-enabled-context';
+import { settleEdits } from '../../pending-edits';
 import { CopyButton } from '../base/copy-button';
 import { Dropdown, DropdownButton, DropdownItem, DropdownSection, ItemContent } from '../base/dropdown';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
@@ -39,6 +40,8 @@ interface CodePromptModalHandle {
 }
 export const CodePromptModal = forwardRef<CodePromptModalHandle, ModalProps>((_, ref) => {
   const modalRef = useRef<ModalHandle>(null);
+  // what's typed so far: another syntax can mean another editor, which starts from it
+  const typed = useRef('');
   const [state, setState] = useState<CodePromptModalOptions>({
     title: 'Not Set',
     defaultValue: '',
@@ -58,6 +61,7 @@ export const CodePromptModal = forwardRef<CodePromptModalHandle, ModalProps>((_,
       modalRef.current?.hide();
     },
     show: options => {
+      typed.current = options.defaultValue;
       const realMode = typeof options.mode === 'string' ? options.mode : 'text/plain';
       setState(state => ({
         ...options,
@@ -77,8 +81,11 @@ export const CodePromptModal = forwardRef<CodePromptModalHandle, ModalProps>((_,
     hideMode,
     enableRender,
     showCopyButton,
-    onChange,
   } = state;
+  const onChange = useCallback((value: string) => {
+    typed.current = value;
+    state.onChange(value);
+  }, [state]);
 
   return (
     <Modal ref={modalRef} tall>
@@ -157,7 +164,8 @@ export const CodePromptModal = forwardRef<CodePromptModalHandle, ModalProps>((_,
                     icon="code"
                     label={MODES[mode]}
                     onClick={() => {
-                      setState(state => ({ ...state, mode }));
+                      settleEdits();
+                      setState(state => ({ ...state, mode, defaultValue: typed.current }));
                       state.onModeChange?.(mode);
                     }}
                   />

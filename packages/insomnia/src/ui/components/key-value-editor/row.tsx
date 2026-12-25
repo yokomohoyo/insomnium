@@ -33,7 +33,8 @@ interface Props {
   handleGetAutocompleteValueConstants?: AutocompleteHandler;
   hideButtons?: boolean;
   namePlaceholder?: string;
-  onChange: (pair: Pair) => void;
+  // only what was edited: the rest of the pair may have changed since this row was drawn
+  onChange: (patch: Partial<Pair>) => void;
   onDelete?: (pair: Pair) => void;
   pair: Pair;
   readOnly?: boolean;
@@ -92,7 +93,7 @@ export const Row: FC<Props> = ({
             isInfered={readOnlyField}
             getAutocompleteConstants={() => handleGetAutocompleteNameConstants?.(pair) || []}
             readOnly={readOnly || readOnlyField}
-            onChange={name => onChange({ ...pair, name })}
+            onChange={name => onChange({ name })}
           />
         </div>
         <div
@@ -106,7 +107,7 @@ export const Row: FC<Props> = ({
               showFileIcon
               className="btn btn--outlined btn--super-duper-compact wide ellipsis"
               path={pair.fileName || ''}
-              onChange={fileName => onChange({ ...pair, fileName })}
+              onChange={fileName => onChange({ fileName })}
             />
           ) : isMultiline ? (
             <button
@@ -115,10 +116,10 @@ export const Row: FC<Props> = ({
                 submitName: 'Done',
                 title: `Edit ${pair.name}`,
                 defaultValue: pair.value,
-                onChange: (value: string) => onChange({ ...pair, value }),
+                onChange: (value: string) => onChange({ value }),
                 enableRender: enabled,
                 mode: pair.multiline && typeof pair.multiline === 'string' ? pair.multiline : 'text/plain',
-                onModeChange: (mode: string) => onChange({ ...pair, multiline: mode }),
+                onModeChange: (mode: string) => onChange({ multiline: mode }),
               })}
             >
               <i className="fa fa-pencil-square-o space-right" />
@@ -131,7 +132,7 @@ export const Row: FC<Props> = ({
               readOnly={readOnly}
               placeholder={valuePlaceholder || 'Value'}
               defaultValue={pair.value}
-              onChange={value => onChange({ ...pair, value })}
+              onChange={value => onChange({ value })}
               getAutocompleteConstants={() => handleGetAutocompleteValueConstants?.(pair) || []}
             />
           )
@@ -149,7 +150,7 @@ export const Row: FC<Props> = ({
               readOnly={readOnly}
               placeholder={descriptionPlaceholder || 'Description'}
               defaultValue={pair.description || ''}
-              onChange={description => onChange({ ...pair, description })}
+              onChange={description => onChange({ description })}
             />
           </div>
         ) : null}
@@ -166,14 +167,14 @@ export const Row: FC<Props> = ({
             <DropdownItem aria-label='Text'>
               <ItemContent
                 label="Text"
-                onClick={() => onChange({ ...pair, type: 'text', multiline: false })}
+                onClick={() => onChange({ type: 'text', multiline: false })}
               />
             </DropdownItem>
             <DropdownItem aria-label='Text (Multi-line)'>
               {allowMultiline && (
                 <ItemContent
                   label="Text (Multi-line)"
-                  onClick={() => onChange({ ...pair, type: 'text', multiline: true })}
+                  onClick={() => onChange({ type: 'text', multiline: true })}
                 />
               )}
             </DropdownItem>
@@ -181,7 +182,7 @@ export const Row: FC<Props> = ({
               {allowFile && (
                 <ItemContent
                   label="File"
-                  onClick={() => onChange({ ...pair, type: 'file' })}
+                  onClick={() => onChange({ type: 'file' })}
                 />
               )}
             </DropdownItem>
@@ -190,7 +191,7 @@ export const Row: FC<Props> = ({
 
         {!hideButtons ? (
           <button
-            onClick={() => onChange({ ...pair, disabled: !pair.disabled })}
+            onClick={() => onChange({ disabled: !pair.disabled })}
             title={pair.disabled ? 'Enable item' : 'Disable item'}
           >
             {pair.disabled ? (

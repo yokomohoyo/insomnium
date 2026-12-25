@@ -54,29 +54,12 @@ export function getByParentId(parentId: string) {
 }
 
 export async function getOrCreateByParentId(parentId: string) {
-  const requestMeta = await getByParentId(parentId);
-
-  if (requestMeta) {
-    return requestMeta;
-  }
-
-  return create({ parentId });
+  expectParentToBeGrpcRequest(parentId);
+  return db.getOrCreateChild<GrpcRequestMeta>(type, parentId);
 }
 
 export async function updateOrCreateByParentId(parentId: string, patch: Partial<GrpcRequestMeta>) {
-  const requestMeta = await getByParentId(parentId);
-
-  if (requestMeta) {
-    return update(requestMeta, patch);
-  } else {
-    const newPatch = Object.assign(
-      {
-        parentId,
-      },
-      patch,
-    );
-    return create(newPatch);
-  }
+  return update(await getOrCreateByParentId(parentId), patch);
 }
 
 export function all() {

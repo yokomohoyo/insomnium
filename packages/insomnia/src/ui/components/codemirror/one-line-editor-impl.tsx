@@ -222,6 +222,9 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
     }
   }, [defaultValue, isInfered]);
 
+  // (a WebSocket's URL is locked while it's connected, in the same editor)
+  useEffect(() => codeMirror.current?.setOption('readOnly', !!readOnly), [readOnly]);
+
   useEffect(() => window.main.on('context-menu-command', (_, { key, tag }) =>
     id === key && codeMirror.current?.replaceSelection(tag)), [id]);
 
