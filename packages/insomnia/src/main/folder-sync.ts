@@ -10,7 +10,9 @@
 // What it takes in is only what changed: a file whose text differs from what
 // the sync last wrote or read there. A document goes when its file is
 // deleted, never because a file couldn't be read: that file is left as it is
-// until it reads again (a half-saved edit, a merge conflict).
+// until it reads again (a half-saved edit, a merge conflict). When the
+// collection itself is deleted, or the folder is gone, the sync leaves the
+// other as it is.
 import { ipcMain } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -20,7 +22,7 @@ import { generateId } from '../common/misc';
 import type { BaseModel } from '../models';
 import * as models from '../models';
 import type { WorkspaceMeta } from '../models/workspace-meta';
-import { COLLECTION_FILE, collectionFiles, comparable, FOLDER_FILE, type FolderDocs, folderDocs, REQUEST_TYPES, type SyncDoc } from '../sync/folder/layout';
+import { COLLECTION_FILE, collectionFiles, comparable, FOLDER_FILE, type FolderDocs, folderDocs, idsIn, REQUEST_TYPES, type SyncDoc } from '../sync/folder/layout';
 import { folderSchema, SCHEMA_DIR, SCHEMA_FILE } from '../sync/folder/schema';
 
 const SCHEMA_TEXT = JSON.stringify(folderSchema, null, 2) + '\n';
@@ -29,6 +31,8 @@ const SYNCED_TYPES = new Set(['Workspace', 'Environment', 'RequestGroup', ...REQ
 // what the sync holds for a file of its own it couldn't read: never the file's text
 const UNREAD = '\u0000';
 const SETTLE_MS = 300;
+// how often to look for a folder that's gone
+const LOOK_AGAIN_MS = 10_000;
 
 const newId = (type: string) => generateId(models.getModel(type)?.prefix || 'doc');
 
@@ -37,12 +41,12 @@ interface FolderContents {
   // what isn't a plain file or folder (links, devices), lowercase: the
   // collection's files are named around them, and never written through them
   blocked: Set<string>;
-  // the folders that couldn't be read: what's in them isn't known, so none of
-  // it is taken as deleted, or written over
+  // the folders and files that couldn't be read: what's in them isn't known, so
+  // none of it is taken as deleted, or written over
   unreadable: string[];
 }
 
-const isUnder = (rel: string, folders: string[]) => folders.some(folder => rel.startsWith(`${folder}/`));
+const isUnder = (rel: string, folders: string[]) => folders.some(folder => rel === folder || rel.startsWith(`${folder}/`));
 
 async function readFolder(root: string): Promise<FolderContents> {
   const files = new Map<string, string>();
@@ -65,7 +69,12 @@ async function readFolder(root: string): Promise<FolderContents> {
         await walk(path.join(dir, entry.name), rel);
       } else if (entry.isFile()) {
         if (entry.name.endsWith('.yaml')) {
-          files.set(rel, await fs.promises.readFile(path.join(dir, entry.name), 'utf8'));
+          await fs.promises.readFile(path.join(dir, entry.name), 'utf8').then(content => files.set(rel, content), err => {
+            // (locked, by an editor say; one that's gone since is just gone)
+            if (err?.code !== 'ENOENT') {
+              unreadable.push(rel);
+            }
+          });
         }
       } else {
         blocked.add(rel.toLowerCase());
@@ -90,6 +99,7 @@ export class FolderSync {
   private watcher?: fs.FSWatcher;
   private timer?: NodeJS.Timeout;
   private running: Promise<void> = Promise.resolve();
+  private stopped = false;
 
   constructor(readonly workspaceId: string, readonly root: string) {}
 
@@ -101,11 +111,17 @@ export class FolderSync {
     return (await db.withDescendants(workspace)).filter(doc => SYNCED_TYPES.has(doc.type)) as SyncDoc[];
   }
 
+  // the files' documents. The base environment is the collection's own, whatever its file says.
+  private async parse(files: Map<string, string>, resolveId?: Parameters<typeof folderDocs>[2]) {
+    const base = await models.environment.getByParentId(this.workspaceId);
+    return folderDocs(files, newId, resolveId, base?._id);
+  }
+
   async start() {
     await fs.promises.mkdir(this.root, { recursive: true });
     const { files, unreadable } = await readFolder(this.root);
     if (files.has(COLLECTION_FILE)) {
-      const parsed = folderDocs(files, newId);
+      const parsed = await this.parse(files);
       const workspace = parsed.docs.find(doc => doc.type === 'Workspace');
       if (workspace && workspace._id !== this.workspaceId) {
         throw new Error(`This folder has another collection, "${workspace.name}". Choose an empty folder, or this collection's own.`);
@@ -116,38 +132,58 @@ export class FolderSync {
       // and what was deleted then, of what the folder held before; unless a
       // file or a folder couldn't be read, when what it held isn't known
       if (taken && !parsed.failed.size && !unreadable.length) {
-        await this.removeMissing(new Set(meta.folderSyncIds || []), parsed);
+        await this.removeMissing(new Set(meta.folderSyncIds || []), parsed, files);
       }
       // the collection's files it couldn't read (and those in a folder whose
       // own file it couldn't): the sync's, left alone until they read
+      // and any other that names one of its documents (a request in a folder without its own file, say)
+      const ours = new Set((await this.docs()).map(doc => doc._id));
       const folders = [...files.keys()].filter(rel => rel.endsWith(`/${FOLDER_FILE}`)).map(rel => rel.slice(0, rel.lastIndexOf('/')));
       for (const rel of files.keys()) {
         const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
-        if (!this.written.has(rel) && (parsed.failed.has(rel) || folders.some(folder => dir === folder || dir.startsWith(`${folder}/`)))) {
+        if (!this.written.has(rel) && (parsed.failed.has(rel) || folders.some(folder => dir === folder || dir.startsWith(`${folder}/`)) || idsIn(files.get(rel)!).some(id => ours.has(id)))) {
           this.written.set(rel, UNREAD);
         }
       }
     }
     await this.writeOut();
-    this.watcher = fs.watch(this.root, { recursive: true }, (_event, file) => {
+    this.watch();
+    if ([...this.written.values()].includes(UNREAD)) {
+      this.schedule();
+    }
+  }
+
+  private watch() {
+    const watcher = fs.watch(this.root, { recursive: true }, (_event, file) => {
       if (file && String(file).split(/[\\/]/).some(part => part.startsWith('.'))) {
         return;
       }
       this.schedule();
     });
+    // the folder was removed, or its drive unplugged: watched again once it's back
+    watcher.on('error', () => {
+      watcher.close();
+      this.watcher = undefined;
+      this.schedule();
+    });
+    this.watcher = watcher;
   }
 
   stop() {
+    this.stopped = true;
     this.watcher?.close();
     clearTimeout(this.timer);
   }
 
   // after a change in the folder or the app has settled
-  schedule() {
+  schedule(wait = SETTLE_MS) {
     clearTimeout(this.timer);
+    if (this.stopped) {
+      return;
+    }
     this.timer = setTimeout(() => {
       this.running = this.running.then(() => this.reconcile()).catch(err => console.error('[folder-sync]', err));
-    }, SETTLE_MS);
+    }, wait);
   }
 
   isOurs(doc: BaseModel) {
@@ -156,6 +192,23 @@ export class FolderSync {
 
   async reconcile() {
     this.problems = [];
+    // the collection was deleted in the app: its files stay
+    if (!await models.workspace.getById(this.workspaceId)) {
+      this.stop();
+      return;
+    }
+    // the folder was moved, or its drive unplugged: nothing in it was deleted,
+    // and it isn't made again. The sync carries on once it's back.
+    if (!await fs.promises.stat(this.root).catch(() => null)) {
+      this.problem(`${this.root} isn't there`);
+      this.watcher?.close();
+      this.watcher = undefined;
+      this.schedule(LOOK_AGAIN_MS);
+      return;
+    }
+    if (!this.watcher && !this.stopped) {
+      this.watch();
+    }
     const { files, unreadable } = await readFolder(this.root);
     const changed = new Set([...files.keys()].filter(rel => files.get(rel) !== this.written.get(rel)));
     const deleted = new Set([...this.written.keys()].filter(rel => !files.has(rel) && !isUnder(rel, unreadable)));
@@ -182,8 +235,9 @@ export class FolderSync {
 
   // The changed files into the collection, and the documents of the deleted
   // ones out of it. Returns whether the folder is this collection's.
-  async takeIn(files: Map<string, string>, changed: Set<string>, deleted: Set<string>, parsed: FolderDocs = folderDocs(files, newId)) {
+  async takeIn(files: Map<string, string>, changed: Set<string>, deleted: Set<string>, given?: FolderDocs) {
     this.problems = [];
+    const parsed = given || await this.parse(files);
     parsed.problems.forEach(problem => this.problem(problem));
     const workspace = parsed.docs.find(doc => doc.type === 'Workspace');
     if (!workspace) {
@@ -221,7 +275,7 @@ export class FolderSync {
         anew.set(key(doc._id, parsed.paths[index]), newId(doc.type));
       }
     }
-    const resolved = anew.size ? folderDocs(files, newId, (id, _type, rel) => anew.get(key(id, rel))) : parsed;
+    const resolved = anew.size ? await this.parse(files, (id, _type, rel) => anew.get(key(id, rel))) : parsed;
 
     const taken = new Map<string, string[]>();
     for (const [index, doc] of resolved.docs.entries()) {
@@ -254,9 +308,15 @@ export class FolderSync {
       this.held.set(rel, ids);
     }
 
-    // only a deleted file's documents go, and not if they moved to another file
+    // only a deleted file's documents go, and not if they moved to another
+    // file; nor a folder whose requests' files are still there (its own is written again)
     const inFolder = new Set(resolved.docs.map(doc => doc._id));
     for (const rel of deleted) {
+      const dir = rel.endsWith(`/${FOLDER_FILE}`) ? rel.slice(0, -FOLDER_FILE.length) : null;
+      if (dir && [...files.keys()].some(other => other.startsWith(dir) && this.held.get(other)?.length)) {
+        this.written.delete(rel);
+        continue;
+      }
       for (const id of this.held.get(rel) || []) {
         const doc = current.get(id);
         if (doc && !inFolder.has(id) && this.isRemovable(doc)) {
@@ -278,8 +338,15 @@ export class FolderSync {
   }
 
   // at the start: what the folder held before and doesn't now
-  private async removeMissing(known: Set<string>, parsed: FolderDocs) {
-    const inFolder = new Set(parsed.docs.map(doc => doc._id));
+  private async removeMissing(known: Set<string>, parsed: FolderDocs, files: Map<string, string>) {
+    // (a file that's there but isn't taken in still has its document, and the folders it's in)
+    const inFolder = new Set([...parsed.docs.map(doc => doc._id), ...[...files.values()].flatMap(idsIn)]);
+    const parents = new Map((await this.docs()).map(doc => [doc._id, doc.parentId]));
+    for (const id of [...inFolder]) {
+      for (let parent = parents.get(id); parent && !inFolder.has(parent); parent = parents.get(parent)) {
+        inFolder.add(parent);
+      }
+    }
     for (const doc of await this.docs()) {
       if (known.has(doc._id) && !inFolder.has(doc._id) && this.isRemovable(doc)) {
         const stillThere = await db.get(doc.type, doc._id);
@@ -312,9 +379,12 @@ export class FolderSync {
   // the files of what's gone
   async writeOut() {
     const docs = await this.docs();
+    if (!docs.length) {
+      return;
+    }
     const { files: onDisk, blocked, unreadable } = await readFolder(this.root);
     // what's in the folder and isn't the sync's: never written over
-    const reserved = new Set([...blocked, ...[...onDisk.keys()].filter(rel => !this.written.has(rel)).map(rel => rel.toLowerCase())]);
+    const reserved = new Set([...blocked, ...unreadable.filter(rel => rel.endsWith('.yaml') && !this.written.has(rel)).map(rel => rel.toLowerCase()), ...[...onDisk.keys()].filter(rel => !this.written.has(rel)).map(rel => rel.toLowerCase())]);
     const files = collectionFiles(docs, reserved);
     // a file of the sync's that changed and wasn't taken in (it doesn't read,
     // or its folder's file doesn't) is an edit in progress: left as it is
@@ -327,7 +397,7 @@ export class FolderSync {
       await fs.promises.writeFile(schemaPath, SCHEMA_TEXT).catch(err => this.problem(`${SCHEMA_DIR}/${SCHEMA_FILE}: ${err.message}`));
     }
 
-    unreadable.forEach(folder => this.problem(`${folder}: the folder can't be read`));
+    unreadable.forEach(folder => this.problem(`${folder}: it can't be read`));
 
     const written = new Map<string, string>();
     for (const [rel, content] of files) {
@@ -409,7 +479,13 @@ const listen = () => {
   }
   listening = true;
   db.onChange((changes: ChangeBufferEvent[]) => {
-    for (const sync of syncs.values()) {
+    for (const [workspaceId, sync] of syncs) {
+      // deleted in the app (or with its project): the folder keeps its files
+      if (changes.some(([event, doc]) => event === 'remove' && doc._id === workspaceId)) {
+        sync.stop();
+        syncs.delete(workspaceId);
+        continue;
+      }
       if (changes.some(([, doc]) => sync.isOurs(doc))) {
         sync.schedule();
       }
@@ -445,6 +521,11 @@ const folderSyncStatus = ({ workspaceId }: { workspaceId: string }) => syncs.get
 export async function restoreFolderSyncs() {
   const metas = await db.find<WorkspaceMeta>(models.workspaceMeta.type);
   for (const meta of metas.filter(meta => meta.syncFolderPath && meta.parentId)) {
+    // (a folder that's gone isn't made again, nor a sync for a collection that is)
+    if (!await models.workspace.getById(meta.parentId as string) || !await fs.promises.stat(meta.syncFolderPath).catch(() => null)) {
+      console.warn(`[folder-sync] ${meta.syncFolderPath} or its collection isn't there: not synced`);
+      continue;
+    }
     await startFolderSync({ workspaceId: meta.parentId as string, folder: meta.syncFolderPath })
       .catch(err => console.error(`[folder-sync] Couldn't sync ${meta.parentId} to ${meta.syncFolderPath}:`, err));
   }

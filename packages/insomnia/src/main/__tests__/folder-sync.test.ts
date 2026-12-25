@@ -265,7 +265,7 @@ describe('FolderSync', () => {
       expect(await models.requestGroup.getById(folderId)).toBeTruthy();
       expect(await models.request.getById(requestId)).toBeTruthy();
       expect(read('Orders/List orders.yaml')).toContain('url: https://shop.example.com/orders');
-      expect(sync.problems.join()).toContain("Orders: the folder can't be read");
+      expect(sync.problems.join()).toContain("Orders: it can't be read");
 
       // and the change goes out once it reads again
       await sync.reconcile();
@@ -311,5 +311,119 @@ describe('FolderSync', () => {
     await sync.reconcile();
     expect(read('Orders/List orders.yaml')).toContain('url: https://shop.example.com/new');
     expect(sync.problems).toEqual([]);
+  });
+
+  const reopen = async () => {
+    const reopened = new FolderSync(workspaceId, root);
+    await reopened.start();
+    reopened.stop();
+    return reopened;
+  };
+
+  it('leaves the files when the collection is deleted in the app', async () => {
+    await models.workspace.remove((await models.workspace.getById(workspaceId))!);
+
+    await sync.reconcile();
+
+    expect(read('Orders/List orders.yaml')).toContain(requestId);
+    expect(fs.existsSync(path.join(root, 'insomnium.yaml'))).toBe(true);
+    expect(await models.workspaceMeta.getByParentId(workspaceId)).toBeFalsy();
+  });
+
+  it("keeps the collection, and doesn't make the folder again, when it's gone", async () => {
+    fs.rmSync(root, { recursive: true });
+
+    await sync.reconcile();
+
+    expect(fs.existsSync(root)).toBe(false);
+    expect(await models.request.getById(requestId)).toBeTruthy();
+    expect(sync.problems).toEqual([`${root} isn't there`]);
+  });
+
+  describe("a folder whose own file is deleted, while its requests' files stay", () => {
+    beforeEach(() => fs.rmSync(path.join(root, 'Orders/_folder.yaml')));
+    const expectKept = async () => {
+      expect((await models.request.getById(requestId))?.parentId).toBe(folderId);
+      expect(read('Orders/_folder.yaml')).toContain(folderId);
+      expect(read('Orders/List orders.yaml')).toContain(requestId);
+      expect(fs.readdirSync(path.join(root, 'Orders'))).toHaveLength(2);
+    };
+
+    it('keeps the folder and its requests, and writes its file again', async () => {
+      await sync.reconcile();
+      await expectKept();
+    });
+
+    it('does so when it was deleted while the app was closed', async () => {
+      const reopened = await reopen();
+      await reopened.reconcile();
+      await expectKept();
+    });
+  });
+
+  it("removes a folder that's deleted with everything in it", async () => {
+    fs.rmSync(path.join(root, 'Orders'), { recursive: true });
+
+    await sync.reconcile();
+
+    expect(await models.requestGroup.getById(folderId)).toBeNull();
+    expect(await models.request.getById(requestId)).toBeNull();
+  });
+
+  it("keeps the sub environments, and a request of a type it doesn't know, at the next start", async () => {
+    const base = await models.environment.getOrCreateForParentId(workspaceId);
+    const staging = await models.environment.create({ parentId: base._id, name: 'Staging', data: { a: 1 } });
+    await sync.reconcile();
+    fs.rmSync(path.join(root, 'environments/_base.yaml'));
+    write('Orders/List orders.yaml', read('Orders/List orders.yaml').replace('type: Request', 'type: Reqest'));
+
+    const reopened = await reopen();
+    await reopened.reconcile();
+
+    expect((await models.environment.getById(staging._id))?.data).toEqual({ a: 1 });
+    expect(await models.request.getById(requestId)).toBeTruthy();
+    expect(read('Orders/List orders.yaml')).toContain('type: Reqest');
+    expect(fs.readdirSync(path.join(root, 'environments')).sort()).toEqual(['Staging.yaml', '_base.yaml']);
+  });
+
+  it('takes in a base environment without its _id as the one there is', async () => {
+    const base = await models.environment.getOrCreateForParentId(workspaceId);
+    write('environments/_base.yaml', 'type: Environment\nname: Base\ndata:\n  host: new.example.com\n');
+
+    await sync.reconcile();
+
+    expect(await models.environment.findByParentId(workspaceId)).toHaveLength(1);
+    expect((await models.environment.getById(base._id))?.data).toEqual({ host: 'new.example.com' });
+    expect(read('environments/_base.yaml')).toContain(`_id: ${base._id}`);
+  });
+
+  it("takes in the others when a file can't be read, and keeps what it held", async () => {
+    write('Orders/Refund.yaml', 'type: Request\nname: Refund\n');
+    const readFile = fs.promises.readFile;
+    const spy = jest.spyOn(fs.promises, 'readFile').mockImplementation((async (file: string, ...rest: ['utf8']) => {
+      if (String(file).endsWith('List orders.yaml')) {
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      }
+      return readFile(file, ...rest);
+    }) as any);
+    try {
+      await sync.reconcile();
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((await models.request.findByParentId(folderId)).map(request => request.name).sort()).toEqual(['List orders', 'Refund']);
+    expect(fs.readdirSync(path.join(root, 'Orders')).sort()).toEqual(['List orders.yaml', 'Refund.yaml', '_folder.yaml']);
+  });
+
+  it("takes in values that aren't of the kind the app has there", async () => {
+    write('Orders/Odd.yaml', 'type: Request\nname: 404\nurl:\nheaders:\nparameters:\n');
+
+    await sync.reconcile();
+    await sync.reconcile();
+
+    const odd = (await models.request.findByParentId(folderId)).find(request => request._id !== requestId);
+    expect(odd).toMatchObject({ name: '404', url: '', headers: [], parameters: [] });
+    expect(read('Orders/404.yaml')).toContain(odd!._id);
   });
 });

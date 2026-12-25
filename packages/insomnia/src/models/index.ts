@@ -159,6 +159,38 @@ export function canDuplicate(type: string) {
   return model ? model.canDuplicate : false;
 }
 
+// A document from a file (an import, a synced folder, Git) can hold anything:
+// `name: 404` and an empty `headers:` are a number and null in YAML. What isn't
+// what the model has there is made so, or the model's default, once, here,
+// rather than in everything that reads it.
+function withModelTypes(doc: Record<string, any>, defaults: Record<string, any>) {
+  for (const [key, standard] of Object.entries(defaults)) {
+    const value = doc[key];
+    if (standard === null || standard === undefined || value === undefined || key === 'parentId') {
+      continue;
+    }
+    if (typeof standard === 'string') {
+      if (typeof value !== 'string') {
+        doc[key] = value === null || typeof value === 'object' ? standard : String(value);
+      }
+    } else if (Array.isArray(standard)) {
+      // (authentication was one strategy once, still read as such)
+      if (!Array.isArray(value) && !(key === 'authentication' && value && typeof value === 'object')) {
+        doc[key] = standard;
+      } else if (Array.isArray(value) && value.some(item => item === null || item === undefined)) {
+        doc[key] = value.filter(item => item !== null && item !== undefined);
+      }
+    } else if (typeof standard === 'object') {
+      // (a request's body was text once: its migration takes it)
+      if (value === null || (typeof value !== 'object' && !(key === 'body' && typeof value === 'string'))) {
+        doc[key] = standard;
+      }
+    } else if (value === null || (typeof standard === 'number' && typeof value !== 'number')) {
+      doc[key] = standard;
+    }
+  }
+}
+
 export async function initModel<T extends BaseModel>(type: string, ...sources: Record<string, any>[]): Promise<T> {
   const model = getModel(type);
 
@@ -182,6 +214,9 @@ export async function initModel<T extends BaseModel>(type: string, ...sources: R
     model.init(),
   );
   const fullObject = Object.assign({}, objectDefaults, ...sources);
+  if (model.canSync || isExportedModelType(type)) {
+    withModelTypes(fullObject, objectDefaults);
+  }
 
   // Generate an _id if there isn't one yet
   if (!fullObject._id) {
