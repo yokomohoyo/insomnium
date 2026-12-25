@@ -139,10 +139,7 @@ const UnitTestItemView = ({
         defaultValue={unitTest ? unitTest.code : ''}
         getAutocompleteSnippets={() => {
           const value = editorRef.current?.getValue() || '';
-          const variables = value.split('const ').filter(x => x).map(x => x.split(' ')[0]);
-          const numbers = variables.map(x => parseInt(x.match(/(\d+)/)?.[0] || ''))?.filter(x => !isNaN(x));
-          const highestNumberedConstant = Math.max(...numbers);
-          const variableName = 'response' + (highestNumberedConstant + 1);
+          const variableName = nextResponseName(value);
           return [
             {
               name: 'Send Current Request',
@@ -179,6 +176,13 @@ const UnitTestItemView = ({
       />
     </UnitTestItem>
   );
+};
+
+// the name for a snippet's response: numbered after the ones in the test
+export const nextResponseName = (code: string) => {
+  const variables = code.split('const ').filter(x => x).map(x => x.split(' ')[0]);
+  const numbers = variables.map(x => parseInt(x.match(/(\d+)/)?.[0] || '')).filter(x => !isNaN(x));
+  return `response${Math.max(0, ...numbers) + 1}`;
 };
 
 export const indexLoader: LoaderFunction = async ({ params }) => {
@@ -220,7 +224,8 @@ export const loader: LoaderFunction = async ({ params }): Promise<LoaderData> =>
 
   const workspace = await models.workspace.getById(workspaceId);
   guard(workspace, 'Workspace not found');
-  const workspaceEntities = await database.withDescendants(workspace);
+  // (stopping at the requests: their responses and versions can be many times as much)
+  const workspaceEntities = await database.withDescendants(workspace, models.request.type);
   const requests: Request[] = workspaceEntities.filter(isRequest);
 
   const unitTestSuite = await database.getWhere(models.unitTestSuite.type, {

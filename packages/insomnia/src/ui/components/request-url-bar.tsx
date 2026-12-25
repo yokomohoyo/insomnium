@@ -1,5 +1,5 @@
 
-import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useImperativeHandle, useRef, useState } from 'react';
 import { useFetcher, useParams, useRouteLoaderData } from 'react-router-dom';
 import { useInterval } from 'react-use';
 import styled from 'styled-components';
@@ -38,7 +38,6 @@ const StyledDropdownButton = styled(DropdownButton)({
 interface Props {
   handleAutocompleteUrls: () => Promise<string[]>;
   uniquenessKey: string;
-  setLoading: (l: boolean) => void;
   onPaste: (text: string) => void;
 }
 
@@ -49,7 +48,6 @@ interface RequestUrlBarHandle {
 export const RequestUrlBar = forwardRef<RequestUrlBarHandle, Props>(({
   handleAutocompleteUrls,
   uniquenessKey,
-  setLoading,
   onPaste,
 }, ref) => {
   const {
@@ -74,14 +72,6 @@ export const RequestUrlBar = forwardRef<RequestUrlBarHandle, Props>(({
   const [currentInterval, setCurrentInterval] = useState<number | null>(null);
   const [currentTimeout, setCurrentTimeout] = useState<number | undefined>(undefined);
   const fetcher = useFetcher();
-  // TODO: unpick this loading hack
-  useEffect(() => {
-    if (fetcher.state !== 'idle') {
-      setLoading(true);
-    } else {
-      setLoading(false);
-    }
-  }, [fetcher.state, setLoading]);
   const { organizationId, projectId, workspaceId, requestId } = useParams() as { organizationId: string; projectId: string; workspaceId: string; requestId: string };
   const connect = (connectParams: ConnectActionParams) => {
     fetcher.submit(JSON.stringify(connectParams),

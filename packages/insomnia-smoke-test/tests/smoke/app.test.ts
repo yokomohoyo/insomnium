@@ -87,3 +87,19 @@ test('can cancel requests @ci', async ({ app, page }) => {
   await page.getByRole('button', { name: 'Cancel Request' }).click();
   await expect(page.getByText('Request was cancelled')).toBeVisible();
 });
+
+test('a request left while it is sending can still be cancelled @ci', async ({ app, page }) => {
+  await importIntoCollection(app, page, await loadFixture('smoke-test-collection.yaml'));
+
+  await openRequest(page, 'delayed request');
+  await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+  const cancel = page.getByRole('button', { name: 'Cancel Request' });
+  await expect(cancel).toBeVisible();
+
+  await openRequest(page, 'sends request with cookie and get cookie in response');
+  await expect(cancel).toBeHidden();
+
+  await openRequest(page, 'delayed request');
+  await cancel.click();
+  await expect(page.getByText('Request was cancelled')).toBeVisible();
+});

@@ -10,7 +10,7 @@ import path from 'path';
 
 import { globalBeforeEach } from '../../../__jest__/before-each';
 import * as models from '../../../models';
-import { cancel, sendMessage, start } from '../grpc';
+import { cancel, closeCallsOf, sendMessage, start } from '../grpc';
 
 jest.unmock('@grpc/grpc-js');
 jest.mock('worker_threads', () => (jest.requireActual('../../../__jest__/proto-worker') as { workerThreads: unknown }).workerThreads);
@@ -25,7 +25,7 @@ describe('gRPC calls', () => {
   let port: number;
   let served: string[];
   let told: [string, any][];
-  const event = { reply: (channel: string, _id: string, value: unknown) => told.push([channel.replace('grpc.', ''), value]) } as any;
+  const event = { sender: { id: 1 }, reply: (channel: string, _id: string, value: unknown) => told.push([channel.replace('grpc.', ''), value]) } as any;
   const names = () => told.map(([name]) => name);
   const call = (method: string, text: string) => start(event, {
     request: { _id: 'greq_1', parentId: null, url: `127.0.0.1:${port}`, metadata: [], protoFileId, protoMethodName: `/p.S/${method}`, body: { text } } as any,
@@ -87,6 +87,16 @@ describe('gRPC calls', () => {
     await new Promise(resolve => setTimeout(resolve, 100));
     expect(names().filter(name => name === 'error')).toHaveLength(1);
     expect(names().filter(name => name === 'end')).toHaveLength(1);
+  });
+
+  it("ends a window's calls without ending another window's", async () => {
+    await call('Chat', '');
+    closeCallsOf(2);
+    sendMessage(event, { requestId: 'greq_1', body: { text: '{"x":"still open"}' } });
+    await until(() => names().includes('data'));
+    expect(names()).not.toContain('end');
+    closeCallsOf(1);
+    await until(() => names().includes('end'));
   });
 
   it("doesn't send a call cancelled before it was made", async () => {

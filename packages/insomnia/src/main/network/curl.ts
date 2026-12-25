@@ -4,7 +4,6 @@ import { v4 as uuidV4 } from 'uuid';
 
 import { describeByteSize, generateId, getSetCookieHeaders } from '../../common/misc';
 import * as models from '../../models';
-import type { Environment } from '../../models/environment';
 import type { Response } from '../../models/response';
 import { metadataGuarded } from '../../network/metadata-hosts';
 import { urlMatchesCertHost } from '../../network/url-matches-cert-host';
@@ -102,9 +101,9 @@ const openCurlConnection = async (
   const { eventLogPath: responseBodyPath, timelinePath } = logs.open(options.requestId, responseId);
 
   const workspaceMeta = await models.workspaceMeta.getOrCreateByParentId(options.workspaceId);
-  const environmentId: string = workspaceMeta.activeEnvironmentId || 'n/a';
-  const environment: Environment | null = await models.environment.getById(environmentId || 'n/a');
-  const responseEnvironmentId = environment ? environment._id : null;
+  // as the workspace has it, as HTTP and WebSocket responses are saved: the
+  // history is filtered by it
+  const responseEnvironmentId = workspaceMeta.activeEnvironmentId ?? null;
 
   try {
     if (!options.url) {

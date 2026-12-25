@@ -723,6 +723,7 @@
   "Text Type Section": "テキストの種類セクション",
   "Text editor font": "テキスト エディターのフォント",
   "The flow begins here and follows the arrows. Add a step after the one selected with the buttons above, or draw an arrow from a step's right edge to another.": "フローはここから始まり、矢印をたどります。上のボタンで選択したステップの後にステップを追加するか、ステップの右端から別のステップへ矢印を引いてください。",
+  "The link's theme couldn't be read": "リンクのテーマを読み込めませんでした",
   "The OS environment variables templates can read with the Environment Variable tag, {tag}: comma-separated names, or prefixes ending in *. None are allowed until you list them, so a collection from someone else can't send yours anywhere.": "テンプレートが環境変数タグ {tag} で読み取れる OS の環境変数: 名前、または * で終わるプレフィックスをコンマ区切りで指定します。指定するまでは何も許可されないため、他人から受け取ったコレクションがあなたの環境変数を外部に送信することはできません。",
   "The assistant suggests a request from a description, and a commit message from your changes, with a model you choose: one on your computer, or a provider's with your own key.": "アシスタントは、選択したモデルを使って、説明からリクエストを、変更内容からコミット メッセージを提案します。モデルは、このコンピューター上のもの、または自分のキーを使ったプロバイダーのものを選べます。",
   "The base address of an OpenAI-compatible API, ending before /chat/completions. Ollama's is http://localhost:11434/v1, LM Studio's http://localhost:1234/v1, OpenAI's https://api.openai.com/v1 and Anthropic's https://api.anthropic.com/v1.": "OpenAI 互換 API のベース アドレス (/chat/completions の手前まで)。Ollama は http://localhost:11434/v1、LM Studio は http://localhost:1234/v1、OpenAI は https://api.openai.com/v1、Anthropic は https://api.anthropic.com/v1 です。",

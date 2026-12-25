@@ -80,7 +80,7 @@ export const ResponseHistoryDropdown = ({
 
   const handleDeleteResponses = useCallback(async () => {
     if (isWebSocketResponse(activeResponse)) {
-      window.main.webSocket.closeAll();
+      window.main.webSocket.close({ requestId });
     }
     fetcher.submit({}, {
       action: requestPath({ organizationId, projectId, workspaceId }, requestId, 'response/delete-all'),

@@ -149,6 +149,18 @@ export const themeFromLink = (theme: any): PluginTheme => {
   };
 };
 
+// ...from the link's theme parameter, as URLSearchParams decoded it. Some links
+// are encoded twice.
+export const themeFromLinkParam = (param: string): PluginTheme => {
+  let theme;
+  try {
+    theme = JSON.parse(param);
+  } catch {
+    theme = JSON.parse(decodeURIComponent(param));
+  }
+  return themeFromLink(theme);
+};
+
 export const containsNunjucks = (data: string) => (
   data.includes('{{') && data.includes('}}')
 );

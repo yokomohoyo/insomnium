@@ -15,6 +15,7 @@ import * as models from '../../../models';
 import { cancelRequestById } from '../../../network/cancellation';
 import { jsonPrettify } from '../../../utils/prettify/json';
 import { useRequestMetaPatcher } from '../../hooks/use-request';
+import { useRunningRequests } from '../../hooks/use-running-requests';
 import { projectPath } from '../../routes/paths';
 import type { RequestLoaderData } from '../../routes/request';
 import type { RootLoaderData } from '../../routes/root';
@@ -41,12 +42,8 @@ import { BlankPane } from './blank-pane';
 import { Pane, PaneHeader } from './pane';
 import { PlaceholderResponsePane } from './placeholder-response-pane';
 
-interface Props {
-  runningRequests: Record<string, boolean>;
-}
-export const ResponsePane: FC<Props> = ({
-  runningRequests,
-}) => {
+export const ResponsePane: FC = () => {
+  const runningRequests = useRunningRequests();
   const { activeRequest, activeRequestMeta, activeResponse } = useRouteLoaderData('request/:requestId') as RequestLoaderData;
   const filterHistory = activeRequestMeta.responseFilterHistory || [];
   const filter = activeRequestMeta.responseFilter || '';
@@ -160,7 +157,7 @@ export const ResponsePane: FC<Props> = ({
   if (!activeResponse) {
     return (
       <PlaceholderResponsePane>
-        {runningRequests[activeRequest._id] && <ResponseTimer
+        {runningRequests.has(activeRequest._id) && <ResponseTimer
           handleCancel={() => cancelRequestById(activeRequest._id)}
         />}
       </PlaceholderResponsePane>
@@ -331,7 +328,7 @@ export const ResponsePane: FC<Props> = ({
         ]}
       </Tabs>
       <ErrorBoundary errorClassName="font-error pad text-center">
-        {runningRequests[activeRequest._id] && <ResponseTimer
+        {runningRequests.has(activeRequest._id) && <ResponseTimer
           handleCancel={() => cancelRequestById(activeRequest._id)}
         />}
       </ErrorBoundary>

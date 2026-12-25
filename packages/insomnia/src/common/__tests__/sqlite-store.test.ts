@@ -39,6 +39,14 @@ describe('SqliteStore', () => {
     expect(() => store.findStamps('Request', { name: 'x' })).toThrow('_id and parentId only');
   });
 
+  it('finds docs by more ids than SQLite takes parameters', () => {
+    store.insert(doc('req_a'));
+    store.insert(doc("req_'b"));
+    store.insert(doc('req_other'));
+    const $in = [...Array.from({ length: 40_000 }, (_, i) => `none_${i}`), 'req_a', "req_'b"];
+    expect(store.findStamps('Request', { _id: { $in } }).map(({ _id }) => _id).sort()).toEqual(["req_'b", 'req_a']);
+  });
+
   describe('changesSince()', () => {
     it('gives the docs written since a stamp, once each, with their type, null for removed', () => {
       store.insert(doc('req_1'));

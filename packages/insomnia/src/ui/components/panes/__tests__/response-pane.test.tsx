@@ -14,6 +14,7 @@ jest.mock('react-router-dom', () => ({
   useRouteLoaderData: jest.fn(),
   useParams: () => ({ organizationId: 'org_1', projectId: 'proj_1', workspaceId: 'wrk_1' }),
   useFetcher: () => ({ submit: jest.fn() }),
+  useFetchers: () => [],
 }));
 jest.mock('../../../hooks/use-request', () => ({
   useRequestMetaPatcher: () => jest.fn(),
@@ -85,7 +86,7 @@ describe('<ResponsePane /> Save Response Body', () => {
 
   const saveTo = async (label: string, filePath: string) => {
     window.dialog = { showSaveDialog: jest.fn(async () => ({ canceled: false, filePath })) } as unknown as Window['dialog'];
-    const { getByText } = render(<ResponsePane runningRequests={{}} />);
+    const { getByText } = render(<ResponsePane />);
     fireEvent.click(getByText(label));
   };
 

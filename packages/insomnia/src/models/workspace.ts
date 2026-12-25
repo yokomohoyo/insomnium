@@ -91,15 +91,21 @@ export function update(workspace: Workspace, patch: Partial<Workspace>) {
 }
 
 export async function remove(workspace: Workspace) {
-  const meta = await models.workspaceMeta.getByParentId(workspace._id);
-  await db.remove(workspace);
-  // its git repository goes too, as Reset does it: else its sign-in stays
-  // saved, and is offered to other repositories
-  const repoId = meta?.gitRepositoryId;
-  if (repoId && !await models.workspaceMeta.getByGitRepositoryId(repoId)) {
-    const repository = await models.gitRepository.getById(repoId);
-    if (repository) {
-      await models.gitRepository.remove(repository);
+  await removeWithGitRepositories(workspace, [workspace]);
+}
+
+// Removes a document (a workspace, or its project) and the git repositories of
+// the workspaces that go with it, as Reset does it: else their sign-ins stay
+// saved, and are offered to other repositories
+export async function removeWithGitRepositories(doc: BaseModel, workspaces: Workspace[]) {
+  const metas = await Promise.all(workspaces.map(workspace => models.workspaceMeta.getByParentId(workspace._id)));
+  await db.remove(doc);
+  for (const repoId of new Set(metas.map(meta => meta?.gitRepositoryId))) {
+    if (repoId && !await models.workspaceMeta.getByGitRepositoryId(repoId)) {
+      const repository = await models.gitRepository.getById(repoId);
+      if (repository) {
+        await models.gitRepository.remove(repository);
+      }
     }
   }
 }

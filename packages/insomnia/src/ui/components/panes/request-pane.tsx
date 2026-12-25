@@ -66,14 +66,12 @@ const TabPanelBody = styled.div({
 interface Props {
   environmentId: string;
   settings: Settings;
-  setLoading: (l: boolean) => void;
   onPaste: (text: string) => void;
 }
 
 export const RequestPane: FC<Props> = ({
   environmentId,
   settings,
-  setLoading,
   onPaste,
 }) => {
   const { activeRequest, activeRequestMeta, examples = [] } = useRouteLoaderData('request/:requestId') as RequestLoaderData;
@@ -159,7 +157,6 @@ export const RequestPane: FC<Props> = ({
             key={requestId}
             uniquenessKey={`${uniqueKeyReq}::${urlImports}`}
             handleAutocompleteUrls={() => queryAllWorkspaceUrls(workspaceId, models.request.type, requestId)}
-            setLoading={setLoading}
             onPaste={onPaste}
           />
         </ErrorBoundary>

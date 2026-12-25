@@ -17,7 +17,7 @@ import { deepLinks, linksFromArgv } from './main/deep-link-buffer';
 import './main/gcp-audience';
 import { onlyAppSenders } from './main/ipc/app-senders';
 import { registerElectronHandlers } from './main/ipc/electron';
-import { registergRPCHandlers } from './main/ipc/grpc';
+import { closeCallsOf, registergRPCHandlers } from './main/ipc/grpc';
 import { registerMainHandlers } from './main/ipc/main';
 import { registerCurlHandlers } from './main/network/curl';
 import { registerFolderSyncHandlers } from './main/folder-sync';
@@ -25,7 +25,7 @@ import { registerPluginSandboxHandlers } from './main/plugin-sandbox';
 import { registerGitSshHandlers } from './main/git-ssh';
 import { mcpServerAction } from './main/mcp/server-state';
 import { registerMcpClientHandlers } from './main/network/mcp-client';
-import { registerWebSocketHandlers } from './main/network/websocket';
+import { closeWebSocketConnectionsOf, registerWebSocketHandlers } from './main/network/websocket';
 import { restorePendingSnapshot, scheduleSnapshots } from './main/snapshots';
 import { hardenWebContents, lockDownSession } from './main/web-hardening';
 import * as windowUtils from './main/window-utils';
@@ -76,7 +76,16 @@ app.on('web-contents-created', (_, contents) => {
       deepLinks.unready(contents);
     }
   });
-  contents.once('destroyed', () => deepLinks.discard(contents));
+  const { id } = contents;
+  contents.once('destroyed', () => {
+    deepLinks.discard(contents);
+    // a closed window's connections go with it: its page isn't there to end them.
+    // (next, as a call ending tells its window, which throws until this is over)
+    setTimeout(() => {
+      closeWebSocketConnectionsOf(id);
+      closeCallsOf(id);
+    }, 0);
+  });
 });
 // Set once _launchApp has opened the first window; links before then wait for that window
 let launched = false;
