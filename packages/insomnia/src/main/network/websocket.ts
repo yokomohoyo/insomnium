@@ -163,8 +163,10 @@ interface OpenWebSocketRequestOptions {
   // speak MQTT 3.1.1 (mqtt.ts): connect, subscribe, keep alive
   mqtt?: MqttOptions;
 }
+// the window that connected each request (its webContents' id); none for an MCP client's
+const OpenedBy = new Map<string, number>();
 const openWebSocketConnection = async (
-  _event: Electron.IpcMainInvokeEvent | null,
+  event: Electron.IpcMainInvokeEvent | null,
   options: OpenWebSocketRequestOptions,
   // a reconnect: carry on in this response
   resume?: Resume,
@@ -178,6 +180,11 @@ const openWebSocketConnection = async (
   // connecting by hand starts afresh, instead of a reconnect that's waiting
   if (!resume) {
     cancelReconnect(options.requestId);
+    if (event) {
+      OpenedBy.set(options.requestId, event.sender.id);
+    } else {
+      OpenedBy.delete(options.requestId);
+    }
   }
   ClosingOnPurpose.delete(options.requestId);
   const request = await webSocketRequest.getById(options.requestId);
@@ -645,6 +652,20 @@ const closeAllWebSocketConnections = (): void => {
   WebSocketConnections.forEach((ws, requestId) => closeOnPurpose(requestId, ws));
 };
 
+// the ones a window connected, not another window's or an MCP client's
+export const closeWebSocketConnectionsOf = (senderId: number): void => {
+  for (const requestId of new Set([...Reconnects.keys(), ...WebSocketConnections.keys()])) {
+    if (OpenedBy.get(requestId) !== senderId) {
+      continue;
+    }
+    cancelReconnect(requestId);
+    const ws = WebSocketConnections.get(requestId);
+    if (ws) {
+      closeOnPurpose(requestId, ws);
+    }
+  }
+};
+
 const findMany = async (
   options: { responseId: string }
 ): Promise<WebSocketEvent[]> => {
@@ -664,6 +685,8 @@ export interface WebSocketBridgeAPI {
   open: (options: OpenWebSocketRequestOptions) => void;
   close: typeof closeWebSocketConnection;
   closeAll: typeof closeAllWebSocketConnections;
+  // only the ones this window connected
+  closeOwn: () => void;
   readyState: {
     getCurrent: typeof getWebSocketReadyState;
   };
@@ -691,6 +714,7 @@ export const registerWebSocketHandlers = () => {
   ipcMain.handle('webSocket.event.send', (_, options: Parameters<typeof sendWebSocketEvent>[0]) => sendWebSocketEvent(options));
   ipcMain.on('webSocket.close', (_, options: Parameters<typeof closeWebSocketConnection>[0]) => closeWebSocketConnection(options));
   ipcMain.on('webSocket.closeAll', closeAllWebSocketConnections);
+  ipcMain.on('webSocket.closeOwn', event => closeWebSocketConnectionsOf(event.sender.id));
   ipcMain.handle('webSocket.readyState', (_, options: Parameters<typeof getWebSocketReadyState>[0]) => getWebSocketReadyState(options));
   ipcMain.handle('webSocket.event.findMany', (_, options: Parameters<typeof findMany>[0]) => findMany(options));
   ipcMain.handle('webSocket.event.findSince', (_, options: Parameters<typeof findSince>[0]) => findSince(options));

@@ -501,7 +501,7 @@ const ProjectRoute: FC = () => {
                     <SearchField
                       aria-label={t('Projects filter')}
                       className="group relative flex-1"
-                      defaultValue={searchParams.get('filter')?.toString() ?? ''}
+                      defaultValue={searchParams.get('projectName') ?? ''}
                       onChange={projectName => {
                         setSearchParams({
                           ...Object.fromEntries(searchParams.entries()),

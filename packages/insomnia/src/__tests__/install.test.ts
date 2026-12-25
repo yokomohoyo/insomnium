@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { execFile, execFileSync } from 'child_process';
 import * as electron from 'electron';
 import { EventEmitter } from 'events';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { PassThrough } from 'stream';
@@ -241,9 +242,40 @@ describe('install.js', () => {
       expect(existsSync(path.join(pluginDir, 'package.json'))).toBe(true);
       expect(existsSync(path.join(pluginDir, 'node_modules', 'left-pad'))).toBe(true);
       const [[args]] = jest.mocked(yarnProcess.run).mock.calls;
-      expect(args.slice(0, 2)).toEqual(['add', `file:${tarball}`]);
+      // a copy of it, with a path yarn hasn't cached
+      expect(args.slice(0, 2)).toEqual(['add', expect.stringMatching(/^file:.*plugin\.tgz$/)]);
+      expect(args[1]).not.toBe(`file:${tarball}`);
       expect(args).toEqual(expect.arrayContaining(['--registry', 'https://npm.example.com', '--ignore-scripts']));
     });
+
+    it('should leave nothing in the temp folder, installed or not', async () => {
+      const temp = path.join(dataPath, 'temp');
+      mkdirSync(temp);
+      jest.spyOn(electron.app, 'getPath').mockReturnValue(temp);
+      await installPluginFromFile(tarball);
+      packageJson = { name: 'left-pad', version: '1.0.0' };
+      await expect(installPluginFromFile(tarball)).rejects.toThrow('isn\'t a plugin');
+      expect(readdirSync(temp)).toEqual([]);
+    });
+
+    it('should install a tarball built again at the same path, not the one yarn cached', async () => {
+      // the app's own yarn, offline
+      jest.mocked(yarnProcess.run).mockImplementation(((args: string[], { cwd }: { cwd: string }, callback: (...args: any[]) => void) => {
+        execFile(process.execPath, ['--no-deprecation', path.resolve(__dirname, '../../bin/yarn-standalone.js'), ...args, '--offline'],
+          { cwd, env: { ...process.env, YARN_CACHE_FOLDER: path.join(dataPath, 'cache') } }, callback);
+      }) as any);
+      const build = (code: string) => {
+        mkdirSync(path.join(dataPath, 'package'), { recursive: true });
+        writeFileSync(path.join(dataPath, 'package', 'package.json'), JSON.stringify(packageJson));
+        writeFileSync(path.join(dataPath, 'package', 'index.js'), code);
+        execFileSync('tar', ['-czf', path.basename(tarball), 'package'], { cwd: dataPath });
+      };
+      for (const code of ['first', 'second']) {
+        build(code);
+        await installPluginFromFile(tarball);
+        expect(readFileSync(path.join(dataPath, 'plugins', 'insomnia-plugin-local', 'index.js'), 'utf8')).toBe(code);
+      }
+    }, 60_000);
 
     it('should refuse a package that is not a plugin, and a file that is not a tarball', async () => {
       packageJson = { name: 'left-pad', version: '1.0.0' };

@@ -32,7 +32,7 @@ import type { Settings } from '../../models/settings';
 import { isDesign } from '../../models/workspace';
 import { reloadPlugins } from '../../plugins';
 import { createPlugin } from '../../plugins/create';
-import { setTheme, themeFromLink } from '../../plugins/misc';
+import { type PluginTheme, setTheme, themeFromLinkParam } from '../../plugins/misc';
 /**** ><> ↑ --------- Account and Models */
 import { ConsoleDrawer } from '../components/console-drawer';
 import { WorkspaceDropdown } from '../components/dropdowns/workspace-dropdown';
@@ -185,11 +185,21 @@ const Root = () => {
             break;
 
           case 'insomnia://plugins/theme': {
-            const parsedTheme = themeFromLink(JSON.parse(decodeURIComponent(params.theme)));
-            // Reject before showing the modal - a malicious deep link should not
-            // get to display a confirmation dialog that, if accepted, would write
-            // outside the plugins directory.
-            assertValidThemeName(parsedTheme.name);
+            let parsedTheme: PluginTheme;
+            try {
+              parsedTheme = themeFromLinkParam(params.theme);
+              // Reject before showing the modal - a malicious deep link should not
+              // get to display a confirmation dialog that, if accepted, would write
+              // outside the plugins directory.
+              assertValidThemeName(parsedTheme.name);
+            } catch (err) {
+              showError({
+                title: t('Install Theme'),
+                message: t("The link's theme couldn't be read"),
+                error: err.message,
+              });
+              break;
+            }
             showModal(AskModal, {
               title: t('Install Theme'),
               message: (

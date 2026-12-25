@@ -52,10 +52,12 @@ jest.mock('../common/database', () => ({
 jest.mock('../main/backup', () => ({ backupDataIfVersionChanged: async () => mockStartupSteps.push('backup') }));
 jest.mock('../main/snapshots', () => ({ restorePendingSnapshot: async () => mockStartupSteps.push('restore'), scheduleSnapshots: () => {} }));
 jest.mock('../main/ipc/electron', () => ({ registerElectronHandlers: () => {} }));
-jest.mock('../main/ipc/grpc', () => ({ registergRPCHandlers: () => {} }));
+const mockCloseCallsOf = jest.fn();
+const mockCloseWebSocketConnectionsOf = jest.fn();
+jest.mock('../main/ipc/grpc', () => ({ closeCallsOf: (id: number) => mockCloseCallsOf(id), registergRPCHandlers: () => {} }));
 jest.mock('../main/ipc/main', () => ({ registerMainHandlers: () => {} }));
 jest.mock('../main/network/curl', () => ({ registerCurlHandlers: () => {} }));
-jest.mock('../main/network/websocket', () => ({ registerWebSocketHandlers: () => {} }));
+jest.mock('../main/network/websocket', () => ({ closeWebSocketConnectionsOf: (id: number) => mockCloseWebSocketConnectionsOf(id), registerWebSocketHandlers: () => {} }));
 jest.mock('../main/network/mcp-client', () => ({ registerMcpClientHandlers: () => {} }));
 jest.mock('../main/git-ssh', () => ({ registerGitSshHandlers: () => {} }));
 jest.mock('../main/plugin-sandbox', () => ({ registerPluginSandboxHandlers: () => {} }));
@@ -264,6 +266,18 @@ describe('main.development deep links', () => {
     ipcMain.emit('halfSecondAfterAppStart', fromApp());
     expect(mockWindow.webContents.send).toHaveBeenCalledTimes(1);
     expect(mockWindow.webContents.send).toHaveBeenCalledWith('shell:open', url);
+  });
+
+  it("ends a closed window's connections, once the window is gone", async () => {
+    const { app } = startApp();
+    const { webContents } = createMockWindow();
+    Object.assign(webContents, { id: 7 });
+    app.emit('web-contents-created', {}, webContents);
+    webContents.emit('destroyed');
+    expect(mockCloseCallsOf).not.toHaveBeenCalled();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(mockCloseCallsOf.mock.calls).toEqual([[7]]);
+    expect(mockCloseWebSocketConnectionsOf.mock.calls).toEqual([[7]]);
   });
 
   it('drops a held link when its window is closed before it loads', async () => {

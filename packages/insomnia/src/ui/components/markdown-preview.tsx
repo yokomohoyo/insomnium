@@ -56,9 +56,13 @@ export const MarkdownPreview: FC<Props> = ({ markdown, className, heading }) => 
       a.addEventListener('click', _handleClickLink);
     }
   }, [compiled]);
-  const _handleClickLink = (event: any) => {
+  const _handleClickLink = (event: MouseEvent) => {
     event.preventDefault();
-    window.main.openInBrowser(event.target.getAttribute('href'));
+    // the link, not what was clicked in it (bold text, an image)
+    const href = event.currentTarget instanceof HTMLAnchorElement && event.currentTarget.getAttribute('href');
+    if (href) {
+      window.main.openInBrowser(href);
+    }
   };
 
   return (

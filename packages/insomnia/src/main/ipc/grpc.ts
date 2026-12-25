@@ -28,6 +28,8 @@ export const forwardStatusAndMetadata = (event: Pick<IpcMainEvent, 'reply'>, cal
 const grpcCalls = new Map<string, Call>();
 // requests whose call isn't made yet: the method's loading, or the client's connecting
 const startingCalls = new Map<string, { cancelled: boolean }>();
+// the window that started each request's latest call (its webContents' id)
+const startedBy = new Map<string, number>();
 interface GrpcIpcRequestParams {
   request: RenderedGrpcRequest;
 }
@@ -45,14 +47,15 @@ export interface gRPCBridgeAPI {
   loadMethodsFromReflection: typeof loadMethodsFromReflection;
   fetchProto: (url: string, tokens?: ProtoFetchTokens) => Promise<FetchedProto>;
   validateProto: typeof validateProto;
-  closeAll: typeof closeAll;
+  // the calls this window started
+  closeOwn: () => void;
 }
 export function registergRPCHandlers() {
   ipcMain.on('grpc.start', start);
   ipcMain.on('grpc.sendMessage', sendMessage);
   ipcMain.on('grpc.commit', (_, requestId) => commit(requestId));
   ipcMain.on('grpc.cancel', (_, requestId) => cancel(requestId));
-  ipcMain.on('grpc.closeAll', closeAll);
+  ipcMain.on('grpc.closeOwn', event => closeCallsOf(event.sender.id));
   ipcMain.handle('grpc.loadMethods', (_, requestId) => loadMethods(requestId));
   ipcMain.handle('grpc.loadMethodsFromReflection', (_, requestId) => loadMethodsFromReflection(requestId));
   ipcMain.handle('grpc.fetchProto', (_, url: string, tokens?: ProtoFetchTokens) => fetchProto(url, tokens));
@@ -183,6 +186,7 @@ export const start = async (
   // until the call is made, what cancel marks
   const pending = { cancelled: false };
   startingCalls.set(requestId, pending);
+  startedBy.set(requestId, event.sender.id);
   let client: Client | undefined;
   try {
     const method = await getSelectedMethod(request);
@@ -353,6 +357,10 @@ async function buildGrpcMetadata(request: RenderedGrpcRequest): Promise<Metadata
 }
 
 export type GrpcMethodType = 'unary' | 'server' | 'client' | 'bidi';
+// the calls a window started, not another window's
+export const closeCallsOf = (senderId: number): void => [...startingCalls.keys(), ...grpcCalls.keys()]
+  .filter(requestId => startedBy.get(requestId) === senderId)
+  .forEach(cancel);
 const closeAll = (): void => [...startingCalls.keys(), ...grpcCalls.keys()].forEach(cancel);
 
 if (typeof electron.app.on === 'function') {

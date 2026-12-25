@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 
 import * as electron from 'electron';
 import { app } from 'electron';
@@ -87,10 +87,25 @@ const pluginsDir = () => path.join(process.env['INSOMNIA_DATA_PATH'] || electron
 export default async function installPlugin(lookupName: string, options: PluginInstallOptions = {}) {
   assertValidPackageSpec(lookupName);
   const info = await _isInsomniaPlugin(lookupName, options);
-  const { tmpDir } = await _installPluginToTmpDir(lookupName, options);
-  // the actual module name, without a version
-  await _movePlugin(tmpDir, info.name);
-  return info.name as string;
+  return withTempDir(lookupName, async tmpDir => {
+    await _installPluginToTmpDir(tmpDir, lookupName, options);
+    // the actual module name, without a version
+    await _movePlugin(tmpDir, info.name);
+    return info.name;
+  });
+}
+
+// a folder to install in, gone afterwards
+async function withTempDir<T>(label: string, work: (tmpDir: string) => Promise<T>) {
+  // mkdtemp: atomic, unguessable name - avoids tmp symlink races.
+  const safeName = label.replace(/[^a-zA-Z0-9_.-]/g, '_');
+  const tmpDir = await mkdtemp(path.join(electron.app.getPath('temp'), `${safeName}-`));
+  try {
+    return await work(tmpDir);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true, maxRetries: 3 })
+      .catch(err => console.warn(`[plugins] Could not remove ${tmpDir}`, err));
+  }
 }
 
 // A plugin from a package tarball on this computer (npm pack's .tgz), to
@@ -101,15 +116,22 @@ export async function installPluginFromFile(file: string, options: PluginInstall
   if (!/\.(tgz|tar\.gz)$/i.test(tarball) || !(await stat(tarball)).isFile()) {
     throw new Error(`${path.basename(tarball)} isn't a package tarball (.tgz)`);
   }
-  const { tmpDir } = await _installPluginToTmpDir(`file:${tarball}`, options, path.basename(tarball));
-  const manifest = JSON.parse(await readFile(path.join(tmpDir, 'package.json'), 'utf8'));
-  const [moduleName] = Object.keys(manifest.dependencies || {});
-  const pluginJson = moduleName ? JSON.parse(await readFile(path.join(tmpDir, moduleName, 'package.json'), 'utf8')) : null;
-  if (!pluginJson?.hasOwnProperty('insomnia')) {
-    throw new Error(`${path.basename(tarball)} isn't a plugin: its package.json has no "insomnia" key`);
-  }
-  await _movePlugin(tmpDir, moduleName);
-  return moduleName as string;
+  const label = path.basename(tarball);
+  // From a copy with a path of its own: yarn caches a tarball by its path, and
+  // would install the one that was there before
+  return withTempDir(label, copyDir => withTempDir(label, async tmpDir => {
+    const copy = path.join(copyDir, 'plugin.tgz');
+    await copyFile(tarball, copy);
+    await _installPluginToTmpDir(tmpDir, `file:${copy}`, options, label);
+    const manifest = JSON.parse(await readFile(path.join(tmpDir, 'package.json'), 'utf8'));
+    const [moduleName] = Object.keys(manifest.dependencies || {});
+    const pluginJson = moduleName ? JSON.parse(await readFile(path.join(tmpDir, moduleName, 'package.json'), 'utf8')) : null;
+    if (!pluginJson?.hasOwnProperty('insomnia')) {
+      throw new Error(`${label} isn't a plugin: its package.json has no "insomnia" key`);
+    }
+    await _movePlugin(tmpDir, moduleName);
+    return moduleName;
+  }));
 }
 
 async function _movePlugin(tmpDir: string, moduleName: string) {
@@ -245,14 +267,11 @@ async function _isInsomniaPlugin(lookupName: string, options: PluginInstallOptio
   });
 }
 
-async function _installPluginToTmpDir(lookupName: string, options: PluginInstallOptions, label = lookupName) {
-  return new Promise<{ tmpDir: string }>(async (resolve, reject) => {
-    // mkdtemp: atomic, unguessable name - avoids tmp symlink races.
-    const safeName = label.replace(/[^a-zA-Z0-9_.-]/g, '_');
-    const tmpDir = await mkdtemp(path.join(electron.app.getPath('temp'), `${safeName}-`));
-    // Write a dummy package.json so that yarn doesn't traverse up the directory tree
-    await writeFile(path.join(tmpDir, 'package.json'), JSON.stringify({ license: 'ISC', workspaces: [] }), 'utf-8');
+async function _installPluginToTmpDir(tmpDir: string, lookupName: string, options: PluginInstallOptions, label = lookupName) {
+  // Write a dummy package.json so that yarn doesn't traverse up the directory tree
+  await writeFile(path.join(tmpDir, 'package.json'), JSON.stringify({ license: 'ISC', workspaces: [] }), 'utf-8');
 
+  return new Promise<void>((resolve, reject) => {
     console.log(`[plugins] Installing plugin to ${tmpDir}`);
     // shell:false (default) - args are passed verbatim to the child, so
     // shell metacharacters in lookupName cannot be interpreted as code.
@@ -286,7 +305,7 @@ async function _installPluginToTmpDir(lookupName: string, options: PluginInstall
         // In certain environments electron can exit with error even if the command was performed successfully.
         // Checking for success message in output is a workaround for false errors.
         if (err && !stdout.toString().includes('success')) {
-          reject(new Error(`${lookupName} install error: ${err.message}`));
+          reject(new Error(`${label} install error: ${err.message}`));
           return;
         }
 
@@ -295,9 +314,7 @@ async function _installPluginToTmpDir(lookupName: string, options: PluginInstall
           return;
         }
 
-        resolve({
-          tmpDir,
-        });
+        resolve();
       },
     );
   });

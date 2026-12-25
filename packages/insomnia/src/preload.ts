@@ -48,6 +48,7 @@ const webSocket: WebSocketBridgeAPI = {
   open: options => ipcRenderer.invoke('webSocket.open', options),
   close: options => ipcRenderer.send('webSocket.close', options),
   closeAll: () => ipcRenderer.send('webSocket.closeAll'),
+  closeOwn: () => ipcRenderer.send('webSocket.closeOwn'),
   readyState: {
     getCurrent: options => ipcRenderer.invoke('webSocket.readyState', options),
   },
@@ -75,7 +76,7 @@ const grpc: gRPCBridgeAPI = {
   sendMessage: options => ipcRenderer.send('grpc.sendMessage', options),
   commit: options => ipcRenderer.send('grpc.commit', options),
   cancel: options => ipcRenderer.send('grpc.cancel', options),
-  closeAll: () => ipcRenderer.send('grpc.closeAll'),
+  closeOwn: () => ipcRenderer.send('grpc.closeOwn'),
   loadMethods: options => ipcRenderer.invoke('grpc.loadMethods', options),
   loadMethodsFromReflection: options => ipcRenderer.invoke('grpc.loadMethodsFromReflection', options),
   fetchProto: (url, tokens) => ipcRenderer.invoke('grpc.fetchProto', url, tokens),

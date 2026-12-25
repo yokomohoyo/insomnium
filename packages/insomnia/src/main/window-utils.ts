@@ -109,8 +109,9 @@ export function createWindow(tornOff?: { path: string; bounds: Bounds }) {
   newWindow?.on('maximize', () => saveBounds());
   newWindow?.on('unmaximize', () => saveBounds());
   newWindow?.on('move', () => saveBounds());
+  const unresponsiveWindow = newWindow;
   newWindow?.on('unresponsive', () => {
-    showUnresponsiveModal();
+    showUnresponsiveModal(unresponsiveWindow);
   });
 
   // Open generic links (<a .../>) in default browser
@@ -309,7 +310,7 @@ export function createMenu() {
       {
         label: label('Zoom &Out'),
         accelerator: 'CmdOrCtrl+-',
-        click: setZoom(zoom => zoom * 0.8),
+        click: setZoom(zoom => zoom / 1.2),
       },
       {
         label: label('Specific Zoom Level'),
@@ -621,8 +622,8 @@ export function createMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-async function showUnresponsiveModal() {
-  const id = await dialog.showMessageBox({
+async function showUnresponsiveModal(window: ElectronBrowserWindow) {
+  const { response } = await dialog.showMessageBox({
     type: 'info',
     buttons: ['Cancel', 'Reload'],
     defaultId: 1,
@@ -631,15 +632,16 @@ async function showUnresponsiveModal() {
     message: 'Insomnium has become unresponsive. Do you want to reload?',
   });
 
-  // @ts-expect-error -- TSCONVERSION appears to be a genuine error
-  if (id === 1) {
-    const browserWindow = BrowserWindow.getFocusedWindow();
-
-    if (!browserWindow || !browserWindow.webContents) {
+  if (response === 1 && !window.isDestroyed()) {
+    // a page that hangs doesn't get to a reload: its process goes first, and
+    // the page loads again once it's gone
+    const { webContents } = window;
+    if (webContents.isCrashed()) {
+      webContents.reload();
       return;
     }
-    browserWindow?.destroy();
-    createWindow();
+    webContents.once('render-process-gone', () => webContents.reload());
+    webContents.forcefullyCrashRenderer();
   }
 }
 
@@ -686,9 +688,10 @@ function getBounds() {
   };
 }
 
-const ZOOM_MAX = 6;
+// as far as Chromium zooms
+const ZOOM_MAX = 5;
 const ZOOM_DEFAULT = 1;
-const ZOOM_MIN = 0.05;
+const ZOOM_MIN = 0.25;
 
 const getZoomFactor = () => {
   try {
@@ -712,7 +715,8 @@ const setZoom = (transformer: (current: number) => number) => () => {
   const desired = transformer(current);
   const actual = Math.min(Math.max(ZOOM_MIN, desired), ZOOM_MAX);
 
-  browserWindow.webContents.setZoomLevel(actual);
+  // (a factor, 1 being 100%: a zoom level is a power of 1.2)
+  browserWindow.webContents.setZoomFactor(actual);
   localStorage?.setItem('zoomFactor', actual);
 };
 

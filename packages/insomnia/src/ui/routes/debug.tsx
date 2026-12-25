@@ -238,18 +238,6 @@ export const Debug: FC = () => {
   }, []);
 
   const { settings } = useRouteLoaderData('root') as RootLoaderData;
-  const [runningRequests, setRunningRequests] = useState<
-    Record<string, boolean>
-  >({});
-  const setLoading = (isLoading: boolean) => {
-    guard(requestId, 'No active request');
-    if (Boolean(runningRequests?.[requestId]) !== isLoading) {
-      setRunningRequests({
-        ...runningRequests,
-        [requestId]: isLoading ? true : false,
-      });
-    }
-  };
 
   const grpcState = grpcStates.find(s => s.requestId === requestId);
   const setGrpcState = (newState: GrpcRequestState) =>
@@ -433,11 +421,11 @@ export const Debug: FC = () => {
     window.addEventListener(QUICK_SWITCH_EVENT, openSwitcher);
     return () => window.removeEventListener(QUICK_SWITCH_EVENT, openSwitcher);
   }, []);
-  // Close all websocket connections when the active environment changes
+  // Close this window's connections when the active environment changes, or the page closes
   useEffect(() => {
     return () => {
-      window.main.webSocket.closeAll();
-      window.main.grpc.closeAll();
+      window.main.webSocket.closeOwn();
+      window.main.grpc.closeOwn();
     };
   }, [activeEnvironment?._id]);
   const isRealtimeRequest =
@@ -1214,7 +1202,6 @@ export const Debug: FC = () => {
               <RequestPane
                 environmentId={activeEnvironment ? activeEnvironment._id : ''}
                 settings={settings}
-                setLoading={setLoading}
                 onPaste={text => {
                   setPastedCurl(text);
                   setPasteCurlModalOpen(true);
@@ -1240,7 +1227,7 @@ export const Debug: FC = () => {
             <RealtimeResponsePane requestId={activeRequest._id} />
           )}
           {activeRequest && isRequest(activeRequest) && !isRealtimeRequest && (
-            <ResponsePane runningRequests={runningRequests} />
+            <ResponsePane />
           )}
           {activeRequest && isMcpRequest(activeRequest) && (
             <McpResponsePane key={activeRequest._id} environmentId={activeEnvironment ? activeEnvironment._id : ''} />

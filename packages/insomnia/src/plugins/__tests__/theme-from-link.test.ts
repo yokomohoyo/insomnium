@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { generateThemeCSS, themeFromLink } from '../misc';
+import { generateThemeCSS, themeFromLink, themeFromLinkParam } from '../misc';
 
 describe('themeFromLink()', () => {
   it('keeps the colors, and no raw CSS', () => {
@@ -28,5 +28,22 @@ describe('themeFromLink()', () => {
 
   it('makes do with a link that has no theme', () => {
     expect(themeFromLink({ name: 'bare' })).toEqual({ name: 'bare', displayName: 'bare', theme: {} });
+  });
+});
+
+describe('themeFromLinkParam()', () => {
+  const theme = { name: 'half', displayName: '50% grey', theme: { background: { default: 'hsl(0, 0%, 50%)' } } };
+  const param = (encoded: string) => new URL(`insomnia://plugins/theme?theme=${encoded}`).searchParams.get('theme')!;
+
+  it('reads a theme with a % in it', () => {
+    expect(themeFromLinkParam(param(encodeURIComponent(JSON.stringify(theme))))).toEqual(theme);
+  });
+
+  it('reads one encoded twice', () => {
+    expect(themeFromLinkParam(param(encodeURIComponent(encodeURIComponent(JSON.stringify(theme)))))).toEqual(theme);
+  });
+
+  it('throws on one that is not JSON', () => {
+    expect(() => themeFromLinkParam('nope')).toThrow();
   });
 });

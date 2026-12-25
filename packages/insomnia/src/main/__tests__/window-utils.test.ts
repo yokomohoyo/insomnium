@@ -2,10 +2,37 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 import * as windowUtils from '../window-utils';
 
+// the menu last made, and the answer to a dialog
+const mockMenu: { template: MenuItem[] } = { template: [] };
+const mockDialog = { response: 0 };
+interface MenuItem {
+  label?: string;
+  click?: () => void;
+  submenu?: MenuItem[];
+}
+
 jest.mock('electron', () => {
   const { EventEmitter } = jest.requireActual('events') as typeof import('events');
   class BrowserWindow extends EventEmitter {
-    webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler: () => {}, getZoomFactor: () => 1.5 });
+    webContents = Object.assign(new EventEmitter(), {
+      setWindowOpenHandler: () => {},
+      getZoomFactor: () => 1.5,
+      zoom: 1,
+      setZoomFactor(factor: number) {
+        this.zoom = factor;
+      },
+      did: [] as string[],
+      isCrashed: () => false,
+      reload() {
+        this.did.push('reload');
+      },
+      forcefullyCrashRenderer() {
+        this.did.push('crash');
+      },
+    });
+    static getFocusedWindow() {
+      return mockFocused.window;
+    }
     options: Record<string, unknown>;
     url = '';
     bounds = { x: 100, y: 50, width: 800, height: 600 };
@@ -53,18 +80,23 @@ jest.mock('electron', () => {
   const electron = {
     app: { getPath: () => '/tmp', getName: () => 'Insomnium' },
     BrowserWindow,
-    Menu: { buildFromTemplate: () => ({}), setApplicationMenu: () => {} },
+    Menu: { buildFromTemplate: (template: MenuItem[]) => (mockMenu.template = template), setApplicationMenu: () => {} },
     screen: { getAllDisplays: () => [], getDisplayNearestPoint: () => ({ workArea }), getDisplayMatching: () => ({ workArea }) },
     shell: {},
-    dialog: {},
+    dialog: { showMessageBox: async () => mockDialog },
     clipboard: {},
   };
   return { __esModule: true, default: electron, ...electron };
 });
 jest.mock('../../common/log', () => ({}));
+const mockFocused: { window: unknown } = { window: null };
+const mockStored: Record<string, unknown> = {};
 jest.mock('../local-storage', () => class {
-  getItem(_key: string, defaultValue: unknown) {
-    return defaultValue;
+  getItem(key: string, defaultValue: unknown) {
+    return mockStored[key] ?? defaultValue;
+  }
+  setItem(key: string, value: unknown) {
+    mockStored[key] = value;
   }
 });
 
@@ -81,6 +113,54 @@ describe('getOrCreateWindow()', () => {
     const reopened = windowUtils.getOrCreateWindow();
     expect(reopened).not.toBe(older);
     expect(reopened).not.toBe(newer);
+  });
+});
+
+describe('the zoom menu', () => {
+  const pick = (name: string, items = mockMenu.template): boolean => items.some(item => {
+    if (item.label?.replace('&', '') === name && item.click) {
+      item.click();
+      return true;
+    }
+    return pick(name, item.submenu ?? []);
+  });
+
+  it('zooms by the percentages it says, and in and out by the same step', () => {
+    windowUtils.init();
+    const window = windowUtils.createWindow() as unknown as { webContents: { zoom: number } };
+    mockFocused.window = window;
+    const zoomAfter = (name: string) => {
+      expect(pick(name)).toBe(true);
+      return window.webContents.zoom;
+    };
+    expect(zoomAfter('Zoom Out')).toBeCloseTo(1 / 1.2);
+    expect(zoomAfter('Zoom In')).toBeCloseTo(1);
+    expect(zoomAfter('50%')).toBe(0.5);
+    expect(zoomAfter('500%')).toBe(5);
+    expect(zoomAfter('Zoom In')).toBe(5);
+    expect(zoomAfter('Actual Size')).toBe(1);
+    mockFocused.window = null;
+  });
+});
+
+describe('an unresponsive window', () => {
+  const hang = async (response: number) => {
+    mockDialog.response = response;
+    const window = windowUtils.createWindow() as any;
+    window.emit('unresponsive');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return window.webContents;
+  };
+
+  it('loads again, once its process is gone, when asked to reload', async () => {
+    const contents = await hang(1);
+    expect(contents.did).toEqual(['crash']);
+    contents.emit('render-process-gone');
+    expect(contents.did).toEqual(['crash', 'reload']);
+  });
+
+  it('is left alone when not', async () => {
+    expect((await hang(0)).did).toEqual([]);
   });
 });
 

@@ -107,6 +107,9 @@ export interface StoreWrite {
 }
 const WRITES_KEPT = 10_000;
 
+// SQLite takes 32,766 parameters at most: a longer list of ids goes as one, in JSON
+const MAX_ID_PARAMS = 1000;
+
 export class SqliteStore {
   private readonly db: DatabaseSync;
   private readonly statements = new Map<string, import('node:sqlite').StatementSync>();
@@ -256,6 +259,9 @@ export class SqliteStore {
       } else if (hoisted && isOperator(cond) && Array.isArray(cond.$in) && cond.$in.every(v => typeof v === 'string')) {
         if (cond.$in.length === 0) {
           where.push('1 = 0'); // $in [] matches nothing
+        } else if (cond.$in.length > MAX_ID_PARAMS) {
+          where.push(`${key} IN (SELECT value FROM json_each(?))`);
+          params.push(JSON.stringify(cond.$in));
         } else {
           where.push(`${key} IN (${cond.$in.map(() => '?').join(', ')})`);
           params.push(...cond.$in);

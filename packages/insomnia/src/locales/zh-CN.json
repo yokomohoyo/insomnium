@@ -723,6 +723,7 @@
   "Text Type Section": "文本类型部分",
   "Text editor font": "文本编辑器字体",
   "The flow begins here and follows the arrows. Add a step after the one selected with the buttons above, or draw an arrow from a step's right edge to another.": "流程从这里开始并沿箭头前进。使用上方的按钮在所选步骤之后添加步骤，或从一个步骤的右边缘拖出箭头连到另一个步骤。",
+  "The link's theme couldn't be read": "无法读取链接中的主题",
   "The OS environment variables templates can read with the Environment Variable tag, {tag}: comma-separated names, or prefixes ending in *. None are allowed until you list them, so a collection from someone else can't send yours anywhere.": "模板可通过环境变量标签 {tag} 读取的操作系统环境变量：以逗号分隔的名称，或以 * 结尾的前缀。在你列出之前不允许读取任何变量，因此他人的集合无法将你的变量发送到任何地方。",
   "The assistant suggests a request from a description, and a commit message from your changes, with a model you choose: one on your computer, or a provider's with your own key.": "助手会使用你选择的模型，根据描述建议请求，并根据你的更改建议提交消息：可以是你计算机上的模型，也可以是使用你自己密钥的服务商模型。",
   "The base address of an OpenAI-compatible API, ending before /chat/completions. Ollama's is http://localhost:11434/v1, LM Studio's http://localhost:1234/v1, OpenAI's https://api.openai.com/v1 and Anthropic's https://api.anthropic.com/v1.": "OpenAI 兼容 API 的基础地址，不包括 /chat/completions。Ollama 的为 http://localhost:11434/v1，LM Studio 的为 http://localhost:1234/v1，OpenAI 的为 https://api.openai.com/v1，Anthropic 的为 https://api.anthropic.com/v1。",

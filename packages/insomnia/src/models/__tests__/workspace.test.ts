@@ -125,4 +125,20 @@ describe('remove()', () => {
     await models.workspace.remove(await withRepository(repository._id));
     expect(await models.gitRepository.getById(repository._id)).not.toBeNull();
   });
+
+  it("removes a project's git repositories with it, except one another project uses", async () => {
+    const project = await models.project.create({ name: 'Leaving' });
+    const own = await models.gitRepository.create({ uri: 'https://example.com/own.git', credentials: { username: 'kim', password: 'token' } });
+    const shared = await models.gitRepository.create({ uri: 'https://example.com/shared.git' });
+    for (const repository of [own, shared]) {
+      const workspace = await models.workspace.create({ name: 'Pets', parentId: project._id });
+      await models.workspaceMeta.getOrCreateByParentId(workspace._id, { gitRepositoryId: repository._id });
+    }
+    await withRepository(shared._id);
+    await models.project.remove(project);
+    expect(await models.project.getById(project._id)).toBeNull();
+    expect(await models.workspace.findByParentId(project._id)).toEqual([]);
+    expect(await models.gitRepository.getById(own._id)).toBeNull();
+    expect(await models.gitRepository.getById(shared._id)).not.toBeNull();
+  });
 });

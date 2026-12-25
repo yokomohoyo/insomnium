@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { WebSocket } from 'ws';
 
 import type { CookieJar } from '../../../models/cookie-jar';
-import { webSockets } from '../websocket';
+import { registerWebSocketHandlers, webSockets } from '../websocket';
 
 jest.mock('ws', () => {
   const { EventEmitter } = (jest.requireActual('node:events') as typeof import('node:events'));
@@ -51,11 +51,19 @@ interface MockSocket {
 }
 const sockets = (WebSocket as unknown as { sockets: MockSocket[] }).sockets;
 
+const mockHandlers: Record<string, (event: unknown, options?: unknown) => unknown> = {};
 jest.mock('electron', () => {
   const electron = {
     app: { on: () => {}, getPath: () => '' },
     BrowserWindow: { getAllWindows: () => [] },
-    ipcMain: { handle: () => {}, on: () => {} },
+    ipcMain: {
+      handle: (channel: string, handler: () => void) => {
+        mockHandlers[channel] = handler;
+      },
+      on: (channel: string, handler: () => void) => {
+        mockHandlers[channel] = handler;
+      },
+    },
   };
   return { __esModule: true, default: electron, ...electron };
 });
@@ -63,7 +71,6 @@ jest.mock('electron', () => {
 const mockCreated: { timelinePath: string; environmentId?: string | null }[] = [];
 jest.mock('../../../models', () => {
   const request = {
-    _id: 'req_1',
     url: 'ws://example.test/socket',
     settingSendCookies: true,
     settingStoreCookies: true,
@@ -71,7 +78,7 @@ jest.mock('../../../models', () => {
     reconnect: { enabled: true, delaySeconds: 1, maxAttempts: 3 },
   };
   return {
-    webSocketRequest: { getById: async () => request },
+    webSocketRequest: { getById: async (_id: string) => ({ ...request, _id }) },
     workspaceMeta: { getOrCreateByParentId: async () => ({ activeEnvironmentId: null }) },
     environment: { getById: async () => null, getOrCreateForParentId: async () => ({ _id: 'env_base' }) },
     caCertificate: { findByParentId: async () => null },
@@ -157,5 +164,36 @@ describe('a WebSocket that reconnects', () => {
     // no second response for the reconnect
     expect(mockCreated).toHaveLength(1);
     expect(await webSockets.isOpen('req_1')).toBe(false);
+  });
+
+  it("closes a window's own connections, not another window's or an MCP client's", async () => {
+    registerWebSocketHandlers();
+    const options = (requestId: string) => ({
+      requestId,
+      workspaceId: 'wrk_1',
+      url: 'ws://example.test/socket',
+      headers: [],
+      authentication: {},
+      cookieJar: { _id: 'jar_1', cookies: [] } as unknown as CookieJar,
+    });
+    const window = (id: number) => ({ sender: { id } });
+    const before = sockets.length;
+    const created = mockCreated.length;
+    await mockHandlers['webSocket.open'](window(1), options('req_mine'));
+    await mockHandlers['webSocket.open'](window(2), options('req_theirs'));
+    await webSockets.open(options('req_mcp'));
+    sockets.slice(before).forEach(socket => socket.accept());
+    const open = async () => Promise.all(['req_mine', 'req_theirs', 'req_mcp'].map(webSockets.isOpen));
+    expect(await open()).toEqual([true, true, true]);
+    await until(() => mockCreated.length === created + 3, 'the responses');
+
+    mockHandlers['webSocket.closeOwn'](window(1));
+    expect(await open()).toEqual([false, true, true]);
+
+    mockHandlers['webSocket.closeAll'](window(1));
+    expect(await open()).toEqual([false, false, false]);
+    // (the folder goes once they're written)
+    const mine = mockCreated.slice(created);
+    await until(() => mine.every(({ timelinePath }) => fs.existsSync(timelinePath) && values(timelinePath).includes('Closing connection with code 1000')), 'the timelines');
   });
 });

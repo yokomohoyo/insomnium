@@ -1,6 +1,7 @@
 import { database as db } from '../common/database';
 import { generateId } from '../common/misc';
 import type { BaseModel } from './index';
+import * as models from './index';
 
 export const name = 'Project';
 export const type = 'Project';
@@ -48,8 +49,8 @@ export function getById(_id: string) {
   return db.getWhere<Project>(type, { _id });
 }
 
-export function remove(project: Project) {
-  return db.remove(project);
+export async function remove(project: Project) {
+  await models.workspace.removeWithGitRepositories(project, await models.workspace.findByParentId(project._id));
 }
 
 export function update(project: Project, patch: Partial<Project>) {

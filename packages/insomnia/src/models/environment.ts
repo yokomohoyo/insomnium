@@ -1,5 +1,6 @@
 import { database as db } from '../common/database';
 import type { BaseModel } from './index';
+import * as models from './index';
 
 export const name = 'Environment';
 export const type = 'Environment';
@@ -120,8 +121,12 @@ export async function duplicate(environment: Environment) {
   });
 }
 
-export function remove(environment: Environment) {
-  return db.remove(environment);
+export async function remove(environment: Environment) {
+  await db.remove(environment);
+  // no longer the active one: what's sent and shown is the base environment's
+  for (const meta of await models.workspaceMeta.findByActiveEnvironmentId(environment._id)) {
+    await models.workspaceMeta.update(meta, { activeEnvironmentId: null });
+  }
 }
 
 export function all() {

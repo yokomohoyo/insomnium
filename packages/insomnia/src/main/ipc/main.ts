@@ -182,10 +182,12 @@ export function registerMainHandlers() {
   });
 
   ipcMain.on('openInBrowser', (_, href: string) => {
-    const { protocol } = new URL(href);
-    if (protocol === 'http:' || protocol === 'https:') {
+    // a link in notes or a response can be to anything, or be relative
+    if (URL.canParse(href) && ['http:', 'https:'].includes(new URL(href).protocol)) {
       // eslint-disable-next-line no-restricted-properties
       shell.openExternal(href);
+    } else {
+      console.warn('[app] Not a web link, so not opened', href);
     }
   });
 
