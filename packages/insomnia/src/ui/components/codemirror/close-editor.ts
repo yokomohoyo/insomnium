@@ -1,4 +1,4 @@
-import type CodeMirror from 'codemirror';
+import CodeMirror from 'codemirror';
 
 /**
  * Takes down an editor so nothing keeps it: its hint dropdown, and the window
@@ -10,6 +10,8 @@ export function closeEditor(codeMirror: CodeMirror.EditorFromTextArea | null) {
   if (!codeMirror) {
     return;
   }
+  // for what an extension keeps for it (nunjucks-tags.ts)
+  CodeMirror.signal(codeMirror, 'closed');
   codeMirror.setOption('selectionPointer', false);
   // Turning it off empties the addon's state, but an update it already
   // scheduled (50ms after the last mouse move or scroll) still sets

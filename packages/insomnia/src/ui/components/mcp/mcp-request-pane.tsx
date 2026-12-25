@@ -1,11 +1,14 @@
 import React, { type FC } from 'react';
 import { useParams, useRouteLoaderData } from 'react-router-dom';
 
+import * as models from '../../../models';
 import type { McpTransport } from '../../../models/mcp-request';
 import type { RequestHeader } from '../../../models/request';
 import { tryToInterpolateRequestOrShowRenderErrorModal } from '../../../utils/try-interpolate';
+import { useOutsideChanges } from '../../hooks/use-outside-changes';
 import { useRequestSetter } from '../../hooks/use-request';
-import { useActiveRequestSyncVCSVersion, useGitVCSVersion } from '../../hooks/use-vcs-version';
+import { useGitVCSVersion } from '../../hooks/use-vcs-version';
+import { settleEdits } from '../../pending-edits';
 import type { McpRequestLoaderData } from '../../routes/request';
 import { TabItem, Tabs } from '../base/tabs';
 import { OneLineEditor } from '../codemirror/one-line-editor';
@@ -25,22 +28,28 @@ export const McpRequestPane: FC<{ environmentId: string }> = ({ environmentId })
   const patchRequest = useRequestSetter();
   const connection = useMcpConnection(requestId);
   const gitVersion = useGitVCSVersion();
-  const syncVersion = useActiveRequestSyncVCSVersion();
-  const uniquenessKey = `${requestId}::${gitVersion}::${syncVersion}`;
+  const outside = useOutsideChanges(activeRequest);
+  const keyOf = (field: string) => `${gitVersion}::${outside(field)}::${field}`;
   const busy = connection.status !== 'disconnected';
 
   const connect = async () => {
     if (getMcpConnection(requestId).status !== 'disconnected') {
       return;
     }
+    // what was typed last, saved first
+    await settleEdits();
+    const request = await models.mcpRequest.getById(requestId);
+    if (!request) {
+      return;
+    }
     const rendered = await tryToInterpolateRequestOrShowRenderErrorModal({
-      request: activeRequest,
+      request,
       environmentId,
       payload: {
-        url: activeRequest.url,
-        headers: activeRequest.headers,
-        command: activeRequest.command,
-        args: activeRequest.args,
+        url: request.url,
+        headers: request.headers,
+        command: request.command,
+        args: request.args,
       },
     });
     if (!rendered) {
@@ -48,7 +57,7 @@ export const McpRequestPane: FC<{ environmentId: string }> = ({ environmentId })
     }
     const options = {
       requestId,
-      transport: activeRequest.transport,
+      transport: request.transport,
       url: rendered.url,
       headers: Object.fromEntries((rendered.headers as RequestHeader[]).filter(header => header.name && !header.disabled).map(header => [header.name, header.value])),
       command: rendered.command,
@@ -65,7 +74,7 @@ export const McpRequestPane: FC<{ environmentId: string }> = ({ environmentId })
         }
       }
     };
-    if (activeRequest.transport !== 'stdio') {
+    if (request.transport !== 'stdio') {
       start();
       return;
     }
@@ -112,7 +121,7 @@ export const McpRequestPane: FC<{ environmentId: string }> = ({ environmentId })
             {activeRequest.transport === 'stdio' ? (
               <OneLineEditor
                 id="mcp-command"
-                key={`${uniquenessKey}::command`}
+                key={keyOf('command')}
                 type="text"
                 defaultValue={activeRequest.command}
                 placeholder="npx -y @modelcontextprotocol/server-everything"
@@ -122,7 +131,7 @@ export const McpRequestPane: FC<{ environmentId: string }> = ({ environmentId })
             ) : (
               <OneLineEditor
                 id="mcp-url"
-                key={`${uniquenessKey}::url`}
+                key={keyOf('url')}
                 type="text"
                 defaultValue={activeRequest.url}
                 placeholder="https://example.com/mcp"
@@ -149,7 +158,7 @@ export const McpRequestPane: FC<{ environmentId: string }> = ({ environmentId })
               </p>
               <textarea
                 aria-label="Arguments"
-                key={`${uniquenessKey}::args`}
+                key={keyOf('args')}
                 className="input-box w-full font-mono"
                 rows={8}
                 defaultValue={activeRequest.args}
@@ -160,14 +169,14 @@ export const McpRequestPane: FC<{ environmentId: string }> = ({ environmentId })
           </TabItem>
         ) : (
           <TabItem key="headers" title="Headers">
-            <RequestHeadersEditor key={uniquenessKey} bulk={false} isDisabled={busy} />
+            <RequestHeadersEditor key={keyOf('headers')} bulk={false} isDisabled={busy} />
           </TabItem>
         )}
         <TabItem key="docs" title="Docs">
           <div className="pad">
             <textarea
               aria-label="Description"
-              key={`${uniquenessKey}::description`}
+              key={keyOf('description')}
               className="input-box w-full"
               rows={8}
               placeholder="What this server is for, in Markdown"

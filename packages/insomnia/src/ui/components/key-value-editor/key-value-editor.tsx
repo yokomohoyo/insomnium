@@ -1,8 +1,9 @@
 import classnames from 'classnames';
-import React, { type FC, Fragment } from 'react';
+import React, { type FC, Fragment, useRef } from 'react';
 import styled from 'styled-components';
 
 import { generateId } from '../../../common/misc';
+import { useLatestList } from '../../hooks/use-latest-list';
 import { PromptButton } from '../base/prompt-button';
 import { type AutocompleteHandler, type Pair, Row, Spacer } from './row';
 
@@ -23,6 +24,12 @@ export const Toolbar = styled.div({
     height: '100%',
   },
 });
+// what an edit can change, whether or not its editor keeps the rest
+const contentOf = (pairs: Pair[]) => JSON.stringify(pairs.map(pair =>
+  [pair.name, pair.value, pair.description || '', !!pair.disabled, pair.type || '', pair.multiline || false, pair.fileName || '']));
+
+const newPair = () => ({ id: generateId('pair'), name: '', value: '', description: '' });
+
 interface Props {
   allowFile?: boolean;
   allowMultiline?: boolean;
@@ -66,7 +73,12 @@ export const KeyValueEditor: FC<Props> = ({
   isFieldInferred,
 }) => {
   // We should make the pair.id property required and pass them in from the parent
-  const pairsWithIds = pairs.map(pair => ({ ...pair, id: pair.id || generateId('pair') }));
+  // (a row's id has to last: a new one mounts the row again, in the middle of typing in it)
+  const givenIds = useRef<string[]>([]);
+  const withIds = (list: Pair[]) => list.map((pair, i) => ({ ...pair, id: pair.id || (givenIds.current[i] ??= generateId('pair')) }));
+  const [latest, change] = useLatestList(pairs, onChange, contentOf);
+  const pairsWithIds = withIds(latest);
+  const edit = (next: (pairs: Pair[]) => Pair[]) => change(list => next(withIds(list)));
 
   const readOnlyPairs = [
     { name: 'Connection', value: 'Upgrade' },
@@ -84,21 +96,11 @@ export const KeyValueEditor: FC<Props> = ({
       {!hideToolbar && <Toolbar>
         <button
           className="btn btn--compact"
-          onClick={() =>
-            onChange([
-              ...pairs,
-              {
-                id: generateId('pair'),
-                name: '',
-                value: '',
-                description: '',
-              },
-            ])
-          }
+          onClick={() => edit(pairs => [...pairs, newPair()])}
         >
           Add
         </button>
-        <PromptButton className="btn btn--compact" onClick={() => onChange([])}>
+        <PromptButton className="btn btn--compact" onClick={() => edit(() => [])}>
           Delete All
         </PromptButton>
         <button
@@ -113,19 +115,14 @@ export const KeyValueEditor: FC<Props> = ({
       >{title} </button> </Toolbar>}
       <ul className={classnames('key-value-editor', 'wide', className)}>
 
-        {pairs.length === 0 && (
+        {pairsWithIds.length === 0 && (
           <Row
             key='empty-row'
             showDescription={showDescription}
             descriptionPlaceholder={descriptionPlaceholder}
             hideButtons
             readOnly
-            onClick={() => onChange([...pairs, {
-              id: generateId('pair'),
-              name: '',
-              value: '',
-              description: '',
-            }])}
+            onClick={() => edit(pairs => [...pairs, newPair()])}
             pair={{ name: '', value: '' }}
             onChange={() => { }}
             addPair={() => { }}
@@ -163,8 +160,8 @@ export const KeyValueEditor: FC<Props> = ({
             namePlaceholder={namePlaceholder}
             valuePlaceholder={valuePlaceholder}
             descriptionPlaceholder={descriptionPlaceholder}
-            onChange={pair => onChange(pairsWithIds.map(p => (p.id === pair.id ? pair : p)))}
-            onDelete={cantDelete ? undefined : pair => onChange(pairsWithIds.filter(p => p.id !== pair.id))}
+            onChange={patch => edit(pairs => pairs.map(p => (p.id === pair.id ? { ...p, ...patch } : p)))}
+            onDelete={cantDelete ? undefined : pair => edit(pairs => pairs.filter(p => p.id !== pair.id))}
             handleGetAutocompleteNameConstants={handleGetAutocompleteNameConstants}
             handleGetAutocompleteValueConstants={handleGetAutocompleteValueConstants}
             allowMultiline={allowMultiline}
@@ -173,11 +170,7 @@ export const KeyValueEditor: FC<Props> = ({
             readOnlyField={isFieldInferred}
             hideButtons={isDisabled}
             pair={pair}
-            addPair={() => onChange([...pairsWithIds, {
-              name: '',
-              value: '',
-              description: '',
-            }])}
+            addPair={() => edit(pairs => [...pairs, newPair()])}
           />
         ))}
       </ul>

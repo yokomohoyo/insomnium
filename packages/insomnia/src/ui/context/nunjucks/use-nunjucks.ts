@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { useRouteLoaderData } from 'react-router-dom';
 
 import { getRenderContext, getRenderContextAncestors, type HandleGetRenderContext, type HandleRender, render } from '../../../common/render';
@@ -21,14 +21,22 @@ export const useNunjucks = () => {
   const requestData = useRouteLoaderData('request/:requestId') as RequestLoaderData | undefined;
   const workspaceData = useRouteLoaderData(':workspaceId') as WorkspaceLoaderData;
 
+  // An editor keeps the functions it mounted with, and stays when another
+  // environment is chosen: they render with the current one all the same
+  const current = useRef({ requestData, workspaceData });
+  current.current = { requestData, workspaceData };
+
   const fetchRenderContext = useCallback(async () => {
+    const { requestData, workspaceData } = current.current;
     const ancestors = await getRenderContextAncestors(requestData?.activeRequest || workspaceData?.activeWorkspace);
     return getRenderContext({
       request: requestData?.activeRequest || undefined,
       environmentId: workspaceData?.activeEnvironment._id,
       ancestors,
     });
-  }, [requestData?.activeRequest, workspaceData?.activeWorkspace, workspaceData?.activeEnvironment._id]);
+    // new functions with new data, so what shows a rendered value renders it again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestData?.activeRequest, workspaceData?.activeWorkspace, workspaceData?.activeEnvironment]);
 
   const handleGetRenderContext: HandleGetRenderContext = useCallback(async () => {
     const context = await fetchRenderContext();

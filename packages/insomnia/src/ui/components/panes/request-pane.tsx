@@ -9,8 +9,10 @@ import { queryAllWorkspaceUrls } from '../../../models/helpers/query-all-workspa
 import type { Settings } from '../../../models/settings';
 import { deconstructQueryStringToParams, extractQueryStringFromUrl } from '../../../utils/url/querystring';
 import { useFolderInheritance } from '../../hooks/use-folder-inheritance';
+import { useOutsideChanges } from '../../hooks/use-outside-changes';
 import { useRequestSetter, useSettingsPatcher } from '../../hooks/use-request';
-import { useActiveRequestSyncVCSVersion, useGitVCSVersion } from '../../hooks/use-vcs-version';
+import { useTagRefresh } from '../../hooks/use-tag-refresh';
+import { useGitVCSVersion } from '../../hooks/use-vcs-version';
 import type { RequestLoaderData } from '../../routes/request';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
 import { PanelContainer, TabItem, Tabs } from '../base/tabs';
@@ -74,7 +76,7 @@ export const RequestPane: FC<Props> = ({
   settings,
   onPaste,
 }) => {
-  const { activeRequest, activeRequestMeta, examples = [] } = useRouteLoaderData('request/:requestId') as RequestLoaderData;
+  const { activeRequest, examples = [] } = useRouteLoaderData('request/:requestId') as RequestLoaderData;
   const { workspaceId, requestId } = useParams() as { organizationId: string; projectId: string; workspaceId: string; requestId: string };
   const patchSettings = useSettingsPatcher();
   const [isRequestSettingsModalOpen, setIsRequestSettingsModalOpen] =
@@ -120,16 +122,16 @@ export const RequestPane: FC<Props> = ({
     }
   };
   const gitVersion = useGitVCSVersion();
-
-  const activeRequestSyncVersion = useActiveRequestSyncVCSVersion();
-
+  useTagRefresh();
   const { activeEnvironment } = useRouteLoaderData(
     ':workspaceId',
   ) as WorkspaceLoaderData;
-  // Force re-render when we switch requests, the environment gets modified, or the (Git|Sync)VCS version changes
-  const uniqueKeyReq = `${activeEnvironment?.modified}::${requestId}::${gitVersion}::${activeRequestSyncVersion}`;
-
-  const uniqueKey = `${uniqueKeyReq}::${activeRequestMeta?.activeResponseId}`;
+  // An editor is mounted again for another request, a commit or pull, and when
+  // something else changed what it edits; never for a response or an
+  // environment's save, which come while someone is typing in it.
+  const outside = useOutsideChanges(activeRequest);
+  const keyOf = (...fields: string[]) => `${gitVersion}::${outside(...fields)}`;
+  const previewKey = `${keyOf()}::${activeEnvironment?.modified}`;
 
   if (!activeRequest) {
     return <PlaceholderRequestPane />;
@@ -155,7 +157,7 @@ export const RequestPane: FC<Props> = ({
         <ErrorBoundary errorClassName="font-error pad text-center">
           <RequestUrlBar
             key={requestId}
-            uniquenessKey={`${uniqueKeyReq}::${urlImports}`}
+            uniquenessKey={`${keyOf('url')}::${urlImports}`}
             handleAutocompleteUrls={() => queryAllWorkspaceUrls(workspaceId, models.request.type, requestId)}
             onPaste={onPaste}
           />
@@ -164,14 +166,14 @@ export const RequestPane: FC<Props> = ({
       <Tabs aria-label={t('Request pane tabs')}>
         <TabItem key="content-type" title={<ContentTypeDropdown />}>
           <BodyEditor
-            key={uniqueKey}
+            key={keyOf('body')}
             request={activeRequest}
             environmentId={environmentId}
           />
         </TabItem>
         <TabItem key="auth" title={<AuthDropdown withPlugins />}>
           <ErrorBoundary
-            key={uniqueKey}
+            key={keyOf('authentication')}
             errorClassName="font-error pad text-center"
           >
             <AuthWrapper />
@@ -193,7 +195,7 @@ export const RequestPane: FC<Props> = ({
               <label className="label--small no-pad-top">{t('Url Preview')}</label>
               <code className="txt-sm block faint">
                 <ErrorBoundary
-                  key={uniqueKey}
+                  key={previewKey}
                   errorClassName="tall wide vertically-align font-error pad text-center"
                 >
                   <RenderedQueryString request={activeRequest} />
@@ -202,7 +204,7 @@ export const RequestPane: FC<Props> = ({
             </QueryEditorPreview>
             <QueryEditor>
               <ErrorBoundary
-                key={uniqueKey}
+                key={keyOf('parameters', 'segmentParams')}
                 errorClassName="tall wide vertically-align font-error pad text-center"
               >
                 <RequestParametersEditor
@@ -257,7 +259,7 @@ export const RequestPane: FC<Props> = ({
         >
           <HeaderContainer>
             <ErrorBoundary
-              key={uniqueKey}
+              key={keyOf('headers')}
               errorClassName="font-error pad text-center"
             >
               <TabPanelBody>
@@ -296,7 +298,7 @@ export const RequestPane: FC<Props> = ({
           }
         >
           <PanelContainer>
-            <ErrorBoundary key={uniqueKey} errorClassName="font-error pad text-center">
+            <ErrorBoundary key={keyOf('assertions')} errorClassName="font-error pad text-center">
               <AssertionsEditor />
             </ErrorBoundary>
           </PanelContainer>
@@ -312,7 +314,7 @@ export const RequestPane: FC<Props> = ({
             </>
           }
         >
-          <ErrorBoundary key={uniqueKey} errorClassName="font-error pad text-center">
+          <ErrorBoundary key={keyOf('preRequestScript', 'afterResponseScript')} errorClassName="font-error pad text-center">
             <RequestScriptsEditor />
           </ErrorBoundary>
         </TabItem>
@@ -327,7 +329,7 @@ export const RequestPane: FC<Props> = ({
             </>
           }
         >
-          <ErrorBoundary key={uniqueKey} errorClassName="font-error pad text-center">
+          <ErrorBoundary key={keyOf()} errorClassName="font-error pad text-center">
             <ResponseExamplesEditor />
           </ErrorBoundary>
         </TabItem>

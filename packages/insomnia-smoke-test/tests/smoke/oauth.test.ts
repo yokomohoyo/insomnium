@@ -20,7 +20,6 @@ test('can make oauth2 requests @ci', async ({ app, page }) => {
   await importIntoCollection(app, page, await loadFixture('oauth.yaml'));
 
   // Authorization code
-  await page.getByLabel('Request Collection').getByRole('row', { name: 'Authorization Code' }).click();
 
   // No PKCE
   await page.getByLabel('Request Collection').getByRole('row', { name: 'No PKCE' }).click();
@@ -93,7 +92,6 @@ test('can make oauth2 requests @ci', async ({ app, page }) => {
   await page.keyboard.press('Escape');
 
   // Implicit
-  await page.getByLabel('Request Collection').getByRole('row', { name: 'Implicit' }).click();
 
   // ID Token
   await page.getByLabel('Request Collection').getByRole('row', { name: 'ID Token' }).click();

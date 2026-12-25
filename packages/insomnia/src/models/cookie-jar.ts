@@ -65,19 +65,10 @@ export async function create(patch: Partial<CookieJar>) {
 }
 
 export async function getOrCreateForParentId(parentId: string) {
-  const cookieJars = await db.find<CookieJar>(type, { parentId });
-
-  if (cookieJars.length === 0) {
-    return create({
-      parentId,
-      // Deterministic ID. It helps reduce sync complexity since we won't have to
-      // de-duplicate environments. parentId is already unique, so no hash is
-      // needed -- this matches how models/environment.ts derives its base env ID.
-      _id: `${prefix}_${parentId}`,
-    });
-  } else {
-    return cookieJars[0];
-  }
+  // Deterministic ID. It helps reduce sync complexity since we won't have to
+  // de-duplicate environments. parentId is already unique, so no hash is
+  // needed -- this matches how models/environment.ts derives its base env ID.
+  return db.getOrCreateChild<CookieJar>(type, parentId, { _id: `${prefix}_${parentId}` });
 }
 
 export async function all() {

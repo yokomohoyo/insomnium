@@ -68,29 +68,11 @@ export function getByParentId(parentId: string): Promise<RequestMeta | null> {
 }
 
 export async function getOrCreateByParentId(parentId: string) {
-  const requestMeta = await getByParentId(parentId);
-
-  if (requestMeta) {
-    return requestMeta;
-  }
-
-  return create({ parentId });
+  return db.getOrCreateChild<RequestMeta>(type, parentId);
 }
 
 export async function updateOrCreateByParentId(parentId: string, patch: Partial<RequestMeta>) {
-  const requestMeta = await getByParentId(parentId);
-
-  if (requestMeta) {
-    return update(requestMeta, patch);
-  } else {
-    const newPatch = Object.assign(
-      {
-        parentId,
-      },
-      patch,
-    );
-    return create(newPatch);
-  }
+  return update(await getOrCreateByParentId(parentId), patch);
 }
 
 export function all() {

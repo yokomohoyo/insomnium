@@ -11,8 +11,10 @@ import * as models from '../../../models';
 import type { GrpcRequestHeader } from '../../../models/grpc-request';
 import { queryAllWorkspaceUrls } from '../../../models/helpers/query-all-workspace-urls';
 import { tryToInterpolateRequestOrShowRenderErrorModal } from '../../../utils/try-interpolate';
+import { useOutsideChanges } from '../../hooks/use-outside-changes';
 import { useRequestSetter } from '../../hooks/use-request';
-import { useActiveRequestSyncVCSVersion, useGitVCSVersion } from '../../hooks/use-vcs-version';
+import { useTagRefresh } from '../../hooks/use-tag-refresh';
+import { useGitVCSVersion } from '../../hooks/use-vcs-version';
 import type { GrpcRequestState } from '../../routes/debug';
 import type { GrpcRequestLoaderData } from '../../routes/request';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
@@ -124,15 +126,16 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
 
   const editorRef = useRef<CodeEditorHandle>(null);
   const gitVersion = useGitVCSVersion();
-  const activeRequestSyncVersion = useActiveRequestSyncVCSVersion();
   const { workspaceId, requestId } = useParams() as { workspaceId: string; requestId: string };
   const patchRequest = useRequestSetter();
   const {
     activeEnvironment,
   } = useRouteLoaderData(':workspaceId') as WorkspaceLoaderData;
   const environmentId = activeEnvironment._id;
-  // Reset the response pane state when we switch requests, the environment gets modified, or the (Git|Sync)VCS version changes
-  const uniquenessKey = `${activeEnvironment.modified}::${requestId}::${gitVersion}::${activeRequestSyncVersion}`;
+  useTagRefresh();
+  // an editor starts again only when something else changed what it edits
+  const outside = useOutsideChanges(activeRequest);
+  const keyOf = (field: string) => `${gitVersion}::${outside(field)}`;
 
   const methodType = method?.type;
   const handleRequestSend = async () => {
@@ -190,7 +193,7 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
             <StyledUrlEditor title={activeRequest.url}>
               <OneLineEditor
                 id="grpc-url"
-                key={uniquenessKey}
+                key={keyOf('url')}
                 type="text"
                 defaultValue={activeRequest.url}
                 placeholder="grpcb.in:9000"
@@ -325,7 +328,7 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
                       </button>
                     </ActionButtonsContainer>
                   )}
-                  <Tabs key={uniquenessKey} aria-label={t('Grpc tabbed messages tabs')} isNested>
+                  <Tabs key={keyOf('body')} aria-label={t('Grpc tabbed messages tabs')} isNested>
                     {[
                       <TabItem key="body" title={t('Body')}>
                         <CodeEditor
@@ -358,7 +361,7 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
               </TabItem>
               <TabItem key="headers" title={t('Headers')}>
                 <PanelContainer className="tall wide">
-                  <ErrorBoundary key={uniquenessKey} errorClassName="font-error pad text-center">
+                  <ErrorBoundary key={keyOf('metadata')} errorClassName="font-error pad text-center">
                     <KeyValueEditor
                       namePlaceholder={t('header')}
                       valuePlaceholder={t('value')}
@@ -377,7 +380,7 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
                 title={<><AuthDropdown disabled={running} /></>}
               >
                 <PanelContainer className="tall wide">
-                  <ErrorBoundary key={uniquenessKey} errorClassName="font-error pad text-center">
+                  <ErrorBoundary key={keyOf('authentication')} errorClassName="font-error pad text-center">
                     <AuthWrapper disabled={running} />
                   </ErrorBoundary>
                 </PanelContainer>

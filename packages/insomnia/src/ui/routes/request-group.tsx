@@ -56,11 +56,7 @@ export const updateRequestGroupMetaAction: ActionFunction = async ({ request, pa
   const { requestGroupId } = params;
   guard(typeof requestGroupId === 'string', 'Request Group ID is required');
   const patch = await request.json() as Partial<RequestGroupMeta>;
-  const requestGroupMeta = await models.requestGroupMeta.getByParentId(requestGroupId);
-  if (requestGroupMeta) {
-    await models.requestGroupMeta.update(requestGroupMeta, patch);
-    return null;
-  }
-  await models.requestGroupMeta.create({ parentId: requestGroupId, collapsed: false });
+  // (a folder that was imported, or made over MCP, has none yet)
+  await models.requestGroupMeta.updateOrCreateByParentId(requestGroupId, patch);
   return null;
 };

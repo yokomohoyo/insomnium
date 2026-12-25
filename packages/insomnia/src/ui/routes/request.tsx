@@ -35,6 +35,7 @@ import type { ScriptLog } from '../../scripting/sandbox';
 import { guard } from '../../utils/guard';
 import { updateMimeType } from '../components/dropdowns/content-type-dropdown';
 import type { CreateRequestType } from '../hooks/use-request';
+import { asOwnEdit } from '../own-edits';
 import { debugPath, requestPath } from './paths';
 
 export interface McpRequestLoaderData {
@@ -270,11 +271,12 @@ export const updateRequestAction: ActionFunction = async ({ request, params }) =
   // TODO: if gRPC, we should also copy the protofile to the destination workspace - INS-267
   const isMimeTypeChanged = isRequest(req) && patch.body && patch.body.mimeType !== req.body.mimeType;
   if (isMimeTypeChanged) {
+    // (the headers change under their editor, so this one isn't an editor's own edit)
     await requestOperations.update(req, { ...patch, ...updateMimeType(req, patch.body?.mimeType) });
     return null;
   }
 
-  await requestOperations.update(req, patch);
+  await asOwnEdit(requestId, () => requestOperations.update(req, patch));
   return null;
 };
 

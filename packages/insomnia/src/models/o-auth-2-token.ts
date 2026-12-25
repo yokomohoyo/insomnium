@@ -79,17 +79,7 @@ export function getByParentId(parentId: string) {
 }
 
 export async function getOrCreateByParentId(parentId: string) {
-  let token = await db.getWhere<OAuth2Token>(type, {
-    parentId,
-  });
-
-  if (!token) {
-    token = await create({
-      parentId,
-    });
-  }
-
-  return token;
+  return db.getOrCreateChild<OAuth2Token>(type, parentId);
 }
 
 export function all() {

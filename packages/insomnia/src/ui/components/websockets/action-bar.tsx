@@ -2,8 +2,10 @@ import React, { type FC, useLayoutEffect, useRef } from 'react';
 import { useFetcher, useParams } from 'react-router-dom';
 import styled from 'styled-components';
 
+import * as models from '../../../models';
 import type { WebSocketRequest } from '../../../models/websocket-request';
 import { renderWebSocketConnection, WebSocketSettingsError } from '../../../network/websocket-connect';
+import { settleEdits } from '../../pending-edits';
 import { requestPath } from '../../routes/paths';
 import type { ConnectActionParams } from '../../routes/request';
 import { OneLineEditor, type OneLineEditorHandle } from '../codemirror/one-line-editor';
@@ -89,9 +91,15 @@ export const WebSocketActionBar: FC<ActionBarProps> = ({ request, environmentId,
       window.main.webSocket.close({ requestId: request._id });
       return;
     }
-    // Render any nunjucks tags in the url/headers/authentication settings/cookies
     try {
-      connect(await renderWebSocketConnection(request, environmentId, workspaceId));
+      // what was typed last, saved first: Enter comes before the props have it
+      await settleEdits();
+      const latest = await models.webSocketRequest.getById(request._id);
+      if (!latest) {
+        return;
+      }
+      // Render any nunjucks tags in the url/headers/authentication settings/cookies
+      connect(await renderWebSocketConnection(latest, environmentId, workspaceId));
     } catch (err) {
       if (err?.type === 'render') {
         showModal(RequestRenderErrorModal, { request, error: err });
