@@ -12,7 +12,7 @@ Each step's settings are beside the canvas when it's selected:
 
 - **Request** sends one of the collection's HTTP requests, as Send does: with its scripts, its assertions, cookies and the active environment. Its response is kept in its history, as a sent response is.
 - **Condition** checks the last response, as an [assertion](testing.md) does: its status code, a header, its body, a JSON path or its time. A condition has two ways out: **Yes** when the check holds, **No** when it doesn't. A way with no arrow ends the flow there.
-- **Set Variable** gives a variable a value: text (which can use `{{ variables }}` and tags), or a part of the last response, such as the JSON path `$.token`. Its name is letters, digits and `_`. The requests after it can use it as `{{ token }}`, over the environment's variables, as the runner's data rows are.
+- **Set Variable** gives a variable a value: text (which can use `{{ variables }}` and tags), or a part of the last response, such as the JSON path `$.token`. Its name is letters, digits and `_`. The requests after it can use it as `{{ token }}`, over the environment's variables, as the runner's data rows are. The value is then used as it is: `{{ }}` or a tag in it, from a response say, stays text.
 - **Delay** waits, up to ten minutes.
 
 Every step but a condition has one way out. An arrow can go back to an earlier step, to poll: a flow that goes round more than 1,000 steps is stopped.

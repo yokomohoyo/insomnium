@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 
-import { setEnvironmentData } from '../common/environment-secrets';
+import { changeEnvironmentData } from '../common/environment-secrets';
 import { scanResources } from '../common/import';
 import { importResourcesToProject } from '../common/importResourcesToProject';
 import * as models from '../models';
@@ -42,7 +42,7 @@ export async function applyEnvironment(workspaces: Workspace[], name: string | u
     }
     if (Object.keys(variables).length) {
       const target = chosen || base;
-      await setEnvironmentData(target, { ...target.data, ...variables });
+      await changeEnvironmentData(target, { set: variables });
     }
   }
   if (!found) {

@@ -8,7 +8,7 @@ import { v4 as uuidV4 } from 'uuid';
 import { getSetCookieHeaders } from '../../common/misc';
 import * as models from '../../models';
 import type { CookieJar } from '../../models/cookie-jar';
-import { addSetCookiesToToughCookieJar } from '../../network/set-cookie-util';
+import { addSetCookiesToToughCookieJar, storeResponseCookies } from '../../network/set-cookie-util';
 import { readEventLog, readEventLogSince } from './event-log';
 
 // What a streaming connection (websocket.ts, curl.ts) keeps as it runs: an
@@ -129,11 +129,11 @@ export const storeSetCookies = async ({ headers, currentUrl, cookieJar, timeline
   if (!totalSetCookies) {
     return;
   }
-  const { cookies, rejectedCookies } = await addSetCookiesToToughCookieJar({ setCookieStrings, currentUrl, cookieJar });
+  const { rejectedCookies } = await addSetCookiesToToughCookieJar({ setCookieStrings, currentUrl, cookieJar });
   rejectedCookies.forEach(errorMessage => timeline.push(timelineText(`Rejected cookie: ${errorMessage}`)));
   const hasCookiesToPersist = totalSetCookies > rejectedCookies.length;
   if (hasCookiesToPersist) {
-    await models.cookieJar.update(cookieJar, { cookies });
+    await storeResponseCookies(cookieJar, [{ setCookieStrings, currentUrl }]);
     timeline.push(timelineText(`Saved ${totalSetCookies} cookies`));
   }
 };

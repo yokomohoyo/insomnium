@@ -82,7 +82,7 @@ const generateTestLines = (num: number, test?: Test | null) => {
   if (typeof defaultRequestId === 'string') {
     lines.push(indent(num, '// Set active request on global insomnia object'));
     lines.push(
-      indent(num, `insomnia.setActiveRequestId('${defaultRequestId}');`),
+      indent(num, `insomnia.setActiveRequestId('${escapeJsStr(defaultRequestId)}');`),
     );
   }
 

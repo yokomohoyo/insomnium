@@ -6,6 +6,7 @@ import { findToken } from '../network/o-auth-2/token-source';
 import * as pluginContexts from '../plugins/context';
 import type { PluginTemplateTag } from './extensions';
 import * as templating from './index';
+import { asLiteral, unmarked } from './literal';
 import { decodeEncoding } from './utils';
 
 const EMPTY_ARG = '__EMPTY_NUNJUCKS_ARG__';
@@ -110,7 +111,7 @@ export default class BaseExtension {
     const args = runArgs
       .slice(0, runArgs.length - 1)
       .filter(a => a !== EMPTY_ARG)
-      .map(decodeEncoding);
+      .map(arg => decodeEncoding(unmarked(arg)));
     // Define a helper context with utils
     const helperContext: HelperContext = {
       ...pluginContexts.app.init(renderPurpose),
@@ -184,7 +185,7 @@ export default class BaseExtension {
     if (result instanceof Promise) {
       result
         .then(r => {
-          callback(null, r);
+          callback(null, asLiteral(r));
         })
         .catch(err => {
           callback(err);
@@ -193,6 +194,6 @@ export default class BaseExtension {
     }
 
     // If the result is not a Promise, return it synchronously
-    callback(null, result);
+    callback(null, asLiteral(result));
   }
 }

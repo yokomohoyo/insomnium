@@ -42,6 +42,7 @@ jest.mock('../../../models', () => ({
   },
   requestMeta: { updateOrCreateByParentId: () => {} },
   cookieJar: {
+    getById: async () => ({ cookies: [] }),
     update: async (_jar: CookieJar, patch: { cookies: Cookie[] }) => {
       mockStored.push(patch);
     },

@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { setEnvironmentData } from '../../../common/environment-secrets';
+import { changeEnvironmentData } from '../../../common/environment-secrets';
 import * as models from '../../../models';
 import { compact, fail, notFound } from './util';
 
@@ -40,12 +40,11 @@ export function registerEnvironmentMutationTools(server: McpServer) {
       const patch: any = {};
       if (typeof name === 'string') patch.name = name;
       if (data) {
-        const merged = { ...(env.data || {}) };
-        for (const [k, v] of Object.entries(data)) {
-          if (v === null) delete merged[k]; else merged[k] = v;
-        }
         // a secret variable's value goes to its secrets, not the data
-        await setEnvironmentData(env, merged, patch);
+        await changeEnvironmentData(env, {
+          set: Object.fromEntries(Object.entries(data).filter(([, value]) => value !== null)),
+          unset: Object.keys(data).filter(key => data[key] === null),
+        }, patch);
       } else {
         await models.environment.update(env, patch);
       }

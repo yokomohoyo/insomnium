@@ -4,6 +4,7 @@
 // encrypted at rest. Rendering lays the values over the data.
 import * as models from '../models';
 import type { Environment } from '../models/environment';
+import { createQueue } from './one-at-a-time';
 
 const secretKeysOf = (environment: Pick<Environment, 'secretKeys'>) =>
   Array.isArray(environment.secretKeys) ? environment.secretKeys.filter(key => typeof key === 'string') : [];
@@ -44,17 +45,49 @@ export function splitSecrets(data: Record<string, any>, secretKeys: string[], se
   return { data: nextData, secretKeys: keys, secrets: nextSecrets };
 }
 
-// Writes an environment's data, as a script, the MCP server or insomnium-server
-// sets it: a secret variable's value goes to its secrets, not the data
-export async function setEnvironmentData(environment: Environment, data: Record<string, any>, patch: Partial<Environment> = {}) {
-  const keys = secretKeysOf(environment);
-  if (!keys.length) {
-    return models.environment.update(environment, { ...patch, data });
-  }
-  const split = splitSecrets(data, keys, await secretValuesOf(environment._id));
-  await saveSecretValues(environment._id, split.secrets);
-  return models.environment.update(environment, { ...patch, data: split.data, secretKeys: split.secretKeys });
+const inTurn = createQueue();
+
+interface DataChange {
+  set?: Record<string, any>;
+  unset?: string[];
 }
+
+// Sets and removes some of an environment's variables, as a script, the MCP
+// server or insomnium-server does, in the environment as it's stored now: the
+// others may have changed since it was read. A secret variable's value goes to
+// its secrets, not the data; an empty one clears it.
+export const changeEnvironmentData = (environment: Environment, { set = {}, unset = [] }: DataChange, patch: Partial<Environment> = {}) => inTurn(environment._id, async () => {
+  const current = await models.environment.getById(environment._id);
+  if (!current) {
+    return environment;
+  }
+  const secretKeys = secretKeysOf(current);
+  const data = { ...current.data };
+  const secrets = { ...await secretValuesOf(current._id) };
+  for (const key of unset) {
+    delete data[key];
+    delete secrets[key];
+  }
+  for (const [key, value] of Object.entries(set)) {
+    if (secretKeys.includes(key)) {
+      data[key] = '';
+      secrets[key] = value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value);
+    } else {
+      // (not data[key] =, which a key of __proto__ would make something else)
+      Object.defineProperty(data, key, { value, enumerable: true, configurable: true, writable: true });
+    }
+  }
+  if (secretKeys.length) {
+    await saveSecretValues(current._id, secrets);
+  }
+  return models.environment.update(current, { ...patch, data, ...(secretKeys.length ? { secretKeys: secretKeys.filter(key => !unset.includes(key)) } : {}) });
+});
+
+/** What changed between an environment's data as a script got it and as it left it */
+export const changesBetween = (before: Record<string, any>, after: Record<string, any>): DataChange => ({
+  set: Object.fromEntries(Object.entries(after).filter(([key, value]) => !Object.hasOwn(before, key) || JSON.stringify(before[key]) !== JSON.stringify(value))),
+  unset: Object.keys(before).filter(key => !Object.hasOwn(after, key)),
+});
 
 // Keeps an environment's secret values, as the editor gives them
 export const saveSecretValues = (environmentId: string, secrets: Record<string, string>) =>

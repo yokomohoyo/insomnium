@@ -48,7 +48,7 @@ import { cancellableCurlRequest, cancelRequestById } from './cancellation';
 import { assertSafeHeaders } from './header-injection';
 import { assertNotMetadataUrl, metadataGuarded } from './metadata-hosts';
 import { checkRequestPolicy, hasRequestPolicy } from './request-policy';
-import { addSetCookiesToToughCookieJar } from './set-cookie-util';
+import { addSetCookiesToToughCookieJar, storeResponseCookies } from './set-cookie-util';
 import { urlMatchesCertHost } from './url-matches-cert-host';
 
 export const fetchRequestData = async (requestId: string) => {
@@ -232,11 +232,11 @@ export async function sendCurlAndWriteTimeline(
   const { patch, debugTimeline, headerResults, responseBodyPath } = output;
   timeline.push(...debugTimeline);
   // transform output
-  const { cookies, rejectedCookies, totalSetCookies } = await extractCookies(headerResults, renderedRequest.cookieJar, finalUrl, renderedRequest.settingStoreCookies);
+  const { set, rejectedCookies, totalSetCookies } = await extractCookies(headerResults, renderedRequest.cookieJar, finalUrl, renderedRequest.settingStoreCookies);
   rejectedCookies.forEach(errorMessage => timeline.push({ value: `Rejected cookie: ${errorMessage}`, name: 'Text', timestamp: Date.now() }));
   const saved = totalSetCookies - rejectedCookies.length;
   if (saved) {
-    await models.cookieJar.update(renderedRequest.cookieJar, { cookies });
+    await storeResponseCookies(renderedRequest.cookieJar, set);
     timeline.push({ value: `Saved ${saved} ${saved === 1 ? 'cookie' : 'cookies'}`, name: 'Text', timestamp: Date.now() });
   }
   const timelinePath = await storeTimeline(timeline);
@@ -407,10 +407,12 @@ const extractCookies = async (headerResults: HeaderResult[], cookieJar: any, fin
     let cookies = cookieJar.cookies;
     const rejectedCookies: string[] = [];
     let totalSetCookies = 0;
+    const set: { setCookieStrings: string[]; currentUrl: string }[] = [];
     for (const result of headerResults) {
       const setCookieStrings = getSetCookiesFromResponseHeaders(result.headers);
       totalSetCookies += setCookieStrings.length;
       if (setCookieStrings.length) {
+        set.push({ setCookieStrings, currentUrl: hopUrl });
         const added = await addSetCookiesToToughCookieJar({ setCookieStrings, currentUrl: hopUrl, cookieJar: { cookies } });
         cookies = added.cookies;
         rejectedCookies.push(...added.rejectedCookies);
@@ -423,9 +425,9 @@ const extractCookies = async (headerResults: HeaderResult[], cookieJar: any, fin
         } catch { /* keep current hopUrl */ }
       }
     }
-    return { cookies, rejectedCookies, totalSetCookies };
+    return { set, rejectedCookies, totalSetCookies };
   }
-  return { cookies: [], rejectedCookies: [], totalSetCookies: 0 };
+  return { set: [], rejectedCookies: [], totalSetCookies: 0 };
 };
 
 export const getSetCookiesFromResponseHeaders = (headers: any[]) => getSetCookieHeaders(headers).map(h => h.value);

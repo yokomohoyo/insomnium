@@ -47,7 +47,7 @@ After a send, the response's **Tests** tab shows how many passed, then each asse
 
 - Untick requests to leave them out.
 - **Iterations** runs the requests that many times.
-- A **data file** (a CSV file with a header row, or a JSON array of objects) gives each iteration a row of variables, over the environment's. Rows are used in turn, and repeat when there are more iterations than rows. Scripts read the row with `insomnia.iterationData`.
+- A **data file** (a CSV file with a header row, or a JSON array of objects) gives each iteration a row of variables, over the environment's. Rows are used in turn, and repeat when there are more iterations than rows. Scripts read the row with `insomnia.iterationData`. A value can use `{{ variables }}`, but a template tag (`{% %}`) in it stays text.
 - **Delay between requests**, in milliseconds.
 - **Stop at the first request that fails** ends the run there.
 

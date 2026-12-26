@@ -16,7 +16,6 @@ import { createPlugin } from '../../../plugins/create';
 import type { Plugin } from '../../../plugins/index';
 import { getPlugins } from '../../../plugins/index';
 import { reload } from '../../../templating/index';
-import { useSettingsPatcher } from '../../hooks/use-request';
 import type { RootLoaderData } from '../../routes/root';
 import { tx } from '../../tx';
 import { CopyButton } from '../base/copy-button';
@@ -52,7 +51,6 @@ export const Plugins: FC = () => {
     npmPluginValue,
   } = state;
   const {
-    settings,
   } = useRouteLoaderData('root') as RootLoaderData;
 
   useEffect(() => {
@@ -67,15 +65,13 @@ export const Plugins: FC = () => {
 
     setState(state => ({ ...state, plugins, isRefreshingPlugins: false }));
   }
-  const patchSettings = useSettingsPatcher();
 
   // a plugin with full access runs with Node.js, as the app does; others in a sandbox
   const setFullAccess = async (plugin: Plugin, fullAccess: boolean) => {
     const apply = async () => {
       setState(state => ({ ...state, isRefreshingPlugins: true }));
-      const { pluginConfig } = await models.settings.getOrCreate();
       // for this folder's plugin: another of its name elsewhere stays sandboxed
-      await models.settings.patch({ pluginConfig: { ...pluginConfig, [plugin.name]: { ...plugin.config, fullAccess, fullAccessDirectory: fullAccess ? plugin.directory : undefined } } });
+      await models.settings.patchPlugin(plugin.name, { fullAccess, fullAccessDirectory: fullAccess ? plugin.directory : undefined });
       await refreshPlugins();
     };
     if (!fullAccess) {
@@ -130,10 +126,11 @@ export const Plugins: FC = () => {
                       checked={!plugin.config.disabled}
                       disabled={isRefreshingPlugins}
                       onChange={async event => {
-                        const newConfig = { ...plugin.config, disabled: !event.target.checked };
+                        const disabled = !event.target.checked;
                         setState(state => ({ ...state, isRefreshingPlugins: true }));
-                        patchSettings({ pluginConfig: { ...settings.pluginConfig, [plugin.name]: newConfig } });
-                        refreshPlugins();
+                        // saved first: loading reads it
+                        await models.settings.patchPlugin(plugin.name, { disabled });
+                        await refreshPlugins();
                       }}
                     />
                   </td>

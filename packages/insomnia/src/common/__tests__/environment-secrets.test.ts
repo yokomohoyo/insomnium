@@ -5,7 +5,7 @@ import * as models from '../../models';
 import { isGitSyncedType } from '../../sync/git/ne-db-client';
 import { environmentFromRows, rowsFromEnvironment } from '../../ui/components/editors/environment-variables';
 import { CREDENTIAL_FIELDS } from '../credential-guard';
-import { setEnvironmentData, splitSecrets, withSecretValues } from '../environment-secrets';
+import { changeEnvironmentData, changesBetween, splitSecrets, withSecretValues } from '../environment-secrets';
 import { exportWorkspacesData } from '../export-data';
 import { getRenderContext, render } from '../render';
 
@@ -54,11 +54,27 @@ describe('an environment with secret variables', () => {
 
   it('keeps a value set by a script or the MCP server in its secrets, not the data', async () => {
     const { base } = await setup();
-    await setEnvironmentData(base, { host: 'shop.example.com', token: 'rotated', added: 'x' });
+    await changeEnvironmentData(base, { set: { token: 'rotated', added: 'x' } });
     const saved = (await models.environment.getById(base._id))!;
     expect(saved.data).toEqual({ host: 'shop.example.com', token: '', added: 'x' });
     expect(saved.secretKeys).toEqual(['token']);
     expect((await models.environmentSecret.getByParentId(base._id))!.values).toEqual({ token: 'rotated' });
+  });
+
+  it('is cleared by an empty value, and left as it was when not named', async () => {
+    const { base } = await setup();
+    const values = async () => (await models.environmentSecret.getByParentId(base._id))!.values;
+    await changeEnvironmentData(base, { set: { host: 'other.example.com' } });
+    expect(await values()).toEqual({ token: 'hunter2' });
+    await changeEnvironmentData(base, { set: { token: '' } });
+    expect(await values()).toEqual({ token: '' });
+  });
+
+  it('keeps what each of two scripts at once set', async () => {
+    const { base } = await setup();
+    const before = (await withSecretValues(base))!.data;
+    await Promise.all([{ ...before, a: 1 }, { ...before, b: 2 }, { token: before.token }].map(after => changeEnvironmentData(base, changesBetween(before, after))));
+    expect((await models.environment.getById(base._id))!.data).toEqual({ token: '', a: 1, b: 2 });
   });
 
   it('exports with the name and an empty value, never the secret', async () => {
@@ -72,7 +88,7 @@ describe('an environment with secret variables', () => {
   it('leaves an environment without secrets as it was, without the new key', async () => {
     const workspace = await models.workspace.create({ name: 'Plain' });
     const base = await models.environment.getOrCreateForParentId(workspace._id);
-    await setEnvironmentData(base, { a: '1' });
+    await changeEnvironmentData(base, { set: { a: '1' } });
     expect((await models.environment.getById(base._id))!).not.toHaveProperty('secretKeys');
   });
 });

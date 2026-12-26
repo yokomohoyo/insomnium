@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 
+import { globalBeforeEach } from '../../__jest__/before-each';
 import { getAppDefaultDarkTheme, getAppDefaultLightTheme, getAppDefaultTheme } from '../../common/constants';
+import * as models from '..';
 import { init, migrateFollowOsColorScheme, type Settings } from '../settings';
 
 // a settings doc as an install from before 0.5 has it: the theme fields, and no marker
@@ -33,5 +35,20 @@ describe("following the OS's light or dark", () => {
   it('stays off when turned off after', () => {
     const off = { ...migrateFollowOsColorScheme(before()), autoDetectColorScheme: false };
     expect(migrateFollowOsColorScheme(off).autoDetectColorScheme).toBe(false);
+  });
+});
+
+describe('patchPlugin()', () => {
+  it("changes one plugin in the settings as they're stored, and leaves the others", async () => {
+    await globalBeforeEach();
+    await models.settings.patchPlugin('alpha', { fullAccess: true, fullAccessDirectory: '/plugins/alpha' });
+    await Promise.all([
+      models.settings.patchPlugin('alpha', { fullAccess: false, fullAccessDirectory: undefined }),
+      models.settings.patchPlugin('beta', { disabled: true }),
+    ]);
+    const { pluginConfig } = await models.settings.getOrCreate();
+    expect(pluginConfig.alpha).toMatchObject({ disabled: false, fullAccess: false });
+    expect(pluginConfig.alpha.fullAccessDirectory).toBeUndefined();
+    expect(pluginConfig.beta).toEqual({ disabled: true });
   });
 });

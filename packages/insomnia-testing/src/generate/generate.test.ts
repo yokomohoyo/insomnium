@@ -7,6 +7,13 @@ import { generate } from './generate';
 const fixturesPath = join(__dirname, 'fixtures');
 const fixtures = readdirSync(fixturesPath);
 
+describe('a request id', () => {
+  it('stays text, whatever it holds', () => {
+    const src = generate([{ name: 's', suites: [], tests: [{ name: 't', code: '', defaultRequestId: "req_1'); run(); ('" }] }]);
+    expect(src).toContain("insomnia.setActiveRequestId('req_1\\'); run(); (\\'');");
+  });
+});
+
 describe('fixtures', () => {
   for (const input of fixtures) {
     if (input.match(/\.output\.js$/)) {
