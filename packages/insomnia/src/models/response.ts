@@ -1,4 +1,5 @@
 import fs from 'fs';
+import iconv from 'iconv-lite';
 import { pipeline, type Readable } from 'stream';
 import zlib from 'zlib';
 
@@ -161,6 +162,18 @@ export function getLatestByParentId(parentId: string) {
     parentId,
   });
 }
+
+/** A body as text, in the charset its response names */
+export const decodeBody = (body: Buffer, contentType: string) => {
+  const charset = contentType.match(/charset=["']?([\w-]+)/i)?.[1] || 'utf-8';
+  // Sometimes iconv conversion fails so fallback to regular buffer
+  try {
+    return iconv.decode(body, charset);
+  } catch (err) {
+    console.warn('[response] Failed to decode body', err);
+    return body.toString();
+  }
+};
 
 export const getBodyStream = (
   response?: { bodyPath?: string; bodyCompression?: Compression },

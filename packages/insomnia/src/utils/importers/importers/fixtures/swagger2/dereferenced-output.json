@@ -71,7 +71,7 @@
           "authorizationUrl": "http://petstore.swagger.io/oauth/dialog",
           "clientId": "{{ _.client_id }}",
           "disabled": false,
-          "grantType": "authorization_code",
+          "grantType": "implicit",
           "scope": "write:pets read:pets",
           "type": "oauth2"
         }
@@ -102,7 +102,7 @@
           "authorizationUrl": "http://petstore.swagger.io/oauth/dialog",
           "clientId": "{{ _.client_id }}",
           "disabled": false,
-          "grantType": "authorization_code",
+          "grantType": "implicit",
           "scope": "write:pets read:pets",
           "type": "oauth2"
         }
@@ -137,7 +137,7 @@
           "authorizationUrl": "http://petstore.swagger.io/oauth/dialog",
           "clientId": "{{ _.client_id }}",
           "disabled": false,
-          "grantType": "authorization_code",
+          "grantType": "implicit",
           "scope": "write:pets read:pets",
           "type": "oauth2"
         }
@@ -165,7 +165,7 @@
           "authorizationUrl": "http://petstore.swagger.io/oauth/dialog",
           "clientId": "{{ _.client_id }}",
           "disabled": false,
-          "grantType": "authorization_code",
+          "grantType": "implicit",
           "scope": "write:pets read:pets",
           "type": "oauth2"
         }
@@ -219,7 +219,7 @@
           "authorizationUrl": "http://petstore.swagger.io/oauth/dialog",
           "clientId": "{{ _.client_id }}",
           "disabled": false,
-          "grantType": "authorization_code",
+          "grantType": "implicit",
           "scope": "write:pets read:pets",
           "type": "oauth2"
         }
@@ -254,7 +254,7 @@
           "authorizationUrl": "http://petstore.swagger.io/oauth/dialog",
           "clientId": "{{ _.client_id }}",
           "disabled": false,
-          "grantType": "authorization_code",
+          "grantType": "implicit",
           "scope": "write:pets read:pets",
           "type": "oauth2"
         }
@@ -289,7 +289,7 @@
           "authorizationUrl": "http://petstore.swagger.io/oauth/dialog",
           "clientId": "{{ _.client_id }}",
           "disabled": false,
-          "grantType": "authorization_code",
+          "grantType": "implicit",
           "scope": "write:pets read:pets",
           "type": "oauth2"
         }

@@ -91,6 +91,12 @@ export function getById(_id: string) {
   return db.getWhere<GrpcRequest>(type, { _id });
 }
 
+// a copied collection's request uses the copy of its proto file
+export const remapIds = (doc: GrpcRequest, ids: (id: string) => string | undefined): Partial<GrpcRequest> | undefined => {
+  const protoFileId = doc.protoFileId && ids(doc.protoFileId);
+  return protoFileId ? { protoFileId } : undefined;
+};
+
 export function findByProtoFileId(protoFileId: string) {
   return db.find<GrpcRequest>(type, { protoFileId });
 }

@@ -53,7 +53,8 @@ const importPostData = (postData?: PostData): Body => {
 
   if (params && params.length) {
     return {
-      mimeType: mimeType || 'application/x-www-form-urlencoded',
+      // without its charset, or a boundary, which is made anew on send
+      mimeType: mimeType.split(';')[0].trim() || 'application/x-www-form-urlencoded',
       params: params.map(({ name, fileName, value = '' }) => ({
         name,
         ...(fileName ? { fileName } : { value }),

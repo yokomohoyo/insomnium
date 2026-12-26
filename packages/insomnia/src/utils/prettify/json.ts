@@ -66,8 +66,8 @@ export const jsonPrettify = (json?: string, indentChars = '\t', replaceUnicode =
   const il = json.length;
   const tab = indentChars;
   const indents: string[] = [];
-  // (a negative level, from unbalanced input, as repeatString gave it)
-  const indent = (level: number) => level < 0 ? repeatString(tab, level) : (indents[level] ??= tab.repeat(level));
+  // (a level below none is unbalanced input's)
+  const indent = (level: number) => level < 0 ? '' : (indents[level] ??= tab.repeat(level));
   let newJson = '';
   let indentLevel = 0;
   let state = STATE_NONE;
@@ -178,10 +178,6 @@ export const jsonPrettify = (json?: string, indentChars = '\t', replaceUnicode =
 
   // Remove lines that only contain whitespace
   return newJson.replace(/^\s*\n/gm, '');
-};
-
-const repeatString = (str: string, count: number) => {
-  return new Array(count + 1).join(str);
 };
 
 /**

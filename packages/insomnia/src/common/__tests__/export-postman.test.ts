@@ -81,7 +81,8 @@ describe('toPostmanCollection()', () => {
     const collection = toPostmanCollection([...resources, { _id: 'wrk_2', _type: 'workspace', parentId: null, name: 'Pets' }], 'Project');
     expect(collection.info.name).toBe('Project');
     expect((collection.item as any[]).map(({ name }) => name)).toEqual(['Shop', 'Pets']);
-    expect(collection.variable).toBeUndefined();
+    // Postman has variables for the whole file only
+    expect(collection.variable).toEqual([{ key: 'base_url', value: 'https://shop.example.com' }, { key: 'retries', value: '3' }]);
   });
 });
 

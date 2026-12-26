@@ -356,4 +356,55 @@ const head = () => git.resolveRef({ ...GitVCS._baseOpts, ref: 'HEAD' });
       expect(await messages()).toEqual(['add pet', 'first']);
     });
   });
+
+  describe('a document deleted on one side and changed on the other', () => {
+    const clash = (side: 'ours' | 'theirs') => side === 'ours'
+      ? { ours: '(deleted)', theirs: '(changed)' }
+      : { ours: '(changed)', theirs: '(deleted)' };
+
+    it.each(['ours', 'theirs'] as const)('is a clash to choose from when %s deleted it', async deleter => {
+      await models.request.create({ _id: 'req_2', parentId: 'wrk_1', name: 'mine' });
+      if (deleter === 'ours') {
+        await models.request.remove((await models.request.getById('req_1'))!);
+        await GitVCS.remove(file({ _id: 'req_1' }));
+        await commitHere('here', 'req_2');
+        pushUpstream([{ ...request, name: 'theirs' }], 'there');
+      } else {
+        await rename('req_1', 'ours');
+        await commitHere('here', 'req_1', 'req_2');
+        remote.push({ [file(request)]: null } as any, 'there');
+      }
+
+      const error = await GitVCS.pull(null).catch(err => err);
+      expect(error).toBeInstanceOf(GitConflictsError);
+      expect(error.conflicts).toEqual([expect.objectContaining({ type: 'Request', fields: [{ field: '(file)', ...clash(deleter) }] })]);
+      const before = await head();
+      const choice = { [error.conflicts[0].file]: deleter === 'ours' ? 'theirs' : 'ours' } as const;
+
+      // the change is kept, and both histories are
+      await GitVCS.pull(null, choice);
+      expect(await models.request.getById('req_1')).toMatchObject({ name: deleter === 'ours' ? 'theirs' : 'ours' });
+      expect(await models.request.getById('req_2')).toMatchObject({ name: 'mine' });
+      const [{ commit }] = await GitVCS.log({ depth: 1 });
+      expect(commit.parent).toHaveLength(2);
+      expect(commit.parent[0]).toBe(before);
+    });
+  });
+
+  it('has nothing to push on a branch with a / in its name that is up to date', async () => {
+    await GitVCS.checkout('feature/x');
+    expect(await GitVCS.canPush()).toBe(true);
+    await GitVCS.push();
+    expect(await GitVCS.canPush()).toBe(false);
+  });
+
+  it('knows which files are as committed', async () => {
+    // (as the app writes it: with the fields that the cloned file left out)
+    await commitHere('as the app has it', 'req_1');
+    await models.request.create({ _id: 'req_2', parentId: 'wrk_1', name: 'new' });
+    expect([...await GitVCS.unmodified([file(request), file({ _id: 'req_2' })])]).toEqual([file(request)]);
+    await rename('req_1', 'changed');
+    const same = await GitVCS.unmodified([file(request), file({ _id: 'req_2' })]);
+    expect(same.size).toBe(0);
+  });
 });

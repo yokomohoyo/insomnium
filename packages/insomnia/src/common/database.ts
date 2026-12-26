@@ -15,6 +15,7 @@ import type { Workspace } from '../models/workspace';
 import type { CredentialGuard, GuardState, KeyWrapper } from './credential-guard';
 import { generateId } from './misc';
 import { createQueue } from './one-at-a-time';
+import { remapTemplateIds } from './remap-template-ids';
 import type { SqliteStore, StoreDocStamp, StoreQuery, StoreStamp, StoreWrite } from './sqlite-store';
 
 export interface Query {
@@ -201,8 +202,13 @@ export const database = {
     }
 
     const createdDoc = await next(originalDoc, patch);
-    // a copied unit test's request, and a copied flow's, are the copies
-    for (const copy of copies.values()) {
+    // a copied unit test's request, and a copied flow's, are the copies, as are
+    // a gRPC request's proto file and the requests that response tags name
+    const ids = new Map([...copies].map(([id, { _id }]) => [id, _id]));
+    for (const copied of copies.values()) {
+      const text = JSON.stringify(copied);
+      const tagged = text.includes('{%') ? remapTemplateIds(copied, ids) : copied;
+      const copy = tagged !== copied && JSON.stringify(tagged) !== text ? await database.update(tagged) : copied;
       const remapIds = (mustGetModel(copy.type) as { remapIds?: (doc: BaseModel, ids: (id: string) => string | undefined) => Partial<BaseModel> | undefined }).remapIds;
       const remapped = remapIds?.(copy, id => copies.get(id)?._id);
       if (remapped) {
@@ -540,6 +546,9 @@ export const database = {
     changeListeners = changeListeners.filter(l => l !== callback);
   },
 
+  // fromSync: it's gone from the files (another branch checked out, a file
+  // moved), and may be back. What only this computer has of it (secrets,
+  // responses, tokens) is kept a while then, for when it is.
   remove: async function<T extends BaseModel>(doc: T, fromSync = false) {
     if (!store) {
       return _send<void>('remove', ...arguments);
@@ -548,7 +557,7 @@ export const database = {
     const flushId = await database.bufferChanges();
 
     const s = store;
-    const docs = await withTokenResponses(await database.withDescendants(doc));
+    const docs = fromSync ? await _syncedPart(doc) : await withTokenResponses(await database.withDescendants(doc));
     // One transaction so a chunked multi-DELETE tree can't be left half-deleted.
     s.transaction(() => s.removeByIds(docs.map(d => d._id)));
 
@@ -870,6 +879,51 @@ export async function _fixDBShape() {
   for (const gitRepository of await database.find<GitRepository>(models.gitRepository.type)) {
     await _fixOldGitURIs(gitRepository);
   }
+  await _pruneRemovedBySync();
+}
+
+// The documents a sync removed that left something behind, by when
+const REMOVED_BY_SYNC = 'insomnium.removed-by-sync';
+const KEPT_AFTER_SYNC_MS = 30 * 24 * 60 * 60 * 1000;
+
+// The document and those under it that sync has. The rest stay, unseen, noted
+// for _pruneRemovedBySync.
+async function _syncedPart(doc: BaseModel) {
+  const synced: BaseModel[] = [];
+  const kept = new Set<string>();
+  const left = new Set<string>();
+  // (parents come before their children)
+  for (const each of await database.withDescendants(doc)) {
+    if (each._id !== doc._id && (kept.has(each.parentId) || !models.canSync(each))) {
+      kept.add(each._id);
+      if (!kept.has(each.parentId)) {
+        left.add(each.parentId);
+      }
+    } else {
+      synced.push(each);
+    }
+  }
+  for (const id of left) {
+    await models.pluginData.upsertByKey(REMOVED_BY_SYNC, id, String(Date.now()));
+  }
+  return synced;
+}
+
+// Removes what they left, once it's been long enough and they aren't back
+export async function _pruneRemovedBySync(now = Date.now()) {
+  for (const { key: id, value } of await models.pluginData.all(REMOVED_BY_SYNC)) {
+    const isBack = (await Promise.all(allTypes().map(type => database.get(type, id)))).some(Boolean);
+    if (!isBack && now - Number(value) < KEPT_AFTER_SYNC_MS) {
+      continue;
+    }
+    if (!isBack) {
+      for (const type of allTypes()) {
+        await database.removeWhere(type, { parentId: id });
+      }
+      await database.removeWhere(models.response.type, { parentId: `${id}.other` });
+    }
+    await models.pluginData.removeByKey(REMOVED_BY_SYNC, id);
+  }
 }
 
 /**
@@ -913,6 +967,12 @@ async function _repairBaseEnvironments(workspace: Workspace) {
     }
 
     chosenBase.data = Object.assign(baseEnvironment.data, chosenBase.data);
+    // and its secret variables, whose values go with it when it's removed
+    if (baseEnvironment.secretKeys?.length) {
+      chosenBase.secretKeys = [...new Set([...(chosenBase.secretKeys || []), ...baseEnvironment.secretKeys])];
+      const [theirs, ours] = await Promise.all([baseEnvironment, chosenBase].map(({ _id }) => models.environmentSecret.getByParentId(_id)));
+      await models.environmentSecret.setValues(chosenBase._id, { ...theirs?.values, ...ours?.values });
+    }
     const subEnvironments = await database.find<Environment>(models.environment.type, {
       parentId: baseEnvironment._id,
     });

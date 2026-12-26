@@ -90,7 +90,8 @@ export async function create<T extends HistoryResponse>(
     query.environmentId = patch.environmentId;
   }
 
-  // Delete all other responses before creating the new one
+  // Delete all other responses before creating the new one (a negative number keeps them all)
+  if (maxResponses >= 0) {
   const allResponses = await db.findMostRecentlyModified<T>(type, query, Math.max(1, maxResponses));
   const recentIds = allResponses.map(r => r._id);
   // Remove all that were in the last query, except the first `maxResponses` IDs
@@ -100,6 +101,7 @@ export async function create<T extends HistoryResponse>(
       $nin: recentIds,
     },
   });
+  }
   // Actually create the new response
   const response = await db.docCreate<T>(type, patch);
   await models.requestVersion.removeUnused(parentId, type);

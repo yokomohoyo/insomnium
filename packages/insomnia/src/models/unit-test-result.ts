@@ -31,12 +31,18 @@ export function migrate(doc: UnitTestResult) {
   return doc;
 }
 
-export function create(patch: Partial<UnitTestResult> = {}) {
+// only the latest is shown
+const KEPT = 5;
+
+export async function create(patch: Partial<UnitTestResult> = {}) {
   if (!patch.parentId) {
     throw new Error('New UnitTestResult missing `parentId` ' + JSON.stringify(patch));
   }
 
-  return db.docCreate(type, patch);
+  const result = await db.docCreate<UnitTestResult>(type, patch);
+  const latest = await db.findMostRecentlyModified<UnitTestResult>(type, { parentId: patch.parentId }, KEPT);
+  await db.removeWhere(type, { parentId: patch.parentId, _id: { $nin: [result._id, ...latest.map(({ _id }) => _id)] } });
+  return result;
 }
 
 export function update(unitTest: UnitTestResult, patch: Partial<UnitTestResult>) {

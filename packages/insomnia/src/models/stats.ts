@@ -1,11 +1,11 @@
 import { database as db } from '../common/database';
-import { isGrpcRequest } from './grpc-request';
+import { type as grpcRequestType } from './grpc-request';
 import type { BaseModel } from './index';
-import { isMcpRequest } from './mcp-request';
+import { type as mcpRequestType } from './mcp-request';
 import type { Project } from './project';
-import { isRequest } from './request';
+import { type as requestType } from './request';
 import type { RequestGroup } from './request-group';
-import { isWebSocketRequest } from './websocket-request';
+import { type as webSocketRequestType } from './websocket-request';
 import type { Workspace } from './workspace';
 
 export const name = 'Stats';
@@ -115,17 +115,18 @@ export async function incrementExecutedRequests() {
   });
 }
 
+// (the requests alone: a collection can have thousands of responses)
+const requestsUnder = (doc: BaseModel) => db.findDescendants(doc._id, [requestType, grpcRequestType, webSocketRequestType, mcpRequestType]);
+
 export async function incrementCreatedRequestsForDescendents(doc: Workspace | RequestGroup) {
-  const docs = await db.withDescendants(doc);
-  const requests = docs.filter(doc => isRequest(doc) || isGrpcRequest(doc) || isWebSocketRequest(doc) || isMcpRequest(doc));
+  const requests = await requestsUnder(doc);
   await incrementRequestStats({
     createdRequests: requests.length,
   });
 }
 
 export async function incrementDeletedRequestsForDescendents(doc: Workspace | RequestGroup | Project) {
-  const docs = await db.withDescendants(doc);
-  const requests = docs.filter(doc => isRequest(doc) || isGrpcRequest(doc) || isWebSocketRequest(doc) || isMcpRequest(doc));
+  const requests = await requestsUnder(doc);
   await incrementRequestStats({
     deletedRequests: requests.length,
   });

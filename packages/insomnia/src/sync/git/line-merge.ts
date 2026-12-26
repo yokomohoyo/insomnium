@@ -3,7 +3,8 @@
 // a document (a spec, a body, a script) that both sides changed in different places.
 import diff3Merge from 'diff3';
 
-const LINES = /^.*(\r?\n|$)/gm;
+// each line with its end (. would leave out a lone \r and U+2028)
+const LINES = /[^\n]*\n|[^\n]+$/g;
 
 export function mergeLines(base: string, ours: string, theirs: string, names: [string, string] = ['ours', 'theirs']) {
   const blocks = diff3Merge(ours.match(LINES) || [], base.match(LINES) || [], theirs.match(LINES) || []);

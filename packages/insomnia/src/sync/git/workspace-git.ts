@@ -117,7 +117,12 @@ export async function getGitChanges(vcs: GitVCS, workspace: Workspace) {
   const items: Record<string, GitChange> = {};
   const log = (await vcs.log({ depth: 1 })) || [];
 
+  const unmodified = await vcs.unmodified(allPaths);
+
   for (const gitPath of allPaths) {
+    if (unmodified.has(gitPath)) {
+      continue;
+    }
     const status = await vcs.status(gitPath);
     if (status === 'unmodified') {
       continue;

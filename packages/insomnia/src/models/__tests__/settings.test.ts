@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import { globalBeforeEach } from '../../__jest__/before-each';
 import { getAppDefaultDarkTheme, getAppDefaultLightTheme, getAppDefaultTheme } from '../../common/constants';
+import { getPlatformKeyCombinations } from '../../common/hotkeys';
 import * as models from '..';
 import { init, migrateFollowOsColorScheme, type Settings } from '../settings';
 
@@ -35,6 +36,18 @@ describe("following the OS's light or dark", () => {
   it('stays off when turned off after', () => {
     const off = { ...migrateFollowOsColorScheme(before()), autoDetectColorScheme: false };
     expect(migrateFollowOsColorScheme(off).autoDetectColorScheme).toBe(false);
+  });
+
+  it('changes one shortcut in the settings as they are stored', async () => {
+    await globalBeforeEach();
+    const key = { ctrl: true, keyCode: 90 };
+    await Promise.all([
+      models.settings.changeShortcut('request_send', combinations => [...combinations, key]),
+      models.settings.changeShortcut('request_focusUrl', () => []),
+    ]);
+    const { hotKeyRegistry } = await models.settings.getOrCreate();
+    expect(getPlatformKeyCombinations(hotKeyRegistry.request_send)).toContainEqual(key);
+    expect(getPlatformKeyCombinations(hotKeyRegistry.request_focusUrl)).toEqual([]);
   });
 });
 

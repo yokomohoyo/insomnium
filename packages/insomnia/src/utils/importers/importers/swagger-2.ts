@@ -96,7 +96,7 @@ const parseEndpoints = (document: OpenAPIV2.Document) => {
     .filter(tag => !tags.map(tag => tag.name).includes(tag))
     .map(name => ({ name, description: '' }));
 
-  const folders = [...tags, ...implicitTags].map(
+  const folders = [...tags, ...implicitTags].filter((tag, index, all) => all.findIndex(({ name }) => name === tag.name) === index).map(
     importFolderItem(defaultParent),
   );
 
@@ -115,9 +115,13 @@ const parseEndpoints = (document: OpenAPIV2.Document) => {
       tags = [''];
     }
     tags.forEach((tag, index) => {
-      const requestId = endpointSchema.operationId
+      // its own: getA under a second tag is getA1, which can be another operation's name
+      let requestId = endpointSchema.operationId
         ? `${endpointSchema.operationId}${index > 0 ? index : ''}`
         : `__REQUEST_${requestCount++}__`;
+      while (requests.some(({ _id }) => _id === requestId)) {
+        requestId = `${requestId}_`;
+      }
 
       const parentId = folderLookup[tag] || defaultParent;
       requests.push(
@@ -257,7 +261,7 @@ const setupAuthentication = (
       if (securityScheme.flow === 'implicit') {
         request.authentication = {
           type: 'oauth2',
-          grantType: 'authorization_code',
+          grantType: 'implicit',
           disabled: false,
           authorizationUrl: securityScheme.authorizationUrl,
           clientId: '{{ _.client_id }}',

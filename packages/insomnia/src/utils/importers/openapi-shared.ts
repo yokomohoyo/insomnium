@@ -114,15 +114,17 @@ export const exampleText = (value: unknown): string =>
 
 // An object schema's properties, with those of the schemas it's made of, and
 // which of them it requires: a form's fields
-export const propertiesOf = (unresolved: unknown, document?: Doc, depth = 0): { properties: Doc; required: string[] } => {
+export const propertiesOf = (unresolved: unknown, document?: Doc, seen = new Set<unknown>()): { properties: Doc; required: string[] } => {
   const schema = resolveRef(unresolved, document);
-  if (!isObject(schema) || depth > 8) {
+  // (each once: a schema can be made of itself, several times over)
+  if (!isObject(schema) || seen.has(schema)) {
     return { properties: {}, required: [] };
   }
+  seen.add(schema);
   const parts = [
     ...(Array.isArray(schema.allOf) ? schema.allOf : []),
     ...[schema.oneOf, schema.anyOf].flatMap(options => Array.isArray(options) ? options.slice(0, 1) : []),
-  ].map(part => propertiesOf(part, document, depth + 1));
+  ].map(part => propertiesOf(part, document, seen));
   return {
     properties: Object.assign({}, ...parts.map(part => part.properties), isObject(schema.properties) ? schema.properties : {}),
     required: [...parts.flatMap(part => part.required), ...(Array.isArray(schema.required) ? schema.required : [])],
