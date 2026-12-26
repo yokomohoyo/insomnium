@@ -11,6 +11,7 @@ import { isRequestGroup, type RequestGroup } from '../models/request-group';
 import type { WebSocketRequest } from '../models/websocket-request';
 import { isWorkspace, type Workspace } from '../models/workspace';
 import * as templating from '../templating';
+import { unmarked, withoutTags } from '../templating/literal';
 import * as templatingUtils from '../templating/utils';
 import { setDefaultProtocol } from '../utils/url/protocol';
 import { CONTENT_TYPE_GRAPHQL, JSON_ORDER_SEPARATOR } from './constants';
@@ -129,7 +130,8 @@ export async function buildRenderContext(
   }
 
   if (iterationData) {
-    envObjects.push(iterationData);
+    // (a data file's, or set by a script, maybe from a response: no tag in it runs)
+    envObjects.push(withoutTags(iterationData));
   }
 
   // At this point, environments is a list of environments ordered
@@ -171,6 +173,7 @@ export async function buildRenderContext(
             null,
             KEEP_ON_ERROR,
             'Environment',
+            true,
           );
         } else {
           // Otherwise it's just a regular replacement
@@ -218,6 +221,7 @@ export async function buildRenderContext(
         null,
         KEEP_ON_ERROR,
         'Environment',
+        true,
       );
 
       // Result didn't change, so skip
@@ -240,6 +244,7 @@ export async function buildRenderContext(
  * @param blacklistPathRegex - don't render these paths
  * @param errorMode - how to handle errors
  * @param name - name to include in error message
+ * @param keepMarks - for a value that's rendered again (templating/literal.ts)
  * @return {Promise.<*>}
  */
 export async function render<T>(
@@ -248,6 +253,7 @@ export async function render<T>(
   blacklistPathRegex: RegExp | null = null,
   errorMode: string = THROW_ON_ERROR,
   name = '',
+  keepMarks = false,
 ) {
   // Make a deep copy so no one gets mad :) (a string needs none). What is
   // rendered comes from JSON, so has no cycles to track, which clone does in
@@ -275,7 +281,7 @@ export async function render<T>(
     } else if (typeof x === 'string') {
       try {
         // @ts-expect-error -- TSCONVERSION
-        x = await templating.render(x, { context, path });
+        x = await templating.render(x, { context, path, keepMarks: true });
 
         // If the variable outputs a tag, render it again. This is a common use
         // case for environment variables:
@@ -283,13 +289,16 @@ export async function render<T>(
         // @ts-expect-error -- TSCONVERSION
         if (x.includes('{%')) {
           // @ts-expect-error -- TSCONVERSION
-          x = await templating.render(x, { context, path });
+          x = await templating.render(x, { context, path, keepMarks: true });
         }
       } catch (err) {
         console.log(`Failed to render element ${path}`, x);
         if (errorMode !== KEEP_ON_ERROR) {
           throw err;
         }
+      }
+      if (!keepMarks) {
+        x = unmarked(x);
       }
     } else if (Array.isArray(x)) {
       for (let i = 0; i < x.length; i++) {

@@ -1,6 +1,7 @@
 import { filterHeaders } from '../../common/filter-headers';
 import type { RenderedRequest } from '../../common/render';
 import type { RequestBody } from '../../models/request';
+import { unmarked } from '../../templating/literal';
 import { REQUEST_DATA } from '../sandbox/protocol';
 export function filterParameters<T extends { name: string; value: string }>(
   parameters: T[],
@@ -62,11 +63,11 @@ export function init(
     getEnvironmentVariable(
       name: string,
     ): string | number | boolean | Record<string, any> | any[] | null {
-      return renderedContext[name];
+      return unmarked(renderedContext[name]);
     },
 
     getEnvironment() {
-      return renderedContext;
+      return Object.fromEntries(Object.entries(renderedContext).map(([key, value]) => [key, unmarked(value)]));
     },
 
     settingSendCookies(enabled: boolean) {

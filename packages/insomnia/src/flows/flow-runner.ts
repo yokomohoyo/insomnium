@@ -1,12 +1,14 @@
 // The app's side of a flow's run: a request is sent as the collection runner
 // sends one (its scripts, assertions and cookies, and its response stored),
 // with the flow's variables over the environment's, as the runner's data rows
-// are; and a variable's value is rendered in the workspace's environment.
+// are; and a variable's value is rendered in the workspace's environment. Once
+// set it's as it is, not a template: it may be from a response.
 import { t } from '../common/i18n';
 import { getRenderContext, getRenderContextAncestors, render, RENDER_PURPOSE_SEND } from '../common/render';
 import * as models from '../models';
 import { cancelCurlAndWriteTimeline } from '../network/network';
 import { sendForRun } from '../network/runner';
+import { asLiteral } from '../templating/literal';
 import type { FlowRunner } from './run-flow';
 
 export const appFlowRunner = ({ workspaceId, environmentId }: { workspaceId: string; environmentId?: string }): FlowRunner => ({
@@ -28,7 +30,7 @@ export const appFlowRunner = ({ workspaceId, environmentId }: { workspaceId: str
     });
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      const { stored, url } = await Promise.race([sendForRun(request, { environmentId, iterationData: variables }), stopped]);
+      const { stored, url } = await Promise.race([sendForRun(request, { environmentId, iterationData: asLiteral(variables) }), stopped]);
       if (signal.aborted) {
         throw new Error(t('Stopped'));
       }
@@ -59,7 +61,7 @@ export const appFlowRunner = ({ workspaceId, environmentId }: { workspaceId: str
       ancestors: await getRenderContextAncestors(workspace),
       environmentId,
       purpose: RENDER_PURPOSE_SEND,
-      iterationData: variables,
+      iterationData: asLiteral(variables),
     });
     return render(text, context);
   },

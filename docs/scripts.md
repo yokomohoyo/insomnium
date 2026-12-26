@@ -37,7 +37,7 @@ If the pre-request script throws, the request isn't sent, and the error and its 
 | `insomnia.variables` | Variables for this send only. `get` looks here first, then in the iteration data, the environment, the base environment and the globals. |
 | `insomnia.iterationData` | The [runner](testing.md)'s current data row, read-only. |
 
-Each has `get(name)`, `has(name)`, `toObject()` and `replaceIn(text)`. All but `iterationData` also have `set(name, value)`, `unset(name)` and `clear()`. `replaceIn('{{host}}/users')` fills in the variables it knows and leaves the rest.
+Each has `get(name)`, `has(name)`, `toObject()` and `replaceIn(text)`. All but `iterationData` also have `set(name, value)`, `unset(name)` and `clear()`. `replaceIn('{{host}}/users')` fills in the variables it knows and leaves the rest. A saved value can use `{{ variables }}`, but a template tag (`{% %}`) in it stays text, as it may come from a response.
 
 Values set in the environments are saved. Values set in `variables` are used to render this request (`{{ name }}`) and then dropped.
 

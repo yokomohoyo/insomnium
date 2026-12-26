@@ -22,7 +22,7 @@ import {
 jest.mock('../../../models', () => ({
   settings: { getOrCreate: jest.fn() },
   requestMeta: { updateOrCreateByParentId: jest.fn() },
-  cookieJar: { update: jest.fn() },
+  cookieJar: { getById: async (_id: string) => ({ _id, cookies: [] }), update: jest.fn() },
 }));
 
 const lines = (file: string) => fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));

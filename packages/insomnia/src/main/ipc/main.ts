@@ -104,9 +104,8 @@ export interface MainBridgeAPI {
 // sandboxed, whatever the one before was allowed
 async function revokeFullAccess(name: string) {
   const { pluginConfig } = await models.settings.getOrCreate();
-  const config = pluginConfig?.[name];
-  if (config?.fullAccess) {
-    await models.settings.patch({ pluginConfig: { ...pluginConfig, [name]: { ...config, fullAccess: false, fullAccessDirectory: undefined } } });
+  if (pluginConfig?.[name]?.fullAccess) {
+    await models.settings.patchPlugin(name, { fullAccess: false, fullAccessDirectory: undefined });
   }
 }
 

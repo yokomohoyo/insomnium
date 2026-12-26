@@ -5,6 +5,7 @@ import * as plugins from '../plugins/index';
 import { localTemplateTags } from '../ui/components/templating/local-template-tags';
 import BaseExtension from './base-extension';
 import { hardenNunjucksRuntime } from './harden-nunjucks';
+import { unmarked } from './literal';
 import type { NunjucksParsedTag } from './utils';
 
 hardenNunjucksRuntime(nunjucks.runtime);
@@ -45,6 +46,7 @@ let nunjucksAll: NunjucksEnvironment | null = null;
  * @param {Object} [config.context] - Context to render with
  * @param {Object} [config.path] - Path to include in the error message
  * @param {Object} [config.renderMode] - Only render variables (not tags)
+ * @param {boolean} [config.keepMarks] - The result is rendered again: keep what tags gave marked (literal.ts)
  */
 export function render(
   text: string,
@@ -52,13 +54,14 @@ export function render(
     context?: Record<string, any>;
     path?: string;
     renderMode?: string;
+    keepMarks?: boolean;
   } = {},
 ) {
   const hasNunjucksInterpolationSymbols = text.includes('{{') && text.includes('}}');
   const hasNunjucksCustomTagSymbols = text.includes('{%') && text.includes('%}');
   const hasNunjucksCommentSymbols = text.includes('{#') && text.includes('#}');
   if (!hasNunjucksInterpolationSymbols && !hasNunjucksCustomTagSymbols && !hasNunjucksCommentSymbols) {
-    return text;
+    return config.keepMarks ? text : unmarked(text);
   }
   const context = config.context || {};
   // context needs to exist on the root for the old templating syntax, and in _ for the new templating syntax
@@ -97,7 +100,7 @@ export function render(
         newError.reason = reason;
         reject(newError);
       } else {
-        resolve(result);
+        resolve(config.keepMarks ? result : unmarked(result));
       }
     });
   });

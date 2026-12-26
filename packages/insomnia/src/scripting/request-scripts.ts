@@ -1,5 +1,5 @@
 import { database as db } from '../common/database';
-import { setEnvironmentData, withSecretValues } from '../common/environment-secrets';
+import { changeEnvironmentData, changesBetween, withSecretValues } from '../common/environment-secrets';
 import { getGlobalEnvironments } from '../common/global-environments';
 import { MAX_VISUALIZATION_LENGTH, type Visualization } from '../common/visualizer';
 import type { ResponsePatch } from '../main/network/libcurl-promise';
@@ -9,6 +9,7 @@ import { isProject } from '../models/project';
 import type { Request, RequestBodyParameter, RequestHeader, RequestParameter } from '../models/request';
 import { isWorkspace } from '../models/workspace';
 import type { AssertionResult } from '../network/assertions';
+import { unmarked, withoutTags } from '../templating/literal';
 import { runInSandbox, type ScriptLog } from './sandbox';
 
 // A request's scripts: the pre-request one before it's rendered (it can change
@@ -74,7 +75,13 @@ async function environmentsFor(request: Request, environmentId?: string | null) 
   const projectId = ancestors.find(isProject)?._id || null;
   const found = await getGlobalEnvironments(projectId, workspace._id);
   const globals = { base: await withSecretValues(found.base), active: await withSecretValues(found.active) };
-  return { base, active: chosen && chosen._id !== base._id ? chosen : null, projectId, globals };
+  const asRead = (environment: Environment | null) => environment && { ...environment, data: unmarked(environment.data) };
+  return {
+    base: asRead(base)!,
+    active: chosen && chosen._id !== base._id ? asRead(chosen) : null,
+    projectId,
+    globals: { base: asRead(globals.base), active: asRead(globals.active) },
+  };
 }
 
 type Environments = Awaited<ReturnType<typeof environmentsFor>>;
@@ -82,16 +89,23 @@ type Environments = Awaited<ReturnType<typeof environmentsFor>>;
 const sameData = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 async function saveEnvironments({ base, active, projectId, globals }: Environments, output: ScriptOutput) {
-  // (a secret variable's value goes back to its secrets, not the data)
+  // (only what the script changed: another send's may have changed the rest.
+  // A secret variable's value goes back to its secrets, not the data. What it
+  // set may be from a response, so no tag in it runs)
+  const changes = (before: Record<string, unknown>, after: Record<string, unknown>) => {
+    const { set, unset } = changesBetween(before, after);
+    return { set: withoutTags(set), unset };
+  };
   if (active && !sameData(active.data, output.environment)) {
-    await setEnvironmentData(active, output.environment);
+    await changeEnvironmentData(active, changes(active.data, output.environment));
   }
-  if (!sameData(base.data, active ? output.baseEnvironment : output.environment)) {
-    await setEnvironmentData(base, active ? output.baseEnvironment : output.environment);
+  const baseData = active ? output.baseEnvironment : output.environment;
+  if (!sameData(base.data, baseData)) {
+    await changeEnvironmentData(base, changes(base.data, baseData));
   }
   const global: Environment | null = globals.active || globals.base;
   if (!sameData(global?.data || {}, output.globals) && projectId) {
-    await setEnvironmentData(global || await models.environment.getOrCreateForParentId(projectId), output.globals);
+    await changeEnvironmentData(global || await models.environment.getOrCreateForParentId(projectId), changes(global?.data || {}, output.globals));
   }
 }
 
@@ -115,7 +129,7 @@ async function run(event: 'prerequest' | 'test', script: string, request: Reques
     // read under the globals in use, as the render does
     globalBase: globals.active ? globals.base?.data : undefined,
     variables: {},
-    iterationData: context.iterationData || {},
+    iterationData: unmarked(context.iterationData || {}),
     iteration: context.iteration || 0,
     tests: [],
   });
@@ -163,13 +177,15 @@ export async function runAfterResponseScript(request: Request, response: Respons
   if (!hasScript(request.afterResponseScript) || response.error) {
     return { results: [], logs: [] };
   }
-  const result = await run('test', request.afterResponseScript!, request, context, {
+  // (one that can't run, such as over a response too big for the script's memory,
+  // is a failed test: the response is still kept)
+  const result: Awaited<ReturnType<typeof run>> = await run('test', request.afterResponseScript!, request, context, {
     code: response.statusCode || 0,
     status: response.statusMessage || '',
     headers: (response.headers || []).map(({ name, value }) => ({ name, value })),
     ...bodyOf(response),
     responseTime: response.elapsedTime,
-  });
+  }).catch(err => ({ error: err instanceof Error ? err.message : String(err), logs: [] }));
   const results: AssertionResult[] = ((result.output || result.partial)?.tests || []).map((test, index) => ({
     id: `script_test_${index + 1}`,
     passed: test.passed,

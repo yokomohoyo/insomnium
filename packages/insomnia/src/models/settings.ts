@@ -5,7 +5,8 @@ import {
 } from '../common/constants';
 import { database as db } from '../common/database';
 import * as hotkeys from '../common/hotkeys';
-import { HttpVersions, type KeyboardShortcut, type Settings as BaseSettings, UpdateChannel } from '../common/settings';
+import { createQueue } from '../common/one-at-a-time';
+import { HttpVersions, type KeyboardShortcut, type PluginConfig, type Settings as BaseSettings, UpdateChannel } from '../common/settings';
 import type { BaseModel } from './index';
 
 export type Settings = BaseModel & BaseSettings;
@@ -128,6 +129,17 @@ export async function patch(patch: Partial<Settings>) {
   const updatedSettings = await db.docUpdate<Settings>(settings, patch);
   return updatedSettings;
 }
+
+const inTurn = createQueue();
+
+// Changes one plugin's settings, in those stored now: the others' may have
+// changed since the caller read them (its full access taken away, say)
+export const patchPlugin = (name: string, patch: Partial<PluginConfig>) => inTurn('pluginConfig', async () => {
+  const settings = await getOrCreate();
+  const pluginConfig = settings.pluginConfig || {};
+  const current = Object.hasOwn(pluginConfig, name) ? pluginConfig[name] : { disabled: false };
+  return update(settings, { pluginConfig: { ...pluginConfig, [name]: { ...current, ...patch } } });
+});
 
 export async function getOrCreate() {
   const results = await db.all<Settings>(type) || [];

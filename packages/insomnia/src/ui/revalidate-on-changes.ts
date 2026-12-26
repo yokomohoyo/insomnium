@@ -10,6 +10,8 @@ const REVALIDATE_TYPES = new Set([
   'GrpcRequest', 'WebSocketRequest', 'McpRequest', 'ApiSpec', 'ProtoFile', 'ProtoDirectory',
   // the Flows tab's list, and an open flow changed elsewhere (over MCP, or by Git)
   'Flow',
+  // the settings dialog saves what it shows, so an old copy would undo a change
+  'Settings',
 ]);
 
 // A window's navigation, or a fetcher's action (submitting, then loading what
