@@ -399,8 +399,10 @@ const head = () => git.resolveRef({ ...GitVCS._baseOpts, ref: 'HEAD' });
   });
 
   it('knows which files are as committed', async () => {
+    // (as the app writes it: with the fields that the cloned file left out)
+    await commitHere('as the app has it', 'req_1');
     await models.request.create({ _id: 'req_2', parentId: 'wrk_1', name: 'new' });
-    expect([...await GitVCS.unmodified([file(request), file({ _id: 'req_2' }), file(workspace)])]).toContain(file(request));
+    expect([...await GitVCS.unmodified([file(request), file({ _id: 'req_2' })])]).toEqual([file(request)]);
     await rename('req_1', 'changed');
     const same = await GitVCS.unmodified([file(request), file({ _id: 'req_2' })]);
     expect(same.size).toBe(0);
