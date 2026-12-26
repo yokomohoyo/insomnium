@@ -15,7 +15,7 @@ const fakeDatabase = () => {
   return {
     onChange: (listener: Listener) => void listeners.add(listener),
     offChange: (listener: Listener) => void listeners.delete(listener),
-    emit: (type: string) => listeners.forEach(listener => listener([['insert', { _id: 'x', type }, false]])),
+    emit: (type: string, doc = {}) => listeners.forEach(listener => listener([['insert', { _id: 'x', type, ...doc }, false]])),
   };
 };
 
@@ -368,6 +368,40 @@ describe('a save while the window refreshes', () => {
     await settled(router);
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(state.loads).toBe(before + 3);
+    stop();
+  });
+
+  it("loads the routes when the open collection's environment is chosen elsewhere, not for the rest of its meta", async () => {
+    let stored = { _id: 'wrkm_1', activeEnvironmentId: 'env_a', activeGlobalEnvironmentId: null as string | null };
+    let loads = 0;
+    const router = createMemoryRouter([{
+      path: '/:workspaceId',
+      id: ':workspaceId',
+      loader: () => {
+        loads++;
+        return { activeWorkspaceMeta: { ...stored } };
+      },
+    }], { initialEntries: ['/wrk_1'] });
+    await settled(router);
+    const db = fakeDatabase();
+    const stop = revalidateOnDatabaseChanges(router, db);
+    const change = async (patch: Record<string, unknown>) => {
+      const before = loads;
+      const doc = { ...stored, ...patch };
+      if (doc._id === stored._id) {
+        stored = doc;
+      }
+      db.emit('WorkspaceMeta', doc);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await settled(router);
+      return loads - before;
+    };
+
+    expect(await change({ activeRequestId: 'req_1' })).toBe(0);
+    expect(await change({ _id: 'wrkm_2', activeEnvironmentId: 'env_b' })).toBe(0);
+    expect(await change({ activeEnvironmentId: 'env_b' })).toBe(1);
+    expect(router.state.loaderData[':workspaceId'].activeWorkspaceMeta.activeEnvironmentId).toBe('env_b');
+    expect(await change({ activeGlobalEnvironmentId: 'env_g' })).toBe(1);
     stop();
   });
 });

@@ -296,6 +296,13 @@ export const WorkspaceEnvironmentsEditModal = (props: ModalProps) => {
       });
   };
 
+  const save = async () => {
+    const data = activeEnvironment && environmentEditorRef.current?.takeEdit();
+    if (data) {
+      updateEnvironment(activeEnvironment._id, await environmentPatchFrom(activeEnvironment, data));
+    }
+  };
+
   function onReorder(e: any) {
     const source = [...e.keys][0];
     const sourceEnv = subEnvironments.find(evt => evt._id === source);
@@ -315,7 +322,7 @@ export const WorkspaceEnvironmentsEditModal = (props: ModalProps) => {
 
   return (
     <OverlayContainer>
-      <Modal ref={modalRef} wide tall onHide={props.onHide}>
+      <Modal ref={modalRef} wide tall onHide={props.onHide} onBeforeHide={save}>
         <ModalHeader>{t('Manage Environments')}</ModalHeader>
         <ModalBody noScroll className="env-modal">
           <div className="env-modal__sidebar">
@@ -520,16 +527,7 @@ export const WorkspaceEnvironmentsEditModal = (props: ModalProps) => {
                   secretKeys: activeEnvironment.secretKeys,
                   secrets: secretValues,
                 }}
-                onBlur={async () => {
-                  // Only save if it's valid
-                  if (!environmentEditorRef.current || !environmentEditorRef.current?.isValid()) {
-                    return;
-                  }
-                  const data = environmentEditorRef.current?.getValue();
-                  if (activeEnvironment && data) {
-                    updateEnvironment(activeEnvironment._id, await environmentPatchFrom(activeEnvironment, data));
-                  }
-                }}
+                onBlur={save}
               />}
             </div>
           </div>

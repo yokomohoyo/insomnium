@@ -42,8 +42,19 @@ export const EnvironmentEditModal = forwardRef<EnvironmentEditModalHandle, Modal
     object: requestGroup ? requestGroup.environment : {},
     propertyOrder: requestGroup && requestGroup.environmentPropertyOrder,
   };
+  const save = async () => {
+    const data = requestGroup && environmentEditorRef.current?.takeEdit();
+    // the folder as it's stored now: the rest of it may have changed since
+    const current = data && await models.requestGroup.getById(requestGroup._id);
+    if (current) {
+      await models.requestGroup.update(current, {
+        environment: data.object,
+        environmentPropertyOrder: data.propertyOrder,
+      });
+    }
+  };
   return (
-    <Modal ref={modalRef} tall {...props}>
+    <Modal ref={modalRef} tall {...props} onBeforeHide={save}>
       {/* the editor shows a table or JSON, so the title names neither */}
       <ModalHeader>{t('Environment Overrides')}</ModalHeader>
       <ModalBody noScroll className="pad-top-sm">
@@ -51,22 +62,7 @@ export const EnvironmentEditModal = forwardRef<EnvironmentEditModalHandle, Modal
           ref={environmentEditorRef}
           key={requestGroup ? requestGroup._id : 'n/a'}
           environmentInfo={environmentInfo}
-          onBlur={() => {
-            setState({ requestGroup });
-            if (environmentEditorRef.current?.isValid()) {
-              try {
-                const data = environmentEditorRef.current?.getValue();
-                if (state.requestGroup && data) {
-                  models.requestGroup.update(state.requestGroup, {
-                    environment: data.object,
-                    environmentPropertyOrder: data.propertyOrder,
-                  });
-                }
-              } catch (err) {
-                console.warn('Failed to update environment', err);
-              }
-            }
-          }}
+          onBlur={save}
         />
       </ModalBody>
       <ModalFooter>

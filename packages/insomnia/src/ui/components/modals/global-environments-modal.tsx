@@ -50,9 +50,9 @@ export const GlobalEnvironmentsModal: FC<ModalProps & { projectName: string }> =
     revalidate();
   };
 
-  // the editor's value, kept when it's valid JSON
+  // the editor's value, kept when it was edited and is valid
   const save = async () => {
-    const value = editorRef.current?.isValid() ? editorRef.current.getValue() : null;
+    const value = selected && editorRef.current?.takeEdit();
     const current = selected && await models.environment.getById(selected._id);
     if (current && value) {
       await update(current, await environmentPatchFrom(current, value));
@@ -94,14 +94,9 @@ export const GlobalEnvironmentsModal: FC<ModalProps & { projectName: string }> =
     revalidate();
   };
 
-  const close = async () => {
-    await save();
-    modalRef.current?.hide();
-  };
-
   return (
     <OverlayContainer>
-      <Modal ref={modalRef} wide tall onHide={onHide}>
+      <Modal ref={modalRef} wide tall onHide={onHide} onBeforeHide={save}>
         <ModalHeader>{t('Global Environments')}</ModalHeader>
         <ModalBody noScroll className="env-modal">
           <div className="env-modal__sidebar">
@@ -171,7 +166,7 @@ export const GlobalEnvironmentsModal: FC<ModalProps & { projectName: string }> =
           </div>
         </ModalBody>
         <ModalFooter>
-          <button className="btn" onClick={close}>
+          <button className="btn" onClick={() => modalRef.current?.hide()}>
             {t('Close')}
           </button>
         </ModalFooter>
