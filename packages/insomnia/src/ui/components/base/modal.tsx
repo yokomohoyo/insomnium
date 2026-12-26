@@ -19,6 +19,8 @@ export interface ModalProps {
   skinny?: boolean;
   onShow?: () => void;
   onHide?: () => void;
+  // while what's in it is still there, however it's closed: to save what was typed
+  onBeforeHide?: () => void;
   children?: ReactNode;
   className?: string;
 }
@@ -33,6 +35,7 @@ export const Modal = forwardRef<ModalHandle, ModalProps>(({
   centered,
   children,
   className,
+  onBeforeHide,
   onHide: onHideProp,
   onShow,
   skinny,
@@ -60,6 +63,9 @@ export const Modal = forwardRef<ModalHandle, ModalProps>(({
   }, [onShow]);
 
   const hide = useCallback(() => {
+    if (open) {
+      onBeforeHide?.();
+    }
     setOpen(false);
     // back where it was, unless that's gone or the focus has moved on
     const back = returnFocus.current;
@@ -73,7 +79,7 @@ export const Modal = forwardRef<ModalHandle, ModalProps>(({
     if (typeof onHideArgument === 'function') {
       onHideArgument();
     }
-  }, [onHideProp, onHideArgument]);
+  }, [open, onBeforeHide, onHideProp, onHideArgument]);
 
   // the modal takes the focus as it opens, unless something in it has taken it
   // already (an input with autoFocus): it stayed behind the modal, so Tab went

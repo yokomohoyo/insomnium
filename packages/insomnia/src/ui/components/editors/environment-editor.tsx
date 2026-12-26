@@ -18,7 +18,9 @@ interface Props {
 
 export interface EnvironmentEditorHandle {
   isValid: () => boolean;
-  getValue: () => EnvironmentInfo | null;
+  // what to save: the value if it's valid and was edited since it was last taken.
+  // One that wasn't may be older than what's stored, which another window can change.
+  takeEdit: () => EnvironmentInfo | null;
 }
 
 type Mode = 'json' | 'table';
@@ -33,6 +35,9 @@ const savedMode = (): Mode => {
 };
 
 const asJson = ({ object, propertyOrder }: EnvironmentInfo) => orderedJSON.stringify(object, propertyOrder || null, JSON_ORDER_SEPARATOR);
+
+// what tells an edited value from the one before it
+const fingerprint = (info: EnvironmentInfo) => JSON.stringify([asJson(info), info.secretKeys || [], info.secrets || {}]);
 
 // An environment's variables, as JSON or as a table of the top-level ones
 export const EnvironmentEditor = forwardRef<EnvironmentEditorHandle, Props>(({
@@ -52,6 +57,10 @@ export const EnvironmentEditor = forwardRef<EnvironmentEditorHandle, Props>(({
   // the secret variables and their values, while the JSON view (which shows
   // them empty) is open
   const secretsRef = useRef({ secretKeys: environmentInfo.secretKeys || [], secrets: environmentInfo.secrets || {} });
+  const taken = useRef<string | null>(null);
+  if (taken.current === null) {
+    taken.current = fingerprint(environmentInfo);
+  }
   // the secret values shown, by row
   const [revealed, setRevealed] = useState<Set<string>>(() => new Set());
 
@@ -76,10 +85,28 @@ export const EnvironmentEditor = forwardRef<EnvironmentEditorHandle, Props>(({
 
   const getValue = useCallback(() => mode === 'json' ? getJsonInfo() : environmentFromRows(rows).info || null, [mode, rows, getJsonInfo]);
 
+  const takeEdit = useCallback(() => {
+    let value: EnvironmentInfo | null = null;
+    try {
+      value = error ? null : getValue();
+    } catch {
+      // JSON that isn't valid, typed too recently to have been checked
+    }
+    if (!value || checkNestedKeys(value.object)) {
+      return null;
+    }
+    const edited = fingerprint(value);
+    if (edited === taken.current) {
+      return null;
+    }
+    taken.current = edited;
+    return value;
+  }, [error, getValue]);
+
   useImperativeHandle(ref, () => ({
     isValid: () => !error,
-    getValue,
-  }), [error, getValue]);
+    takeEdit,
+  }), [error, takeEdit]);
 
   const switchTo = (next: Mode) => {
     if (next === mode) {

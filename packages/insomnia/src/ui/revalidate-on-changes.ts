@@ -1,10 +1,13 @@
 import type { createMemoryRouter } from 'react-router-dom';
 
 import { type ChangeBufferEvent, database } from '../common/database';
+import type { BaseModel } from '../models';
+import { isWorkspaceMeta, type WorkspaceMeta } from '../models/workspace-meta';
 
 type Router = ReturnType<typeof createMemoryRouter>;
 
-// What the routes' loaders show; Response/Stats/*Meta excluded to avoid Send-loop.
+// What the routes' loaders show; Response/Stats/*Meta excluded to avoid Send-loop,
+// but for the environment chosen (environmentChanged).
 const REVALIDATE_TYPES = new Set([
   'Workspace', 'Project', 'Request', 'RequestGroup', 'Environment',
   'GrpcRequest', 'WebSocketRequest', 'McpRequest', 'ApiSpec', 'ProtoFile', 'ProtoDirectory',
@@ -13,6 +16,18 @@ const REVALIDATE_TYPES = new Set([
   // the settings dialog saves what it shows, so an old copy would undo a change
   'Settings',
 ]);
+
+// The environment chosen is kept in the collection's meta, which is written all
+// the time (what was open last, and when). It matters when it isn't the one
+// shown: a send uses the one that's stored.
+const environmentChanged = (router: Router, doc: BaseModel) => {
+  if (!isWorkspaceMeta(doc)) {
+    return false;
+  }
+  const shown = (router.state.loaderData?.[':workspaceId'] as { activeWorkspaceMeta?: WorkspaceMeta } | undefined)?.activeWorkspaceMeta;
+  return shown?._id === doc._id
+    && (shown.activeEnvironmentId !== doc.activeEnvironmentId || shown.activeGlobalEnvironmentId !== doc.activeGlobalEnvironmentId);
+};
 
 // A window's navigation, or a fetcher's action (submitting, then loading what
 // it changed), under way. Not a fetcher's plain load: a revalidation loads it
@@ -55,7 +70,7 @@ export function revalidateOnDatabaseChanges(router: Router, db: Pick<typeof data
   // a revalidation waiting this long says on what, in the window's console
   let slow: ReturnType<typeof setTimeout> | undefined;
   const listener = (changes: ChangeBufferEvent[]) => {
-    if (!changes.some(([, doc]) => REVALIDATE_TYPES.has(doc.type))) {
+    if (!changes.some(([, doc]) => REVALIDATE_TYPES.has(doc.type) || environmentChanged(router, doc))) {
       return;
     }
     if (busy(router)) {
