@@ -6,7 +6,7 @@ import { exportHarWithRequest } from '../../../common/har';
 import type { BaseModel } from '../../../models';
 import * as models from '../../../models';
 import { isRequest } from '../../../models/request';
-import { findWorkspaceForRequest, foreignEnvironment, json, requestTypeLabel } from './util';
+import { findWorkspaceForRequest, foreignEnvironment, json, redactUrl, requestTypeLabel } from './util';
 
 const REQUEST_TYPES = [models.request.type, models.grpcRequest.type, models.webSocketRequest.type, models.mcpRequest.type];
 
@@ -54,7 +54,7 @@ export function registerDiscoveryTools(server: McpServer) {
       };
       const matches = (doc: Named) =>
         (doc.name || '').toLowerCase().includes(needle)
-        || (REQUEST_TYPES.includes(doc.type) && ((doc.url || '').toLowerCase().includes(needle) || (doc.method || '').toLowerCase() === needle));
+        || (REQUEST_TYPES.includes(doc.type) && (redactUrl(doc.url || '').toLowerCase().includes(needle) || (doc.method || '').toLowerCase() === needle));
       const kindOf = (doc: Named) => doc.type === models.workspace.type ? 'workspace'
         : doc.type === models.requestGroup.type ? 'folder'
         : doc.type === models.environment.type ? 'environment'
@@ -66,7 +66,7 @@ export function registerDiscoveryTools(server: McpServer) {
           id: doc._id,
           kind: kindOf(doc),
           name: doc.name,
-          ...(kindOf(doc) === 'request' ? { type: requestTypeLabel(doc), method: doc.method, url: doc.url } : {}),
+          ...(kindOf(doc) === 'request' ? { type: requestTypeLabel(doc), method: doc.method, url: doc.url && redactUrl(doc.url) } : {}),
           where: where(doc),
         })),
       });

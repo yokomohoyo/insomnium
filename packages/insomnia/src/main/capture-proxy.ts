@@ -251,6 +251,12 @@ export class CaptureProxy {
   private tunnel(request: http.IncomingMessage, socket: net.Socket, head: Buffer) {
     const [host, portText] = (request.url || '').split(/:(?=\d+$)/);
     const port = Number(portText || 443);
+    // (net.connect throws for it)
+    if (!host || port < 1 || port > 65535) {
+      socket.on('error', () => {});
+      socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      return;
+    }
     const exchange = this.record({
       id: this.nextId++,
       startedAt: Date.now(),

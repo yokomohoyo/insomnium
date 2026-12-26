@@ -181,7 +181,9 @@ async function _traversePluginPath(
           module: {},
           sandboxed: !fullAccess,
         };
-        if (fullAccess) {
+        if (config.disabled) {
+          // listed, but none of its code runs
+        } else if (fullAccess) {
           // Delete `require` cache if plugin has been required before, and re-require
           for (const p of Object.keys(global.require.cache)) {
             if (p.indexOf(modulePath) === 0) {
@@ -193,7 +195,7 @@ async function _traversePluginPath(
           // the main process (MCP sends) loads only plugins with full access: a
           // sandbox is the app's window's
           continue;
-        } else if (!config.disabled) {
+        } else {
           starting.push(loadSandboxedPlugin(modulePath, pluginJson.name).then(module => {
             plugin.module = module;
           }, err => {
@@ -231,13 +233,19 @@ export const pluginFolders = (value: string, delimiter = path.delimiter, home = 
 let loading: Promise<Plugin[]> | null = null;
 let generation = 0;
 
+/** The next caller loads them again */
+export function forgetPlugins() {
+  plugins = null;
+  loading = null;
+  generation++;
+}
+
 export async function getPlugins(force = false): Promise<Plugin[]> {
   if (force) {
-    plugins = null;
-    loading = null;
-    generation++;
+    forgetPlugins();
     if (process.type === 'renderer') {
       closeSandboxes();
+      window.main.reloadPlugins?.();
     }
   }
   if (plugins) {

@@ -218,6 +218,14 @@ export async function getAuthHeader(renderedRequest: RenderedRequest, url: strin
   return headers[0];
 }
 
+// The names of the headers an auth sends its credentials in, in lower case
+export const authHeaderNames = (authentication: RequestAuthenticationStrategy | RequestAuthenticationStrategy[] | undefined): string[] =>
+  getAuthStrategies(authentication)
+    .filter(strategy => !strategy.disabled)
+    .flatMap(strategy => [strategy.headerName, strategy.type === AUTH_API_KEY && strategy.addTo === HEADER ? strategy.key : undefined])
+    .filter((name): name is string => typeof name === 'string' && name !== '')
+    .map(name => name.toLowerCase());
+
 export function getAuthQueryParamsList(authentication: RequestAuthenticationStrategy | RequestAuthenticationStrategy[] | undefined): RequestParameter[] {
   const strategies = getAuthStrategies(authentication);
   const out: RequestParameter[] = [];

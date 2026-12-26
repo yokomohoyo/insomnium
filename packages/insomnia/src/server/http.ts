@@ -4,6 +4,7 @@ import type http from 'node:http';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 
+import { writeHealthFile } from './health-file';
 import { createListener, type TlsFiles } from './tls';
 
 interface Options {
@@ -67,6 +68,7 @@ export const startHttpServer = ({ host, port, token, buildServer, tls }: Options
   server.once('error', reject);
   server.listen(port, host, () => {
     server.off('error', reject);
+    writeHealthFile({ host, port, tls });
     resolve(server);
   });
 });

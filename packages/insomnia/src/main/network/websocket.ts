@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+
 import electron, { BrowserWindow, ipcMain } from 'electron';
 import fs from 'fs';
 import type { IncomingMessage } from 'http';
@@ -104,6 +106,8 @@ interface Reconnect {
   openedAt?: number;
 }
 const STABLE_MS = 10_000;
+// how long a server that answers with HTTP has for the rest of its answer
+const HTTP_ANSWER_MS = 1000;
 const Reconnects = new Map<string, Reconnect>();
 const ClosingOnPurpose = new Set<string>();
 
@@ -384,6 +388,8 @@ const openWebSocketConnection = async (
       incomingMessage.on('data', chunk => {
         logs.timeline(options.requestId, { value: chunk.toString(), name: 'DataOut', timestamp: Date.now() });
       });
+      // its answer may be a stream with no end: what came by now is enough
+      incomingMessage.on('error', () => {});
       // @ts-expect-error -- private property
       const internalRequestHeader = clientRequest._header;
       const parsed = parseResponseAndBuildTimeline(url, incomingMessage, internalRequestHeader);
@@ -391,6 +397,9 @@ const openWebSocketConnection = async (
       if (!resume) {
         await recordResponse(parsed);
       }
+      await Promise.race([once(incomingMessage, 'close').catch(() => {}), new Promise(resolve => setTimeout(resolve, HTTP_ANSWER_MS))]);
+      incomingMessage.removeAllListeners('data');
+      clientRequest.destroy();
       deleteRequestMaps(request._id, `Unexpected response ${incomingMessage.statusCode}`);
       afterDrop(request._id);
     });

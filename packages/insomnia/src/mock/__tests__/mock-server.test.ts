@@ -113,4 +113,25 @@ describe('startMockServer()', () => {
     expect(status).toBe(403);
     expect(log.at(-1)).toEqual(expect.objectContaining({ status: 403, note: 'refused the host evil.example.com' }));
   });
+
+  const status = (method: string, path: string) => new Promise<number>((resolve, reject) => {
+    const { port } = new URL(server.url);
+    http.request({ host: '127.0.0.1', port, method, path }, response => resolve(response.resume().statusCode || 0)).on('error', reject).end();
+  });
+
+  it('answers HEAD as it would GET', async () => {
+    expect(await status('HEAD', '/pets/7')).toBe(200);
+  });
+
+  it('answers with what was added, changed or deleted since the last request', async () => {
+    expect(await status('GET', '/toys')).toBe(404);
+    const [workspace] = await models.workspace.all();
+    const toys = await models.request.create({ parentId: workspace._id, name: 'Toys', method: 'GET', url: '{{ base_url }}/toys' });
+    const example = await models.responseExample.create({ parentId: toys._id, name: 'All', statusCode: 200, body: '[]' });
+    expect(await status('GET', '/toys')).toBe(200);
+    await models.responseExample.update(example, { statusCode: 203 });
+    expect(await status('GET', '/toys')).toBe(203);
+    await models.request.remove(toys);
+    expect(await status('GET', '/toys')).toBe(404);
+  });
 });

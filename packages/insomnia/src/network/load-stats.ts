@@ -36,6 +36,8 @@ const LATENCIES_PER_SECOND = 500;
 // Counts every send into its second as the test runs, so the timeline holds
 // them all, however many samples the percentiles keep
 export class TimelineRecorder {
+  // the seconds that are over, worked out once
+  private done: TimelinePoint[] = [];
   private seconds: { users: number; requests: number; failed: number; latencies: number[] }[] = [];
 
   record(atMs: number, sample: Pick<LoadSample, 'elapsed' | 'ok'>, users: number) {
@@ -59,8 +61,15 @@ export class TimelineRecorder {
 
   points(): TimelinePoint[] {
     return this.seconds.map((second, index) => {
+      if (this.done[index]) {
+        return this.done[index];
+      }
       const sorted = [...second.latencies].sort((a, b) => a - b);
-      return { second: index, users: second.users, requests: second.requests, failed: second.failed, p50: round(percentile(sorted, 50)), p95: round(percentile(sorted, 95)) };
+      const point = { second: index, users: second.users, requests: second.requests, failed: second.failed, p50: round(percentile(sorted, 50)), p95: round(percentile(sorted, 95)) };
+      if (index < this.seconds.length - 1) {
+        this.done[index] = point;
+      }
+      return point;
     });
   }
 }
@@ -123,6 +132,9 @@ export function latencyStats(samples: LoadSample[]): LatencyStats {
 const failureReason = (sample: LoadSample) =>
   sample.error ? sample.error.split('\n')[0].slice(0, 200) : sample.statusCode !== undefined && sample.statusCode >= 400 ? `HTTP ${sample.statusCode}` : 'An assertion failed';
 
+const topFailures = (failures: Map<string, number>) =>
+  [...failures.entries()].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count).slice(0, 10);
+
 const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
 
 // the mean of each phase over the sends libcurl timed
@@ -180,9 +192,59 @@ export function summarizeLoad(samples: LoadSample[], { virtualUsers, durationMs,
     }),
     timeline,
     statusCodes,
-    failures: [...failures.entries()].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count).slice(0, 10),
+    failures: topFailures(failures),
     stopped,
   };
+}
+
+// Counts every send, by request, status and why it failed: a long test's
+// percentiles come from a part of its samples, its counts from all
+export class LoadCounter {
+  private total = { sent: 0, failed: 0 };
+  private byRequest = new Map<string, { sent: number; failed: number }>();
+  private statusCodes: Record<string, number> = {};
+  private failures = new Map<string, number>();
+
+  get sent() {
+    return this.total.sent;
+  }
+
+  record(sample: LoadSample) {
+    const request = this.byRequest.get(sample.requestId) || { sent: 0, failed: 0 };
+    this.byRequest.set(sample.requestId, request);
+    for (const counts of [this.total, request]) {
+      counts.sent++;
+      counts.failed += sample.ok ? 0 : 1;
+    }
+    const code = sample.statusCode === undefined ? 'error' : String(sample.statusCode);
+    this.statusCodes[code] = (this.statusCodes[code] || 0) + 1;
+    if (!sample.ok) {
+      const reason = failureReason(sample);
+      // (reasons that each differ, by a time in them say, don't fill the memory)
+      if (this.failures.has(reason) || this.failures.size < 1000) {
+        this.failures.set(reason, (this.failures.get(reason) || 0) + 1);
+      }
+    }
+  }
+
+  // the summary of some of the samples, with the counts of them all
+  complete(summary: LoadSummary): LoadSummary {
+    const { sent, failed } = this.total;
+    return {
+      ...summary,
+      requests: sent,
+      failed,
+      errorRate: sent ? failed / sent : 0,
+      throughput: summary.durationMs > 0 ? Math.round((sent / (summary.durationMs / 1000)) * 10) / 10 : 0,
+      latency: { ...summary.latency, count: sent, failed },
+      byRequest: summary.byRequest.map(stats => {
+        const counts = this.byRequest.get(stats.requestId);
+        return counts ? { ...stats, count: counts.sent, failed: counts.failed } : stats;
+      }),
+      statusCodes: { ...this.statusCodes },
+      failures: topFailures(this.failures),
+    };
+  }
 }
 
 export interface LoadThresholds {

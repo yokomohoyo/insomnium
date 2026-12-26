@@ -191,17 +191,22 @@ export const parseSecurityConfig = (argv: string[], env: Record<string, string |
   return config;
 };
 
-// the other user's environment, by name: one of the collections' sub environments
-export async function findOtherEnvironment(workspaces: Workspace[], name: string, option = '--as') {
+// the other user's environment, by name, of each collection that has one: a
+// collection's requests are never sent with another collection's credentials
+export async function findOtherEnvironments(workspaces: Workspace[], name: string, option = '--as') {
   const names = new Set<string>();
+  const found = new Map<string, string>();
   for (const workspace of workspaces) {
     const base = await models.environment.getOrCreateForParentId(workspace._id);
     for (const environment of await models.environment.findByParentId(base._id)) {
-      if (environment.name === name) {
-        return environment._id;
+      if (environment.name === name && !found.has(workspace._id)) {
+        found.set(workspace._id, environment._id);
       }
       names.add(environment.name);
     }
+  }
+  if (found.size) {
+    return found;
   }
   throw new Error(`No environment named '${name}' for ${option}. The collections have: ${[...names].join(', ') || 'no sub environments'}`);
 }

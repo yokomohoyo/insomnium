@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { setTemplatedPathsAllowed } from '../common/request-files';
 import { setMetadataGuard } from '../network/metadata-hosts';
 import { setTagAllowed } from '../templating/base-extension';
 import { setFileTagAllowed } from '../ui/components/templating/local-template-tags';
@@ -11,6 +12,7 @@ type Restricted = 'client' | 'mock';
 const restricted = new AsyncLocalStorage<Restricted>();
 
 setFileTagAllowed(() => !restricted.getStore());
+setTemplatedPathsAllowed(() => !restricted.getStore());
 // and nothing they send connects to a cloud metadata address (network/metadata-hosts.ts)
 setMetadataGuard(() => Boolean(restricted.getStore()));
 

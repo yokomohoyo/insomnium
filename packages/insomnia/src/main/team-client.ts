@@ -120,7 +120,9 @@ export async function teamDisconnect(key: TeamServerKey) {
     await call(signIn.url, basic(signIn.username, signIn.token), 'DELETE', `tokens/${encodeURIComponent(signIn.tokenId)}`)
       .catch(err => console.warn('[team] Could not revoke the token', err));
   }
-  await models.settings.update(settings, { teamServers: (settings.teamServers || []).filter(server => !sameServer(key)(server)) });
+  // those there are now: another may have been added meanwhile
+  const { teamServers } = await models.settings.getOrCreate();
+  await models.settings.patch({ teamServers: (teamServers || []).filter(server => !sameServer(key)(server)) });
 }
 
 export async function teamCollections(key: TeamServerKey): Promise<TeamCollection[]> {

@@ -8,11 +8,12 @@
 import fs from 'node:fs';
 
 import { type FuzzExchange, type FuzzFlag, type FuzzMode, type FuzzPayload, fuzzPlan, type FuzzPoint, fuzzPoints, judgeAttempt, withPayloads } from '../common/fuzz';
-import { RENDER_PURPOSE_SEND } from '../common/render';
+import { RENDER_PURPOSE_GENERAL, RENDER_PURPOSE_SEND } from '../common/render';
 import { isRequest } from '../models/request';
 import { getBoundedBodyBuffer } from '../models/response';
 import { runPreRequestScript } from '../scripting/request-scripts';
 import { cancelCurlAndWriteTimeline, fetchRequestData, sendCurlAndWriteTimeline, transformedResponse, transformUrl, tryToInterpolateRequest, tryToTransformRequestWithPlugins } from './network';
+import { sleep } from './runner';
 
 // as much of each answer as is looked through, and as much as is kept to show
 const BODY_BYTES = 256 * 1024;
@@ -64,7 +65,6 @@ export interface FuzzOptions {
 }
 
 const remove = (path?: string) => path ? fs.promises.rm(path, { force: true }).catch(() => undefined) : undefined;
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 const load = async (requestId: string, environmentId?: string | null) => {
   const { request, environment, settings, clientCertificates, caCert } = await fetchRequestData(requestId);
@@ -77,7 +77,8 @@ const load = async (requestId: string, environmentId?: string | null) => {
 // The places a request's values are, in the request as it would be sent now
 export async function listFuzzPoints(requestId: string, environmentId?: string | null): Promise<{ points: FuzzPoint[]; method: string; url: string }> {
   const { request, envId } = await load(requestId, environmentId);
-  const { request: rendered } = await tryToInterpolateRequest(request, envId, RENDER_PURPOSE_SEND);
+  // (listing sends nothing: a response tag set to resend would, for a send)
+  const { request: rendered } = await tryToInterpolateRequest(request, envId, RENDER_PURPOSE_GENERAL);
   return { points: fuzzPoints(rendered), method: rendered.method, url: rendered.url };
 }
 
@@ -135,7 +136,7 @@ export async function runFuzz(requestId: string, { environmentId, pointIds, payl
       throw new Error('The request could not be sent');
     }
     // the positions as the request has them now, the ones asked for
-    const { request: rendered } = await tryToInterpolateRequest(request, envId, RENDER_PURPOSE_SEND);
+    const { request: rendered } = await tryToInterpolateRequest(request, envId, RENDER_PURPOSE_GENERAL);
     const points = fuzzPoints(rendered).filter(({ id }) => pointIds.includes(id));
     const planned = fuzzPlan(points, payloads, mode, FUZZ_MAX_ATTEMPTS);
 
@@ -146,7 +147,10 @@ export async function runFuzz(requestId: string, { environmentId, pointIds, payl
         break;
       }
       if (delay > 0 && index > 0) {
-        await sleep(delay);
+        await sleep(delay, signal);
+        if (signal?.aborted) {
+          break;
+        }
       }
       // with several payloads in one attempt: the positions joined, and the
       // payloads too unless they're all the one

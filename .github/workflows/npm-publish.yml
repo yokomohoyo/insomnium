@@ -181,14 +181,27 @@ jobs:
 
       - name: Publish
         run: |
+          # what npm has of a package or version: nothing only when npm says
+          # there's none (E404), so a registry that's down fails the job
+          published() {
+            local out
+            if out=$(npm view "$1" "$2" 2>&1); then
+              printf '%s' "$out"
+            elif ! grep -q E404 <<<"$out"; then
+              echo "::error::npm view $1 failed: $out" >&2
+              return 1
+            fi
+          }
           for tgz in packs/*.tgz; do
             name=$(tar -xOzf "$tgz" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0)).name")
             version=$(tar -xOzf "$tgz" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0)).version")
-            if [ -z "$(npm view "$name" name 2>/dev/null)" ]; then
+            there=$(published "$name" name)
+            if [ -z "$there" ]; then
               echo "::warning::$name isn't on npm yet; publish its first version by hand, then add this workflow as its trusted publisher"
               continue
             fi
-            if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then
+            there=$(published "$name@$version" version)
+            if [ "$there" = "$version" ]; then
               echo "::notice::$name@$version is already on npm; skipped"
               continue
             fi

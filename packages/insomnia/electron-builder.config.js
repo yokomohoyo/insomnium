@@ -1,3 +1,5 @@
+const path = require('path');
+
 const BINARY_PREFIX = 'Insomnium.Core';
 
 // Linux and Windows builds are made on the architecture they're for. The x64
@@ -278,6 +280,9 @@ const config = {
       'libasound.so.2()(64bit)',
       'libgbm.so.1()(64bit)',
     ],
+    // The default one removes the `insomnium` command on an upgrade too
+    afterRemove: 'packaging/linux/rpm-after-remove.tpl',
+    fpm: [`--rpm-posttrans=${path.join(__dirname, 'packaging/linux/rpm-posttrans.sh')}`],
   },
   // Only used by `npm run package:snap`; see the note in linux.target.
   snap: {

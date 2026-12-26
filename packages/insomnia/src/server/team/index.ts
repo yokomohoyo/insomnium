@@ -204,7 +204,7 @@ export async function team(argv: string[], env: NodeJS.ProcessEnv) {
   }
   const { server, store } = await startTeamServer(config);
   await ensureAdmin(store, env, print, config.dataDir);
-  print(`[team] serving ${store.collectionsFor({ name: '', admin: true, created: 0 }).length} collections for ${store.userCount()} users at http://${config.host}:${config.port}${config.publicUrl ? ` (${config.publicUrl})` : ''}, from ${config.dataDir}`);
+  print(`[team] serving ${store.collectionsFor({ name: '', admin: true, created: 0 }).length} collections for ${store.userCount()} users at ${config.tls ? 'https' : 'http'}://${config.host}:${config.port}${config.publicUrl ? ` (${config.publicUrl})` : ''}, from ${config.dataDir}`);
   const stop = () => server.close(() => {
     store.close();
     process.exit(0);

@@ -106,7 +106,8 @@ export async function loadSources(config: LoadConfig) {
 
   const update = async () => {
     const changed: { location: string; version: string }[] = [];
-    for (const entry of repos) {
+    const failed: string[] = [];
+    const updateOne = async (entry: typeof repos[number]) => {
       await entry.repo.update();
       const { docs, version } = await entry.repo.read();
       if (version !== entry.version) {
@@ -119,6 +120,13 @@ export async function loadSources(config: LoadConfig) {
         entry.version = version;
         changed.push({ location: entry.repo.location, version });
       }
+    };
+    // one that can't be updated doesn't hold back those after it
+    for (const entry of repos) {
+      await updateOne(entry).catch(err => failed.push(repos.length > 1 ? `${entry.repo.location}: ${(err as Error).message}` : (err as Error).message));
+    }
+    if (failed.length) {
+      throw Object.assign(new Error(failed.join('; ')), { changed });
     }
     return changed;
   };
@@ -158,9 +166,14 @@ export async function startServer(config: ServerConfig) {
       return;
     }
     updating = true;
+    const report = (changed: { location: string; version: string }[]) =>
+      changed.forEach(({ location, version }) => console.log(`[server] updated ${location} to ${version.slice(0, 12)}`));
     update()
-      .then(changed => changed.forEach(({ location, version }) => console.log(`[server] updated ${location} to ${version.slice(0, 12)}`)))
-      .catch(err => console.warn(`[server] could not update the repositories: ${(err as Error).message}`))
+      .then(report)
+      .catch(err => {
+        report(err.changed || []);
+        console.warn(`[server] could not update the repositories: ${(err as Error).message}`);
+      })
       .finally(() => {
         updating = false;
       });

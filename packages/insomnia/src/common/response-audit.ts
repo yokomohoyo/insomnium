@@ -83,10 +83,22 @@ export const SECRET_PARAM = /^(access_?token|id_?token|refresh_?token|token|jwt|
 
 // what a server shows when it fails and says too much: a stack trace's frames,
 // a database's error
-const ERROR_DETAILS: [RegExp, string][] = [
+// "at fn (/app/server.js:10:5)": found from the position back, as looking for
+// each "at" first takes a second on a body made of them
+const hasJavaScriptFrame = (body: string) => {
+  for (const { index } of body.matchAll(/\.[cm]?[jt]s:\d+:\d+/g)) {
+    const line = body.slice(Math.max(0, index - 400), index).split(/["\n]/).pop() || '';
+    if (/\bat \S/.test(line)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const ERROR_DETAILS: [{ test: (body: string) => boolean }, string][] = [
   [/Traceback \(most recent call last\)/, 'a Python traceback'],
   [/\bat [\w$.<>]+\([\w$]+\.(java|kt|scala|groovy):\d+\)/, 'a Java stack trace'],
-  [/\bat [^\n"]{1,200}?\(?[^\s()"]+\.[cm]?[jt]s:\d+:\d+\)?/, 'a JavaScript stack trace'],
+  [{ test: hasJavaScriptFrame }, 'a JavaScript stack trace'],
   [/\bat [\w.<>`]+\([^)\n]{0,200}\) in [^\n"]{1,200}:line \d+/, 'a .NET stack trace'],
   [/\b(Fatal error|Parse error|Warning)(<\/b>)?: [^\n]{1,300} on line (<b>)?\d+/, 'a PHP error'],
   [/\bgoroutine \d+ \[running\]/, 'a Go panic'],

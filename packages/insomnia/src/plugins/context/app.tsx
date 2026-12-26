@@ -71,9 +71,11 @@ export function init(renderPurpose: RenderPurpose = RENDER_PURPOSE_GENERAL): {
   app: AppContext;
   __private: PrivateProperties;
 } {
-  const canShowDialogs =
+  // (an MCP client's send and the headless server have no window to ask in)
+  const canShowDialogs = process.type !== 'browser' && (
     renderPurpose === RENDER_PURPOSE_SEND ||
-    renderPurpose === RENDER_PURPOSE_NO_RENDER;
+    renderPurpose === RENDER_PURPOSE_NO_RENDER
+  );
   return {
     app: {
       alert(title: string, message?: string) {

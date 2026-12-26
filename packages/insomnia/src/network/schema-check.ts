@@ -15,6 +15,8 @@ type Json = unknown;
 // The schema without regular expressions, and with what OpenAPI 3.0 and older
 // JSON Schema drafts write another way as Ajv knows it: nullable, a boolean
 // exclusiveMinimum or exclusiveMaximum, and a schema's id
+const SCHEMAS_BY_NAME = new Set(['properties', 'definitions', '$defs']);
+
 const prepared = (schema: Json): Json => {
   if (Array.isArray(schema)) {
     return schema.map(prepared);
@@ -38,8 +40,13 @@ const prepared = (schema: Json): Json => {
     if (key === 'additionalProperties' && value === false && 'patternProperties' in source) {
       continue;
     }
+    // schemas by name, whatever the names: a field can be called id or const
+    if (SCHEMAS_BY_NAME.has(key) && value && typeof value === 'object' && !Array.isArray(value)) {
+      result[key] = Object.fromEntries(Object.entries(value).map(([name, item]) => [name, prepared(item as Json)]));
+      continue;
+    }
     // values, not schemas
-    if (key === 'enum' && Array.isArray(value)) {
+    if ((key === 'enum' && Array.isArray(value)) || key === 'const') {
       result[key] = value;
       continue;
     }

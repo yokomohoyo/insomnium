@@ -15,7 +15,8 @@ RUN for attempt in 1 2 3; do npm ci --no-audit --no-fund && break; [ "$attempt" 
 FROM node:26-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc
 ENV NODE_ENV=production \
     INSOMNIUM_HOST=0.0.0.0 \
-    INSOMNIUM_PORT=8080
+    INSOMNIUM_PORT=8080 \
+    INSOMNIUM_HEALTH_FILE=/tmp/insomnium-health
 WORKDIR /app
 # git, for the team server (`team`), which serves its collections with git's http-backend
 RUN apt-get update   && apt-get install -y --no-install-recommends git ca-certificates   && rm -rf /var/lib/apt/lists/*   && mkdir /data && chown node:node /data
@@ -25,6 +26,8 @@ USER node
 # the team server's accounts and repositories
 VOLUME /data
 EXPOSE 8080
-# over HTTPS when it serves its own certificate, which needn't name 127.0.0.1
-HEALTHCHECK CMD node -e "require(process.env.INSOMNIUM_TLS_CERT ? 'https' : 'http').get({ host: '127.0.0.1', port: process.env.INSOMNIUM_PORT, path: '/health', rejectUnauthorized: false }, r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
+# where the server says it listens (its port can be an argument), or else the
+# environment's port. Over HTTPS its certificate needn't name 127.0.0.1. Any
+# answer but a server error will do: a mock server has no /health
+HEALTHCHECK CMD node -e "let u; try { u = require('fs').readFileSync(process.env.INSOMNIUM_HEALTH_FILE, 'utf8') } catch { u = (process.env.INSOMNIUM_TLS_CERT ? 'https' : 'http') + '://127.0.0.1:' + process.env.INSOMNIUM_PORT + '/health' } require(u.split(':')[0]).get(u, { rejectUnauthorized: false }, r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"
 ENTRYPOINT ["node", "/app/dist/index.js"]

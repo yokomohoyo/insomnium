@@ -6,15 +6,16 @@ import * as models from '../models';
 import type { Request } from '../models/request';
 import { isWorkspace } from '../models/workspace';
 import { runPreRequestScript } from '../scripting/request-scripts';
-import { type LoadSample, type LoadSummary, summarizeLoad, TimelineRecorder } from './load-stats';
+import { LoadCounter, type LoadSample, type LoadSummary, summarizeLoad, TimelineRecorder } from './load-stats';
 import {
+  cancelCurlAndWriteTimeline,
   fetchRequestData,
   sendCurlAndWriteTimeline,
   transformedResponse,
   tryToInterpolateRequest,
   tryToTransformRequestWithPlugins,
 } from './network';
-import { notRunnable, type RunnableRequest, sleep } from './runner';
+import { notRunnable, type RunnableRequest, sleep, Stopped, untilStopped } from './runner';
 
 // A load test: virtual users, each sending the requests in order, again and
 // again, until the time is up. Every send is a real one (render, scripts,
@@ -25,6 +26,8 @@ export const MAX_VIRTUAL_USERS = 100;
 export const MAX_DURATION_MS = 60 * 60 * 1000;
 // the samples kept for the percentiles; a longer test counts on with these
 const MAX_SAMPLES = 200_000;
+// those the numbers shown while it runs are worked out from
+const PROGRESS_SAMPLES = 10_000;
 
 interface LoadOptions {
   // a sub environment's id; the workspace's active one when left out
@@ -42,13 +45,16 @@ interface LoadOptions {
 
 type RequestData = Awaited<ReturnType<typeof fetchRequestData>>;
 
-async function loadSend(request: Request, data: RequestData, environmentId: string, iteration: number): Promise<LoadSample> {
+async function loadSend(request: Request, data: RequestData, environmentId: string, iteration: number, prompts: Map<string, Promise<string>>, signal?: AbortSignal): Promise<LoadSample> {
   const started = Date.now();
   const files: string[] = [];
   try {
     const scripted = await runPreRequestScript(request, { environmentId, iteration });
-    const renderResult = await tryToInterpolateRequest(scripted.request, environmentId, RENDER_PURPOSE_SEND, undefined, scripted.variables);
+    const renderResult = await tryToInterpolateRequest(scripted.request, environmentId, RENDER_PURPOSE_SEND, [{ name: 'prompts', value: prompts }], scripted.variables);
     const rendered = await tryToTransformRequestWithPlugins(renderResult);
+    if (signal?.aborted) {
+      throw new Stopped();
+    }
     const response = await sendCurlAndWriteTimeline(rendered, data.clientCertificates, data.caCert, data.settings);
     files.push(response.timelinePath, ('bodyPath' in response && response.bodyPath) || '');
     const checked = await transformedResponse(response, environmentId, rendered, renderResult.context, { preRequestLogs: scripted.logs, iteration });
@@ -108,35 +114,30 @@ export async function runLoadTest(requests: RunnableRequest[], options: LoadOpti
   const timeline = new TimelineRecorder();
   // the users that have started and not finished
   let active = 0;
-  let sent = 0;
-  let failed = 0;
+  const counter = new LoadCounter();
   const record = (sample: LoadSample) => {
-    sent++;
-    failed += sample.ok ? 0 : 1;
+    counter.record(sample);
     timeline.record(Date.now() - started, sample, active);
     // past the cap, each new sample replaces a random one, so the percentiles stay fair
     if (samples.length < MAX_SAMPLES) {
       samples.push(sample);
     } else {
-      const index = Math.floor(Math.random() * sent);
+      const index = Math.floor(Math.random() * counter.sent);
       if (index < MAX_SAMPLES) {
         samples[index] = sample;
       }
     }
   };
   const isOver = () => Date.now() >= ends || !!signal?.aborted;
-  const summary = () => {
-    const result = summarizeLoad(samples, { virtualUsers, durationMs: Math.min(Date.now(), ends) - started, stopped: !!signal?.aborted && Date.now() < ends, timeline: timeline.points() });
-    // the real counts, when the samples are a part of them
-    if (sent > samples.length) {
-      result.requests = sent;
-      result.failed = failed;
-      result.errorRate = failed / sent;
-      result.throughput = Math.round((sent / (result.durationMs / 1000)) * 10) / 10;
-    }
-    return result;
+  // (while it runs, from some of them: working out all of a long test's takes a while)
+  const summary = (most = MAX_SAMPLES) => {
+    const step = Math.ceil(samples.length / most) || 1;
+    const used = step > 1 ? samples.filter((_, index) => index % step === 0) : samples;
+    return counter.complete(summarizeLoad(used, { virtualUsers, durationMs: Math.min(Date.now(), ends) - started, stopped: !!signal?.aborted && Date.now() < ends, timeline: timeline.points() }));
   };
 
+  // what a prompt tag was answered: asked once, not for every send
+  const prompts = new Map<string, Promise<string>>();
   const user = async (index: number) => {
     await sleep((rampUpMs * index) / virtualUsers, signal);
     if (isOver()) {
@@ -149,7 +150,19 @@ export async function runLoadTest(requests: RunnableRequest[], options: LoadOpti
           if (isOver()) {
             return;
           }
-          record(await loadSend(request, data.get(request._id)!, environmentId, iteration));
+          try {
+            // Stop doesn't wait for the answer (nor for a prompt's)
+            record(await untilStopped(
+              loadSend(request, data.get(request._id)!, environmentId, iteration, prompts, signal),
+              signal,
+              () => cancelCurlAndWriteTimeline(request._id),
+            ));
+          } catch (err) {
+            if (err instanceof Stopped) {
+              return;
+            }
+            throw err;
+          }
           await sleep(thinkTimeMs, signal);
         }
       }
@@ -158,7 +171,7 @@ export async function runLoadTest(requests: RunnableRequest[], options: LoadOpti
     }
   };
 
-  const progress = onProgress ? setInterval(() => onProgress(summary()), 1000) : undefined;
+  const progress = onProgress ? setInterval(() => onProgress(summary(PROGRESS_SAMPLES)), 1000) : undefined;
   try {
     await Promise.all(Array.from({ length: virtualUsers }, (_, index) => user(index)));
   } finally {

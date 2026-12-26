@@ -19,6 +19,8 @@ import { database as db } from './database';
 import { withSecretValues } from './environment-secrets';
 import { withFolderSettings } from './folder-inheritance';
 import { getGlobalEnvironments } from './global-environments';
+import { parseJson } from './precise-json';
+import { assertFilesAllowed } from './request-files';
 
 export const KEEP_ON_ERROR = 'keep';
 const THROW_ON_ERROR = 'throw';
@@ -528,6 +530,7 @@ export async function getRenderedRequestAndContext(
   const ancestors = await getRenderContextAncestors(request);
   // what the request's folders give it: their headers, and auth if it has none
   request = withFolderSettings(request, ancestors);
+  assertFilesAllowed(request);
   // scripts are code, not templates: their {{ }} mustn't be rendered
   const { preRequestScript, afterResponseScript } = request;
   request = { ...request, preRequestScript: undefined, afterResponseScript: undefined };
@@ -643,8 +646,9 @@ function _nunjucksSortValue(v: string) {
 
 function withParsedVariables(text: string) {
   try {
-    const { variables, ...rest } = JSON.parse(text);
-    return typeof variables === 'string' && variables.trim() ? JSON.stringify({ ...rest, variables: JSON.parse(variables) }) : text;
+    // (keeping the digits of a number too large for JSON.parse)
+    const { variables, ...rest } = parseJson(text) as Record<string, unknown>;
+    return typeof variables === 'string' && variables.trim() ? JSON.stringify({ ...rest, variables: parseJson(variables) }) : text;
   } catch {
     return text;
   }

@@ -6,12 +6,13 @@ import { docsFromExport } from '../../../common/export-docs';
 import { toOpenApiYaml } from '../../../common/export-openapi';
 import { toPostmanCollection } from '../../../common/export-postman';
 import { importResourcesToWorkspace, scanResources } from '../../../common/import';
+import { withoutFiles } from '../../../common/request-files';
 import { phaseDurations } from '../../../common/timings';
 import * as models from '../../../models';
 import { resultName } from '../../../network/run-files';
 import { requestRunStats } from '../../../network/run-stats';
 import { listRunnableRequests, runRequests } from '../../../network/runner';
-import { findWorkspaceForRequest, foreignEnvironment, text } from './util';
+import { findWorkspaceForRequest, foreignEnvironment, redactUrl, text } from './util';
 
 // Whole-collection tools: folders, cookies, import and export, and the runner
 export function registerCollectionTools(server: McpServer) {
@@ -34,6 +35,9 @@ export function registerCollectionTools(server: McpServer) {
     "List the cookies in a workspace's cookie jar: domain, path, name, expiry. Values are left out unless showValues is true, since they're often session tokens.",
     { workspaceId: z.string(), showValues: z.boolean().default(false) },
     async ({ workspaceId, showValues }) => {
+      if (!await models.workspace.getById(workspaceId)) {
+        return text({ error: 'workspace not found' }, true);
+      }
       const jar = await models.cookieJar.getOrCreateForParentId(workspaceId);
       return text(jar.cookies.map(({ domain, path, key, value, expires, secure, httpOnly }) => ({
         domain, path, name: key, ...(showValues ? { value } : {}), expires, secure, httpOnly,
@@ -71,11 +75,15 @@ export function registerCollectionTools(server: McpServer) {
       if (scanned.errors?.length) {
         return text({ error: scanned.errors.join('; ') }, true);
       }
-      await importResourcesToWorkspace({ workspaceId, resources: scanned.resources });
+      // which files of this computer a request sends is the user's to choose
+      const stripped = (scanned.resources || []).map(resource => withoutFiles(resource));
+      const files = [...new Set(stripped.flatMap(({ files }) => files))];
+      await importResourcesToWorkspace({ workspaceId, resources: stripped.map(({ doc }) => doc) });
       return text({
         ok: true,
         format: scanned.type?.name,
         imported: { requests: scanned.requests?.length || 0, environments: scanned.environments?.length || 0 },
+        ...(files.length ? { filesLeftOut: files, note: 'choose the files these requests send in the app' } : {}),
       });
     },
   );
@@ -105,7 +113,7 @@ export function registerCollectionTools(server: McpServer) {
         assertions: summary.assertions,
         elapsedMs: summary.elapsedTime,
         results: summary.results.map(({ iteration, name, folders, method, url, statusCode, elapsedTime, timings, bytes, error, passed, assertions }) => ({
-          iteration, name: [...folders, name].join(' / '), method, url, statusCode, error, passed,
+          iteration, name: [...folders, name].join(' / '), method, url: url && redactUrl(url), statusCode, error, passed,
           elapsedMs: elapsedTime === undefined ? undefined : Math.round(elapsedTime * 10) / 10,
           ...(timings && elapsedTime !== undefined ? { phases: phaseDurations(timings, elapsedTime) } : {}),
           bytes,

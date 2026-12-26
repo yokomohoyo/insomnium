@@ -1,3 +1,4 @@
+import { filesOfRequest } from '../../../common/request-files';
 import { ignoredRules, withoutIgnored } from '../../../common/security-rules';
 import type { BaseModel } from '../../../models';
 import * as models from '../../../models';
@@ -239,7 +240,7 @@ export async function foreignEnvironment(workspaceId: string | undefined, enviro
     return null;
   }
   const env = await models.environment.getById(environmentId);
-  const base = workspaceId ? await models.environment.getOrCreateForParentId(workspaceId) : null;
+  const base = workspaceId && await models.workspace.getById(workspaceId) ? await models.environment.getOrCreateForParentId(workspaceId) : null;
   return env && base && (env._id === base._id || env.parentId === base._id)
     ? null
     : `environment ${environmentId} does not belong to ${workspaceId ? `workspace ${workspaceId}` : "the request's workspace"}`;
@@ -286,4 +287,14 @@ export const compact = (value: unknown, isError = false) => result(JSON.stringif
 export const fail = (message: string) => compact({ error: message }, true);
 
 // The error for an id that names nothing: "not found", or "<what> not found"
+// A client can read what it has sent, so the files a request sends are the
+// user's to choose: it can keep one that's there, not name another
+export function assertNoNewFiles(next: object, stored: object = {}) {
+  const had = new Set(filesOfRequest(stored));
+  const added = filesOfRequest(next).filter(file => !had.has(file) && file !== REDACTED);
+  if (added.length) {
+    throw new Error(`an MCP client can't choose a file of this computer to send (${added.join(', ')}): choose it in the app`);
+  }
+}
+
 export const notFound = (what?: string) => fail(what ? `${what} not found` : 'not found');

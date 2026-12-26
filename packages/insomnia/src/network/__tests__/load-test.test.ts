@@ -5,7 +5,7 @@ import path from 'path';
 
 import { globalBeforeEach } from '../../__jest__/before-each';
 import * as models from '../../models';
-import { brokenThresholds, type LoadSummary, percentile, summarizeLoad } from '../load-stats';
+import { brokenThresholds, LoadCounter, type LoadSample, type LoadSummary, percentile, summarizeLoad } from '../load-stats';
 import { runLoadTest } from '../load-test';
 import { listRunnableRequests } from '../runner';
 
@@ -119,4 +119,27 @@ describe('runLoadTest()', () => {
     await expect(runLoadTest(requests, { virtualUsers: 1, durationMs: 10 })).rejects.toThrow('The duration must be from 1 second');
     await expect(runLoadTest([], { virtualUsers: 1, durationMs: 1000 })).rejects.toThrow('There are no requests to load test');
   });
+});
+
+it('counts every send, though the percentiles are of some of them', () => {
+  const samples: LoadSample[] = Array.from({ length: 100 }, (_, index) => ({ requestId: index % 4 ? 'a' : 'b', name: 'x', elapsed: 10, ok: index % 10 !== 0, statusCode: index % 10 ? 200 : 500 }));
+  const counter = new LoadCounter();
+  samples.forEach(sample => counter.record(sample));
+  const options = { virtualUsers: 1, durationMs: 1000, stopped: false };
+  const summary = counter.complete(summarizeLoad(samples.slice(0, 20), options));
+
+  expect(summary).toEqual(summarizeLoad(samples, options));
+  expect(summary).toMatchObject({ requests: 100, failed: 10, statusCodes: { 200: 90, 500: 10 }, failures: [{ reason: 'HTTP 500', count: 10 }] });
+});
+
+it('stops at once, though a user is thinking', async () => {
+  await globalBeforeEach();
+  const workspace = await models.workspace.create({ name: 'Load' });
+  await models.request.create({ parentId: workspace._id, name: 'ok', url: 'http://localhost/ok' });
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 300);
+  const began = Date.now();
+  const summary = await runLoadTest(await listRunnableRequests(workspace._id), { virtualUsers: 2, durationMs: 60_000, thinkTimeMs: 30_000, signal: stop.signal });
+  expect(summary.stopped).toBe(true);
+  expect(Date.now() - began).toBeLessThan(3000);
 });

@@ -62,6 +62,10 @@ export type CurlEvent =
   | CurlCloseEvent;
 
 const CurlConnections = new Map<string, Curl>();
+// asked for, but its connection isn't there yet
+const Opening = new Set<string>();
+// the window that connected each request (its webContents' id); none for an MCP client's
+const OpenedBy = new Map<string, number>();
 const logs = new ConnectionLogs();
 
 const parseHeadersAndBuildTimeline = (url: string, headersWithStatus: HeaderInfo) => {
@@ -81,16 +85,27 @@ interface OpenCurlRequestOptions extends EventStreamConnection {
   initialPayload?: string;
 }
 const openCurlConnection = async (
-  _event: Electron.IpcMainInvokeEvent,
+  event: Electron.IpcMainInvokeEvent | null,
   options: OpenCurlRequestOptions
 ): Promise<void> => {
-  const existingConnection = CurlConnections.get(options.requestId);
-
-  if (existingConnection) {
+  if (CurlConnections.has(options.requestId) || Opening.has(options.requestId)) {
     // not the URL: it can carry an API key query param
     console.warn('Connection still open for ' + options.requestId);
     return;
   }
+  if (event) {
+    OpenedBy.set(options.requestId, event.sender.id);
+  } else {
+    OpenedBy.delete(options.requestId);
+  }
+  Opening.add(options.requestId);
+  try {
+    await startCurlConnection(options);
+  } finally {
+    Opening.delete(options.requestId);
+  }
+};
+const startCurlConnection = async (options: OpenCurlRequestOptions): Promise<void> => {
   const request = await models.request.getById(options.requestId);
   const responseId = generateId('res');
   if (!request) {
@@ -268,6 +283,12 @@ const openCurlConnection = async (
       }
       curl.close();
     });
+    if (!Opening.has(options.requestId)) {
+      // closed, or its request deleted, while it was getting ready
+      curl.close();
+      deleteRequestMaps(request._id, 'Closing connection');
+      return;
+    }
     curl.perform();
   } catch (e) {
     console.error('unhandled error:', e);
@@ -292,9 +313,9 @@ const getCurlReadyState = async (
 };
 
 const closeCurlConnection = (
-  _event: Electron.IpcMainInvokeEvent,
   options: { requestId: string }
 ): void => {
+  Opening.delete(options.requestId);
   if (!CurlConnections.get(options.requestId)) {
     return;
   }
@@ -317,7 +338,13 @@ const closeCurlConnection = (
   }
 };
 
-const closeAllCurlConnections = (): void => CurlConnections.forEach(curl => curl.close());
+// (a closed connection left in the map would keep its request from connecting again)
+const closeAllCurlConnections = (): void => new Set([...Opening, ...CurlConnections.keys()]).forEach(requestId => closeCurlConnection({ requestId }));
+
+// the ones a window connected, not another window's or an MCP client's
+export const closeCurlConnectionsOf = (senderId: number): void => [...Opening, ...CurlConnections.keys()]
+  .filter(requestId => OpenedBy.get(requestId) === senderId)
+  .forEach(requestId => closeCurlConnection({ requestId }));
 
 const findMany = async (
   options: { responseId: string }
@@ -338,6 +365,8 @@ export interface CurlBridgeAPI {
   open: (options: OpenCurlRequestOptions) => void;
   close: (options: { requestId: string }) => void;
   closeAll: typeof closeAllCurlConnections;
+  // only the ones this window connected
+  closeOwn: () => void;
   readyState: {
     getCurrent: typeof getCurlReadyState;
   };
@@ -349,16 +378,17 @@ export interface CurlBridgeAPI {
 // the same connections, for an MCP client (main/mcp/tools/streams.ts); the
 // window sees them as it sees its own
 export const eventStreams = {
-  open: (options: OpenCurlRequestOptions) => openCurlConnection(null as unknown as Electron.IpcMainInvokeEvent, options),
-  close: (requestId: string) => closeCurlConnection(null as unknown as Electron.IpcMainInvokeEvent, { requestId }),
+  open: (options: OpenCurlRequestOptions) => openCurlConnection(null, options),
+  close: (requestId: string) => closeCurlConnection({ requestId }),
   isOpen: (requestId: string) => getCurlReadyState({ requestId }),
   events: (responseId: string) => findMany({ responseId }),
 };
 
 export const registerCurlHandlers = () => {
   ipcMain.handle('curl.open', openCurlConnection);
-  ipcMain.on('curl.close', closeCurlConnection);
+  ipcMain.on('curl.close', (_, options: Parameters<typeof closeCurlConnection>[0]) => closeCurlConnection(options));
   ipcMain.on('curl.closeAll', closeAllCurlConnections);
+  ipcMain.on('curl.closeOwn', event => closeCurlConnectionsOf(event.sender.id));
   ipcMain.handle('curl.readyState', (_, options: Parameters<typeof getCurlReadyState>[0]) => getCurlReadyState(options));
   ipcMain.handle('curl.event.findMany', (_, options: Parameters<typeof findMany>[0]) => findMany(options));
   ipcMain.handle('curl.event.findSince', (_, options: Parameters<typeof findSince>[0]) => findSince(options));

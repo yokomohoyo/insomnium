@@ -133,6 +133,8 @@ export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequ
   let cancelled = false;
   // closes what's open, once there is something
   let closeAll = () => {};
+  // the file the request's body is read from, closed once, however it ends
+  let closeBody = () => {};
   const handlers = cancelCurlRequestHandlers.get(options.requestId) || new Set();
   cancelCurlRequestHandlers.set(options.requestId, handlers);
   // it can be cancelled until it's over: while it's still being set up, too
@@ -172,7 +174,10 @@ export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequ
       systemProxy,
       refuseMetadata,
     });
-    closeAll = () => curl.close();
+    closeAll = () => {
+      curl.close();
+      closeBody();
+    };
     const { method, body } = req;
     setCurlMethod(curl, method);
 
@@ -184,6 +189,10 @@ export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequ
     const requestBody = parseRequestBody({ body, method });
     const isMultipart = body.mimeType === CONTENT_TYPE_FORM_DATA && requestBodyPath;
     let requestFileDescriptor: number | undefined;
+    closeBody = () => {
+      closeBody = () => {};
+      closeReadFunction(Boolean(isMultipart), requestFileDescriptor, requestBodyPath);
+    };
     const { authentication } = req;
     const authStrategies = getAuthStrategies(authentication).filter(s => !s.disabled);
     if (requestBodyPath) {
@@ -197,8 +206,8 @@ export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequ
       // read file into request and close file descriptor
       requestFileDescriptor = fs.openSync(requestBodyPath, 'r');
       curl.setOpt(Curl.option.READDATA, requestFileDescriptor);
-      curl.on('end', () => closeReadFunction(isMultipart, requestFileDescriptor, requestBodyPath));
-      curl.on('error', () => closeReadFunction(isMultipart, requestFileDescriptor, requestBodyPath));
+      curl.on('end', () => closeBody());
+      curl.on('error', () => closeBody());
     } else if (requestBody !== undefined) {
       curl.setOpt(Curl.option.POSTFIELDS, requestBody);
     }
@@ -208,11 +217,14 @@ export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequ
 
     // Create instance and handlers, poke value options in, set up write and debug callbacks, listen for events
     const responseBodyWriteStream = fs.createWriteStream(responseBodyPath);
+    // such as a full disk: the send ends there, and says so
+    let writeError: Error | undefined;
+    responseBodyWriteStream.on('error', err => {
+      writeError = err;
+    });
     closeAll = () => {
       curl.close();
-      if (requestFileDescriptor !== undefined) {
-        closeReadFunction(isMultipart, requestFileDescriptor, requestBodyPath);
-      }
+      closeBody();
       // the part of the body that came isn't kept
       responseBodyWriteStream.once('close', () => fs.promises.rm(responseBodyPath, { force: true }).catch(() => undefined));
       responseBodyWriteStream.end();
@@ -223,6 +235,9 @@ export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequ
     // set up response writer
     let responseBodyBytes = 0;
     curl.setOpt(Curl.option.WRITEFUNCTION, buffer => {
+      if (writeError) {
+        return 0;
+      }
       responseBodyBytes += buffer.length;
       responseBodyWriteStream.write(buffer);
       return buffer.length;
@@ -271,6 +286,11 @@ export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequ
       };
       curl.close();
       await waitForStreamToFinish(responseBodyWriteStream);
+      if (writeError) {
+        await fs.promises.rm(responseBodyPath, { force: true }).catch(() => undefined);
+        resolve({ patch: { statusMessage: 'Error', error: `The response could not be saved: ${writeError.message}`, elapsedTime: patch.elapsedTime }, debugTimeline, headerResults: noHeaders() });
+        return;
+      }
 
       const headerResults = _parseHeaders(rawHeaders);
       resolve({ patch, debugTimeline, headerResults, responseBodyPath });
@@ -292,6 +312,9 @@ export const curlRequest = (options: CurlRequestOptions) => new Promise<CurlRequ
       } else if (code === CurlCode.CURLE_ABORTED_BY_CALLBACK) {
         error = 'Request aborted';
         statusMessage = 'Abort';
+      }
+      if (writeError) {
+        error = `The response could not be saved: ${writeError.message}`;
       }
       const patch = {
         statusMessage,
@@ -550,7 +573,7 @@ export function _parseHeaders(buffer: Buffer): HeaderResult[] {
 async function waitForStreamToFinish(stream: Readable | Writable) {
   return new Promise<void>(resolve => {
     // @ts-expect-error -- access of internal values that are intended to be private.  We should _not_ do this.
-    if (stream._readableState?.finished) {
+    if (stream._readableState?.finished || stream.destroyed) {
       return resolve();
     }
 

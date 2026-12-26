@@ -137,6 +137,20 @@ export async function updateDirectoryFromPath(directoryPath: string, protoDir: P
     }
   }
 
+  // Those deleted on disk go too, unless this is another folder altogether
+  const names = new Set(entries.map(({ name }) => name));
+  if (existingChildren.some(({ name }) => names.has(name))) {
+    for (const child of existingChildren.filter(({ name }) => !names.has(name))) {
+      const files = models.protoFile.isProtoFile(child) ? [child] : (await db.withDescendants(child)).filter(models.protoFile.isProtoFile);
+      const used = (await Promise.all(files.map(({ _id }) => models.grpcRequest.findByProtoFileId(_id)))).flat();
+      if (used.length) {
+        errors.push(`${child.name}: no longer in the folder, but kept, as ${used[0].name} uses it`);
+      } else {
+        await db.remove(child);
+      }
+    }
+  }
+
   return { success: true, loaded, errors };
 }
 

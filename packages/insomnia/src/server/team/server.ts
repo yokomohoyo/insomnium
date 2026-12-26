@@ -4,6 +4,8 @@
 // (such as a NAS's), or itself with a certificate (tls.ts).
 import type http from 'node:http';
 
+import { createQueue } from '../../common/one-at-a-time';
+import { writeHealthFile } from '../health-file';
 import { createListener, type TlsFiles } from '../tls';
 import { ApiError, handleApi, readJson } from './api';
 import { gitHandler, gitRoute, reposDir } from './git-http';
@@ -69,10 +71,13 @@ export function clientAddress(req: Pick<http.IncomingMessage, 'headers' | 'socke
   return forwarded.reverse().find(hop => !trusted.has(hop)) || socket;
 }
 
+type PasswordCheck<T> = { blocked: true } | { blocked: false; result: T | null };
+
 // failed sign-ins from an address: 10 in 5 minutes, then 5 minutes of 429s
 // for its passwords (a token can't be guessed, so still signs in)
 export class SignInLimiter {
   private failures = new Map<string, number[]>();
+  private inTurn = createQueue();
 
   constructor(private limit = 10, private windowMs = 5 * 60_000, private now = Date.now) {}
 
@@ -84,6 +89,21 @@ export class SignInLimiter {
 
   failed(address: string) {
     this.failures.set(address, [...(this.failures.get(address) || []), this.now()]);
+  }
+
+  // Checks a password from an address, one at a time: guesses sent all at once
+  // would each be checked before any was counted
+  check<T>(address: string, check: () => Promise<T | null>): Promise<PasswordCheck<T>> {
+    return this.inTurn(address, async () => {
+      if (this.blocked(address)) {
+        return { blocked: true };
+      }
+      const result = await check();
+      if (!result) {
+        this.failed(address);
+      }
+      return { blocked: false, result };
+    });
   }
 }
 
@@ -128,25 +148,32 @@ export function startTeamServer(config: TeamConfig) {
       }
       const tooMany = () => reply(429, { error: 'Too many failed sign-ins: wait a few minutes' }, { 'Retry-After': '300' });
       // a password from an address that's been guessing waits; a token doesn't
-      if (limiter.blocked(address) && !credentialsOf(req.headers.authorization)?.token) {
+      const credentials = credentialsOf(req.headers.authorization);
+      if (limiter.blocked(address) && !credentials?.token) {
         return tooMany();
       }
-      const signIn = await signedIn(store, req.headers.authorization);
-      if (!signIn) {
-        if (req.headers.authorization) {
+      let signIn: Awaited<ReturnType<typeof signedIn>> = null;
+      if (credentials && !credentials.token) {
+        const checked = await limiter.check(address, () => signedIn(store, req.headers.authorization));
+        if (checked.blocked) {
+          return tooMany();
+        }
+        signIn = checked.result;
+      } else {
+        signIn = await signedIn(store, req.headers.authorization);
+        if (!signIn && req.headers.authorization) {
           limiter.failed(address);
         }
+      }
+      if (!signIn) {
         // git asks for credentials when it sees this
         return reply(401, { error: 'Sign in with your user name, and a password or access token' }, { 'WWW-Authenticate': 'Basic realm="Insomnium team", charset="UTF-8"' });
       }
       if (route) {
         return git(req, res, signIn.user, route, url.searchParams);
       }
-      const signInFailed = () => {
-        limiter.failed(address);
-        return limiter.blocked(address);
-      };
-      const [status, body] = await handleApi({ store, dataDir: config.dataDir, publicUrl, byToken: signIn.token, signInFailed }, req, signIn.user, url.pathname, url.searchParams);
+      const checkPassword = (check: () => Promise<unknown>) => limiter.check(address, check);
+      const [status, body] = await handleApi({ store, dataDir: config.dataDir, publicUrl, byToken: signIn.token, checkPassword }, req, signIn.user, url.pathname, url.searchParams);
       return reply(status, body);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -222,6 +249,9 @@ export function startTeamServer(config: TeamConfig) {
 
   return new Promise<{ server: http.Server; store: TeamStore; reposDir: string }>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(config.port, config.host, () => resolve({ server, store, reposDir: reposDir(config.dataDir) }));
+    server.listen(config.port, config.host, () => {
+      writeHealthFile(config);
+      resolve({ server, store, reposDir: reposDir(config.dataDir) });
+    });
   });
 }

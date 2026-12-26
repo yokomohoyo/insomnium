@@ -17,9 +17,10 @@ import { deepLinks, linksFromArgv } from './main/deep-link-buffer';
 import './main/gcp-audience';
 import { onlyAppSenders } from './main/ipc/app-senders';
 import { registerElectronHandlers } from './main/ipc/electron';
+import { registerConnectionCleanup } from './main/close-connections';
 import { closeCallsOf, registergRPCHandlers } from './main/ipc/grpc';
 import { registerMainHandlers } from './main/ipc/main';
-import { registerCurlHandlers } from './main/network/curl';
+import { closeCurlConnectionsOf, registerCurlHandlers } from './main/network/curl';
 import { registerFolderSyncHandlers } from './main/folder-sync';
 import { registerPluginSandboxHandlers } from './main/plugin-sandbox';
 import { registerGitSshHandlers } from './main/git-ssh';
@@ -83,6 +84,7 @@ app.on('web-contents-created', (_, contents) => {
     // (next, as a call ending tells its window, which throws until this is over)
     setTimeout(() => {
       closeWebSocketConnectionsOf(id);
+      closeCurlConnectionsOf(id);
       closeCallsOf(id);
     }, 0);
   });
@@ -150,6 +152,7 @@ app.on('ready', async () => {
   registerPluginSandboxHandlers();
   registerGitSshHandlers();
   registerCurlHandlers();
+  registerConnectionCleanup();
 
   /**
  * There's no option that prevents Electron from fetching spellcheck dictionaries from Chromium's CDN and passing a non-resolving URL is the only known way to prevent it from fetching.

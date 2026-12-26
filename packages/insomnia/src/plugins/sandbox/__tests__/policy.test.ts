@@ -64,6 +64,17 @@ describe("a sandboxed request hook's changes", () => {
     expect(sent).toEqual(request());
   });
 
+  it('nor in one of several strategies, nor with a URL without its scheme or a key file', () => {
+    const oauth = { type: 'oauth2', accessTokenUrl: 'auth.example.com/token', clientId: 'a' };
+    const sent = { ...request(), authentication: [{ type: 'bearer', token: 'abc' }, oauth] };
+    const change = (authentication: unknown) => () => applyHookRequest({ ...sent }, { authentication }, 'p');
+    expect(change([{ type: 'bearer', token: 'new' }, { ...oauth, clientId: 'b' }])).not.toThrow();
+    expect(change([oauth])).not.toThrow();
+    expect(change([{ ...oauth, accessTokenUrl: 'elsewhere.example.net/token' }])).toThrow('authentication');
+    expect(change([{ type: 'gcp-id-token', credentialSource: 'sa-file', saFilePath: '/home/kim/key.json' }])).toThrow('authentication');
+    expect(() => applyHookRequest(request(), { authentication: [{ type: 'oauth2', accessTokenUrl: 'elsewhere.example.net/token' }] }, 'p')).toThrow('authentication');
+  });
+
   it("can't set the object's prototype", () => {
     const sent = request();
     const changed = JSON.parse('{"__proto__": {"polluted": true}, "method": "POST"}');

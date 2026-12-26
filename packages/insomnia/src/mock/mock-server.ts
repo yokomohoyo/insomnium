@@ -1,7 +1,9 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+import { database } from '../common/database';
 import { getRenderContext, KEEP_ON_ERROR, render } from '../common/render';
+import type { StoreStamp } from '../common/sqlite-store';
 import { restrictRenders } from '../main/restricted-renders';
 import * as models from '../models';
 import type { Request } from '../models/request';
@@ -66,8 +68,35 @@ const renderedBody = async (route: MockRoute, body: string) => {
   }
 };
 
+const routeTypes = () => new Set([models.workspace.type, models.requestGroup.type, models.request.type, models.responseExample.type]);
+
 export async function startMockServer({ workspaceIds, port = 0, host = '127.0.0.1', onRequest }: MockServerOptions): Promise<MockServer> {
   const loopback = LOOPBACK.test(host);
+  // Read again once something was written, so edits to the examples answer
+  // straight away, and not for every request: a big collection takes a while
+  let last: { stamp: StoreStamp; routes: Promise<MockRoute[]> } | undefined;
+  const readRoutes = async () => {
+    const routes: MockRoute[] = [];
+    for (const workspaceId of workspaceIds) {
+      const workspace = await models.workspace.getById(workspaceId);
+      routes.push(...(workspace ? await loadMockRoutes(workspace) : []));
+    }
+    return routes;
+  };
+  const currentRoutes = async () => {
+    const { stamp, changes } = await database.changesSince(last?.stamp ?? null);
+    if (last && changes && !changes.some(({ type }) => !type || routeTypes().has(type))) {
+      last = { ...last, stamp };
+    } else {
+      const routes = readRoutes();
+      last = { stamp, routes };
+      // (one that failed isn't kept)
+      routes.catch(() => {
+        last = undefined;
+      });
+    }
+    return last.routes;
+  };
   const server = http.createServer(async (req, res) => {
     const method = (req.method || 'GET').toUpperCase();
     const path = (req.url || '/').split('?')[0];
@@ -84,13 +113,9 @@ export async function startMockServer({ workspaceIds, port = 0, host = '127.0.0.
       return;
     }
     try {
-      // read each time, so edits to the examples answer straight away
-      const routes: MockRoute[] = [];
-      for (const workspaceId of workspaceIds) {
-        const workspace = await models.workspace.getById(workspaceId);
-        routes.push(...(workspace ? await loadMockRoutes(workspace) : []));
-      }
-      const route = matchRoute(routes, method, path);
+      const routes = await currentRoutes();
+      // (a HEAD is answered as the GET would be, without its body)
+      const route = matchRoute(routes, method, path) ?? (method === 'HEAD' ? matchRoute(routes, 'GET', path) : undefined);
       const example = route && chooseExample(route.examples, req.headers);
       if (!route || !example) {
         const note = route ? 'no example matches the x-mock-response headers' : 'no request with an example matches';

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import { globalBeforeEach } from '../../__jest__/before-each';
 import * as models from '../../models';
 import type { SecurityRunItem, SecurityRunSummary } from '../../network/security-run';
-import { ALLOW_FLAG, failsRun, findOtherEnvironment, formatBaseline, formatInventory, formatItem, formatSecuritySummary, parseSecurityConfig, SECURITY_USAGE, untested } from '../security';
+import { ALLOW_FLAG, failsRun, findOtherEnvironments, formatBaseline, formatInventory, formatItem, formatSecuritySummary, parseSecurityConfig, SECURITY_USAGE, untested } from '../security';
 
 const HOSTS = { INSOMNIUM_ALLOWED_HOSTS: 'api.example.com, staging.example.com' };
 const ARGS = ['--collection', 'a.yaml', ALLOW_FLAG];
@@ -189,7 +189,7 @@ describe('the console output', () => {
   });
 });
 
-describe('findOtherEnvironment()', () => {
+describe('findOtherEnvironments()', () => {
   beforeEach(async () => {
     await globalBeforeEach();
     await models.project.all();
@@ -201,8 +201,20 @@ describe('findOtherEnvironment()', () => {
     const ben = await models.environment.create({ parentId: base._id, name: 'Ben' });
     await models.environment.create({ parentId: base._id, name: 'staging' });
 
-    expect(await findOtherEnvironment([workspace], 'Ben')).toBe(ben._id);
-    await expect(findOtherEnvironment([workspace], 'Carl')).rejects.toThrow("No environment named 'Carl' for --as. The collections have: Ben, staging");
-    await expect(findOtherEnvironment([workspace], 'Carl', '--as-lower')).rejects.toThrow("No environment named 'Carl' for --as-lower.");
+    expect((await findOtherEnvironments([workspace], 'Ben')).get(workspace._id)).toBe(ben._id);
+    await expect(findOtherEnvironments([workspace], 'Carl')).rejects.toThrow("No environment named 'Carl' for --as. The collections have: Ben, staging");
+    await expect(findOtherEnvironments([workspace], 'Carl', '--as-lower')).rejects.toThrow("No environment named 'Carl' for --as-lower.");
+  });
+
+  it("gives each collection its own, and leaves out one that hasn't it", async () => {
+    const [shop, pets, bare] = await Promise.all(['Shop', 'Pets', 'Bare'].map(name => models.workspace.create({ name })));
+    const ids: string[] = [];
+    for (const workspace of [shop, pets]) {
+      const base = await models.environment.getOrCreateForParentId(workspace._id);
+      ids.push((await models.environment.create({ parentId: base._id, name: 'Ben' }))._id);
+    }
+    await models.environment.getOrCreateForParentId(bare._id);
+
+    expect([...await findOtherEnvironments([shop, pets, bare], 'Ben')]).toEqual([[shop._id, ids[0]], [pets._id, ids[1]]]);
   });
 });

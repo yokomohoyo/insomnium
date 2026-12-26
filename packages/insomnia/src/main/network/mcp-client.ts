@@ -56,11 +56,13 @@ type Sdk = Awaited<ReturnType<typeof loadSdk>>;
 const allPages = async <T>(list: (params?: { cursor: string }) => Promise<{ items: T[]; nextCursor?: string }>) => {
   const all: T[] = [];
   const seen = new Set<string>();
+  // (a server could send a new cursor every time)
+  const MAX_PAGES = 1000;
   let cursor: string | undefined;
   do {
     const { items, nextCursor } = await list(cursor ? { cursor } : undefined);
     all.push(...items);
-    cursor = nextCursor && !seen.has(nextCursor) ? nextCursor : undefined;
+    cursor = nextCursor && !seen.has(nextCursor) && seen.size < MAX_PAGES ? nextCursor : undefined;
     if (cursor) {
       seen.add(cursor);
     }

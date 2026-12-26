@@ -14,6 +14,15 @@ if [ -z "$release" ]; then
 fi
 assets=$(jq -c '[.assets[] | {id, name, digest}]' <<<"$release")
 
+# how many attestations a digest has: 0 when GitHub has none (a 404, whose body
+# gh prints to stdout) or can't say
+attestations() {
+  local count
+  count=$(gh api "repos/$repo/attestations/$1" --jq '.attestations | length' 2>/dev/null) || count=0
+  [[ "$count" =~ ^[0-9]+$ ]] || count=0
+  echo "$count"
+}
+
 fail=0
 listed=()
 for os in macos ubuntu ubuntu-arm64 windows windows-arm64; do
@@ -33,7 +42,7 @@ for os in macos ubuntu ubuntu-arm64 windows windows-arm64; do
     elif [ "$digest" != "sha256:$sum" ]; then
       echo "::error::$name is $digest on the release, $sums says $sum"
       fail=1
-    elif [ "$(gh api "repos/$repo/attestations/$digest" --jq '.attestations | length' 2>/dev/null || echo 0)" = 0 ]; then
+    elif [ "$(attestations "$digest")" = 0 ]; then
       echo "::error::$name has no build provenance attestation"
       fail=1
     else

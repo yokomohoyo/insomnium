@@ -253,6 +253,13 @@ describe('the team server', () => {
       expect((await signedIn(store, basic('kim', 'kims long password')))?.user.name).toBe('kim');
     });
 
+    it('checks no more guesses than that when they come all at once', async () => {
+      const sent = [...Array.from({ length: 30 }, (_, n) => `guess ${n}`), 'lees long password'].map(guess => api('GET', '/me', basic('lee', guess)));
+      const statuses = (await Promise.all(sent)).map(({ status }) => status);
+      expect(statuses.filter(status => status === 401)).toHaveLength(10);
+      expect(statuses.filter(status => status === 429)).toHaveLength(21);
+    });
+
     it("blocks an address's passwords after failed sign-ins, not its tokens", async () => {
       const token = store.addToken('lee', 'laptop');
       for (let n = 0; n < 10; n++) {
