@@ -42,8 +42,8 @@ const RESERVED_ON_WINDOWS = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-
 // file would have another name than the one it was given, and look deleted)
 const HALF_A_PAIR = /[\ud800-\udfff]/gu;
 
-const fileName = (name: string | undefined) => {
-  const cleaned = (name || '').replace(HALF_A_PAIR, '-').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^[\s.]+/, '')
+const fileName = (name: unknown) => {
+  const cleaned = String(name || '').replace(HALF_A_PAIR, '-').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^[\s.]+/, '')
     .slice(0, 80).replace(HALF_A_PAIR, '').replace(/[\s.]+$/, '');
   if (RESERVED_ON_WINDOWS.test(cleaned)) {
     return `${cleaned}_`;
@@ -158,8 +158,9 @@ const dirOf = (path: string) => path.includes('/') ? path.slice(0, path.lastInde
 // A file is the collection's only when it says its type (as the app writes
 // it), so other YAML in the folder is left alone. One without an _id is a new
 // document (newId gives it one); one that isn't YAML is listed in problems.
-// resolveId can give a file's _id another (a copy's own): children then take that one as their parent
-export function folderDocs(files: Map<string, string>, newId: (type: string) => string, resolveId?: (id: string, type: string, path: string) => string | undefined): FolderDocs {
+// resolveId can give a file's _id another (a copy's own): children then take that one as their parent.
+// A collection has one base environment, the one in _base.yaml: baseId is its _id, whatever the file says.
+export function folderDocs(files: Map<string, string>, newId: (type: string) => string, resolveId?: (id: string, type: string, path: string) => string | undefined, baseId?: string): FolderDocs {
   const docs: SyncDoc[] = [];
   const problems: string[] = [];
   const docPaths: string[] = [];
@@ -202,7 +203,7 @@ export function folderDocs(files: Map<string, string>, newId: (type: string) => 
   add(workspace, COLLECTION_FILE);
 
   const baseValue = files.has(`${ENVIRONMENTS_DIR}/${BASE_ENVIRONMENT_FILE}`) ? parse(`${ENVIRONMENTS_DIR}/${BASE_ENVIRONMENT_FILE}`) : null;
-  const base = baseValue ? asDoc(baseValue, 'Environment', workspace._id, `${ENVIRONMENTS_DIR}/${BASE_ENVIRONMENT_FILE}`) : null;
+  const base = baseValue ? asDoc(baseId ? { ...baseValue, _id: baseId } : baseValue, 'Environment', workspace._id, `${ENVIRONMENTS_DIR}/${BASE_ENVIRONMENT_FILE}`) : null;
   if (base) {
     add(base, `${ENVIRONMENTS_DIR}/${BASE_ENVIRONMENT_FILE}`);
   }
@@ -249,6 +250,17 @@ export function folderDocs(files: Map<string, string>, newId: (type: string) => 
     }
   }
   return { docs, problems, paths: docPaths, failed };
+}
+
+// The _ids a file names, whether or not it's taken in (its folder's own file is
+// gone, say, or its type is misspelt)
+export function idsIn(content: string): string[] {
+  try {
+    const value = YAML.parse(content);
+    return [value, ...(Array.isArray(value?.examples) ? value.examples : [])].map(doc => doc?._id).filter(id => typeof id === 'string');
+  } catch {
+    return [];
+  }
 }
 
 // the fields a file holds for a document, to compare a file's with the app's

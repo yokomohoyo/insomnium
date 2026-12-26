@@ -136,7 +136,6 @@ describe('updateMimeType()', () => {
       {
         bad: true,
       },
-      null,
     ]);
   });
 
