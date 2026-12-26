@@ -8,7 +8,7 @@ import {
   patchAuthStrategy,
   removeAuthStrategy,
 } from '../../../models/request';
-import { compact, fail, json, notFound, redactSecrets, restoreRedacted } from './util';
+import { assertNoNewFiles, compact, fail, json, notFound, redactSecrets, restoreRedacted } from './util';
 
 export function registerAuthTools(server: McpServer) {
   server.tool(
@@ -44,6 +44,7 @@ export function registerAuthTools(server: McpServer) {
       try {
         // (a new one has nothing stored for a masked value to stand for)
         added = restoreRedacted(strategy, undefined);
+        assertNoNewFiles({ authentication: [added] });
       } catch (err) {
         return fail((err as Error).message);
       }
@@ -74,6 +75,7 @@ export function registerAuthTools(server: McpServer) {
       try {
         // (another type's secrets aren't this one's)
         restored = restoreRedacted(patch, patch.type === undefined || patch.type === existing[index].type ? existing[index] : undefined);
+        assertNoNewFiles({ authentication: [restored] }, req);
       } catch (err) {
         return fail((err as Error).message);
       }

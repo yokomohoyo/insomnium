@@ -168,4 +168,17 @@ describe('runRequestSecurityTests()', () => {
     await runRequestSecurityTests(requestId, { signal: controller.signal });
     expect(engine).toHaveBeenCalledTimes(1);
   });
+
+  it('knows the header its auth names, and leaves it out with the credentials', async () => {
+    const keyed = await models.request.create({ parentId: workspaceId, url: 'http://localhost/orders', authentication: { type: AUTH_API_KEY, key: 'X-Shop', value: 's3cret', addTo: 'header' } });
+    let answer: { authHeaders?: string[] } | undefined;
+    engine.mockImplementationOnce(async ({ send }) => {
+      answer = await send({});
+      return { checks: [], findings: [], requests: 1 };
+    });
+    await runRequestSecurityTests(keyed._id);
+    expect(answer?.authHeaders).toEqual(['x-shop']);
+    const { headers } = await sentFor(keyed._id, { url: 'http://localhost/orders', withoutCredentials: true });
+    expect(headers.join()).not.toContain('s3cret');
+  });
 });

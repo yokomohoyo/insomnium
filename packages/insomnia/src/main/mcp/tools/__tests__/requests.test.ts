@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import electron from 'electron';
 
 import { globalBeforeEach } from '../../../../__jest__/before-each';
+import { getRenderedRequestAndContext } from '../../../../common/render';
 import * as models from '../../../../models';
+import { restrictRenders } from '../../../restricted-renders';
 import { registerAuthTools } from '../auth';
 import { registerGrpcTools } from '../grpc';
 import { registerEnvironmentMutationTools } from '../mutate-environments';
@@ -33,6 +35,27 @@ describe('the request tools', () => {
   beforeEach(async () => {
     await globalBeforeEach();
     workspaceId = (await models.workspace.create({ name: 'Shop' }))._id;
+  });
+
+  it("don't let a client choose a file of this computer to send, and keep the user's", async () => {
+    const body = { mimeType: 'multipart/form-data', params: [{ name: 'photo', type: 'file', fileName: '/home/kim/pet.png' }] };
+    const { _id: requestId } = await models.request.create({ parentId: workspaceId, body } as any);
+    const update = (patch: object) => call('update_request', { requestId, patch });
+
+    expect((await update({ body: { mimeType: 'application/octet-stream', fileName: '/etc/hosts' } })).body.error).toContain('/etc/hosts');
+    expect((await update({ body: { ...body, params: [{ ...body.params[0], fileName: '/etc/hosts' }] } })).isError).toBe(true);
+    expect((await update({ authentication: { type: 'gcp-id-token', credentialSource: 'sa-file', saFilePath: '/etc/key.json' } })).isError).toBe(true);
+    expect((await call('add_auth_strategy', { requestId, strategy: { type: 'gcp-id-token', credentialSource: 'sa-file', saFilePath: '/etc/key.json' } })).isError).toBe(true);
+    expect((await models.request.getById(requestId))!.body).toEqual(body);
+
+    expect((await update({ body: { ...body, params: [...body.params, { name: 'note', value: 'hi' }] } })).isError).toBe(false);
+  });
+
+  it('send a file whose path has variables only for the user', async () => {
+    const request = await models.request.create({ parentId: workspaceId, url: 'https://example.com', body: { mimeType: 'application/octet-stream', fileName: '{{ dir }}/hosts' } });
+    await models.environment.update(await models.environment.getOrCreateForParentId(workspaceId), { data: { dir: '/etc' } });
+    expect((await getRenderedRequestAndContext({ request })).request.body.fileName).toBe('/etc/hosts');
+    await expect(restrictRenders(() => getRenderedRequestAndContext({ request }))).rejects.toThrow('variables in it');
   });
 
   it("make every type the app's New menu makes, as it makes them", async () => {

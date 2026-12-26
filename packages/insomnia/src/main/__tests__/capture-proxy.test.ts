@@ -173,4 +173,14 @@ describe('CaptureProxy', () => {
     expect(proxy.exchanges[0].error).toBe('The client closed the connection');
     await new Promise(resolve => slow.close(resolve));
   });
+
+  it('refuses a tunnel to a port there is none of, and goes on', async () => {
+    const answered = await new Promise<string>((resolve, reject) => {
+      const socket = net.connect(proxyPort, '127.0.0.1', () => socket.write('CONNECT 127.0.0.1:99999 HTTP/1.1\r\n\r\n'));
+      socket.on('data', data => resolve(data.toString()));
+      socket.on('error', reject);
+    });
+    expect(answered).toMatch(/^HTTP\/1\.1 400 /);
+    expect((await viaProxy(proxyPort, `http://127.0.0.1:${targetPort}/ok`)).status).toBe(201);
+  });
 });

@@ -26,11 +26,12 @@ import { securityHtmlReport } from '../network/security-report-html';
 import { runSecurityChecks } from '../network/security-run';
 import { parseConfig, type ServerConfig, USAGE } from './config';
 import { assertMayFuzz, failsFuzz, findFuzzRequest, formatAttempt, formatFuzzSummary, FUZZ_USAGE, type FuzzConfig, parseFuzzConfig } from './fuzz';
+import { writeHealthFile } from './health-file';
 import { formatLoadSummary, LOAD_USAGE, type LoadConfig, parseLoadConfig } from './load-test';
 import { MOCK_USAGE, type MockConfig, parseMockConfig } from './mock';
 import { formatComparison, formatResult, formatSummary } from './report';
 import { parseRunConfig, readDataFile, RUN_USAGE, type RunConfig, selectRequests } from './run';
-import { failsRun, findOtherEnvironment, formatInventory, formatItem, formatSecuritySummary, parseSecurityConfig, SECURITY_USAGE, type SecurityConfig } from './security';
+import { failsRun, findOtherEnvironments, formatInventory, formatItem, formatSecuritySummary, parseSecurityConfig, SECURITY_USAGE, type SecurityConfig } from './security';
 import { loadWorkspaces, startServer } from './server';
 import { team } from './team';
 
@@ -129,8 +130,21 @@ async function security(argv: string[]) {
     if (!requests.length) {
       throw new Error(`No HTTP requests to check${config.folder ? ` in '${config.folder}'` : ''}`);
     }
-    const otherEnvironmentId = config.otherEnvironment ? await findOtherEnvironment(workspaces, config.otherEnvironment) : null;
-    const lowerEnvironmentId = config.lowerEnvironment ? await findOtherEnvironment(workspaces, config.lowerEnvironment, '--as-lower') : null;
+    const others = config.otherEnvironment ? await findOtherEnvironments(workspaces, config.otherEnvironment) : null;
+    const lowers = config.lowerEnvironment ? await findOtherEnvironments(workspaces, config.lowerEnvironment, '--as-lower') : null;
+    // each collection's own, by the ids of its requests
+    const environmentsOf = new Map<string, { otherEnvironmentId: string | null; lowerEnvironmentId: string | null }>();
+    for (const workspace of workspaces) {
+      const ids = { otherEnvironmentId: others?.get(workspace._id) ?? null, lowerEnvironmentId: lowers?.get(workspace._id) ?? null };
+      for (const { request } of await selectRequests([workspace])) {
+        environmentsOf.set(request._id, ids);
+      }
+      for (const [environments, name] of [[others, config.otherEnvironment], [lowers, config.lowerEnvironment]] as const) {
+        if (environments && !environments.has(workspace._id)) {
+          console.error(`[security] ${workspace.name} has no environment named '${name}', so its requests aren't tried with it`);
+        }
+      }
+    }
     // the rules the collections themselves ignore, as the app's Security tab does
     const ignoredByCollection = ignoredRules(workspaces.flatMap(workspace => workspace.securityIgnoredRules || []));
     // a design document's spec, to compare its requests with (one document: specs don't add up)
@@ -149,21 +163,21 @@ async function security(argv: string[]) {
         throw new Error(`Can't use the baseline ${config.baseline}: ${(err as NodeJS.ErrnoException).code === 'ENOENT' ? 'there is no such file' : (err as Error).message}`);
       }
     }
-    prepared = { requests, otherEnvironmentId, lowerEnvironmentId, ignoredByCollection, spec, covering, matcher, name: workspaces.map(workspace => workspace.name).join(', ') };
+    prepared = { requests, environmentsOf, lower: Boolean(lowers), ignoredByCollection, spec, covering, matcher, name: workspaces.map(workspace => workspace.name).join(', ') };
   } catch (err) {
     console.error(`[security] ${(err as Error).message}`);
     return 2;
   }
 
-  const { requests, otherEnvironmentId, lowerEnvironmentId, ignoredByCollection, spec, covering, matcher, name } = prepared;
+  const { requests, environmentsOf, lower, ignoredByCollection, spec, covering, matcher, name } = prepared;
   print(`[security] ${name}: ${requests.length} ${requests.length === 1 ? 'request' : 'requests'}, sending to ${config.allowedHosts.includes('*') ? 'any host' : config.allowedHosts.join(', ')}`);
   // said, not just done: a collection's file shouldn't be able to quiet a pipeline unseen
   if (ignoredByCollection.length) {
     print(`[security] ignored by the collection: ${ignoredByCollection.join(', ')}`);
   }
   const summary = await runSecurityChecks(requests, {
-    otherEnvironmentId,
-    lowerEnvironmentId,
+    environmentsOf: requestId => environmentsOf.get(requestId) || {},
+    triesLower: lower,
     rateLimitRequests: config.rateLimitRequests,
     ignored: ignoredRules([...ignoredByCollection, ...config.ignore]),
     spec,
@@ -358,6 +372,7 @@ async function mock(argv: string[]) {
     onRequest: entry => log(`[mock] ${entry.method} ${entry.path} ${entry.status}  ${entry.exampleName ? `${entry.requestName} · ${entry.exampleName}` : entry.note || ''}`.trimEnd()),
   });
   log(`[mock] answering at ${server.url}`);
+  writeHealthFile(config);
 
   const stop = () => server.close().then(() => process.exit(0));
   process.on('SIGTERM', stop);
@@ -381,7 +396,7 @@ async function serve(argv: string[]) {
   for (const workspace of workspaces) {
     console.log(`[server] loaded ${workspace.name}`);
   }
-  console.log(`[server] MCP at http://${config.host}:${config.port}/mcp, sending to ${config.allowedHosts.join(', ')}`);
+  console.log(`[server] MCP at ${config.tls ? 'https' : 'http'}://${config.host}:${config.port}/mcp, sending to ${config.allowedHosts.join(', ')}`);
   if (config.repos.length && config.pullInterval > 0) {
     console.log(`[server] updating ${config.repos.length === 1 ? 'the repository' : `${config.repos.length} repositories`} every ${config.pullInterval} s`);
   }

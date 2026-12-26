@@ -5,7 +5,7 @@ import { version } from '../../../../package.json';
 import { CONTENT_TYPE_EVENT_STREAM, CONTENT_TYPE_GRAPHQL, CONTENT_TYPE_JSON, METHOD_GET, METHOD_POST } from '../../../common/constants';
 import * as models from '../../../models';
 import * as requestOperations from '../../../models/helpers/request-operations';
-import { compact, fail, findWorkspaceForRequest, notFound, requestTypeLabel, restoreRedacted } from './util';
+import { assertNoNewFiles, compact, fail, findWorkspaceForRequest, notFound, requestTypeLabel, restoreRedacted } from './util';
 
 // the types the app's New menu makes, made as it makes them
 const REQUEST_TYPES = ['HTTP', 'GraphQL', 'Event Stream', 'gRPC', 'WebSocket', 'MCP'] as const;
@@ -34,6 +34,7 @@ export function registerRequestMutationTools(server: McpServer) {
       }
       try {
         safePatch = restoreRedacted(safePatch, req);
+        assertNoNewFiles(safePatch, req);
       } catch (err) {
         return fail((err as Error).message);
       }

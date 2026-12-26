@@ -31,6 +31,8 @@ export interface ProbeExchange {
   body: string;
   // the request's headers as sent, by lower-case name
   sent: Map<string, string>;
+  // the names of the headers its auth sends, besides those known to carry a credential
+  authHeaders?: string[];
   // the credentials that went in its URL (urlCredentials)
   sentInUrl?: string;
   error?: string;
@@ -123,7 +125,7 @@ export const sameAnswer = (a: ProbeExchange, b: ProbeExchange) => {
 };
 
 const credentialsSent = (exchange: ProbeExchange) => [
-  ...[...exchange.sent].filter(([name]) => CREDENTIAL_HEADER.test(name)).map(([name, value]) => `${name}: ${value}`).sort(),
+  ...[...exchange.sent].filter(([name]) => CREDENTIAL_HEADER.test(name) || exchange.authHeaders?.includes(name.toLowerCase())).map(([name, value]) => `${name}: ${value}`).sort(),
   ...(exchange.sentInUrl ? [exchange.sentInUrl] : []),
 ].join('\n');
 
@@ -443,6 +445,7 @@ export async function runSecurityTests({ method, url, credentialInQuery, hasOthe
       return skipped('Set to send none.');
     }
     const began = Date.now();
+    let refused = 0;
     for (let sent = 1; sent <= burst; sent++) {
       if (signal?.aborted) {
         return skipped(`Stopped after ${sent - 1}.`);
@@ -450,6 +453,11 @@ export async function runSecurityTests({ method, url, credentialInQuery, hasOthe
       const answer = await sendOne({});
       if (answer.statusCode === 429 || limited(answer)) {
         return { outcome: 'passed', note: answer.statusCode === 429 ? `It answered 429 to request ${sent}.` : 'Its answers have rate limit headers.' };
+      }
+      // it answered at first: once may be chance, twice in a row isn't
+      refused = ok(answer.statusCode) ? 0 : refused + 1;
+      if (refused === 2) {
+        return { outcome: 'unclear', note: `${answered(answer)} That was from request ${sent - 1} on, where it had answered before: it may be a limit, though it isn't a 429 and nothing in the answer says so, or the server may have given way.` };
       }
     }
     // how fast they went says which limits this would have reached

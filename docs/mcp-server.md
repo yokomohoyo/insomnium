@@ -46,6 +46,8 @@ Each client is told to read the `insomnium://instructions` resource first: how t
 - **Import, export and code:** import anything the app imports, export as Insomnium, Postman or OpenAPI (or as Markdown or HTML docs), and turn a request into code (cURL, fetch, Python requests and the rest of **Generate Code**).
 - **gRPC protos:** list and import `.proto` files, see their services and methods, and set metadata.
 
+A client can send a request whose body is a file you chose in the app, but it can't choose or change which file of your computer a request sends. Requests it imports come in without their files, for you to choose.
+
 **Some things ask you first.** Running a design document's unit tests, a Git commit, pull or push, and an MCP request that runs a command each open a confirmation in the app, with **Cancel** the default. Deleting a collection (`delete_workspace`) needs its name repeated exactly.
 
 ## From the command line

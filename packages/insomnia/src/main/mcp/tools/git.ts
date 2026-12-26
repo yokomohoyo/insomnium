@@ -103,8 +103,10 @@ export function registerGitTools(server: McpServer, git: GitControls) {
     { workspaceId: z.string(), message: z.string().trim().min(1), paths: z.array(z.string()).optional() },
     async ({ workspaceId, message, paths }, { signal }) => withRepo(workspaceId, async opened => {
       const { changes } = await getGitChanges(opened.vcs, opened.workspace);
-      const chosen = paths ? changes.filter(change => paths.includes(change.path)) : changes;
-      if (!chosen.length) {
+      const matched = paths ? changes.filter(change => paths.includes(change.path)) : changes;
+      // the workspace's own change always goes: a repository without it can't be cloned
+      const chosen = changes.filter(change => matched.includes(change) || !change.editable);
+      if (!matched.length) {
         return json({ error: paths ? 'none of those paths have changes' : 'there is nothing to commit' }, true);
       }
       const names = (await changesOf(opened)).filter(change => chosen.some(item => item.path === change.path));

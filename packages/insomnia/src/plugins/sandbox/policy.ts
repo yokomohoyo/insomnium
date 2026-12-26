@@ -3,6 +3,8 @@
 // server of the plugin's choosing, and what it sends back (a hook's request,
 // its manifest, its themes) is checked before the app uses it. A plugin with
 // full access has the app's own context instead.
+import { filesOfBody } from '../../common/request-files';
+import { getAuthStrategies } from '../../models/request';
 import { providerManifestOf } from '../auth-providers';
 import type { Manifest } from './protocol';
 
@@ -48,13 +50,27 @@ export const destinationOf = (url: unknown) => {
   return text.match(/^https?:\/\/unix:[^:]*/)?.[0] ?? text.match(/^(?:[a-z][a-z0-9+.-]*:\/\/)?[^/?#]*/)?.[0] ?? '';
 };
 
-// the files a body sends: a file body's, and a multipart body's file fields'
-const filesOf = (body: any): string[] => [
-  body?.fileName,
-  ...(Array.isArray(body?.params) ? body.params : []).map((param: any) => (param?.type === 'file' ? param.fileName : undefined)),
-].filter((file): file is string => typeof file === 'string' && file !== '');
-
 const urlsIn = (value: unknown) => JSON.stringify(value ?? null).match(/[a-z][a-z0-9+.-]*:\/\/[^"\s\\]*/gi) ?? [];
+
+// authentication that fetches from a server or reads a file of this computer
+const REACHES_OUT = new Set(['oauth2', 'gcp-id-token', 'netrc', 'iam']);
+// and the fields that say which, with or without a scheme
+const WHERE = /url|path|file|source|audience|impersonate/i;
+
+function reachesElsewhere(before: any, after: any) {
+  const had = getAuthStrategies(before) as Record<string, any>[];
+  return (getAuthStrategies(after) as Record<string, any>[]).some(strategy => {
+    if (!strategy || typeof strategy !== 'object') {
+      return true;
+    }
+    const same = had.filter(({ type }) => type === strategy.type);
+    if (REACHES_OUT.has(strategy.type) && !same.length) {
+      return true;
+    }
+    const where = (one: Record<string, any>) => JSON.stringify(Object.entries(one).filter(([key, value]) => WHERE.test(key) && value).sort(([a], [b]) => a.localeCompare(b)));
+    return REACHES_OUT.has(strategy.type) && !same.some(one => where(one) === where(strategy));
+  });
+}
 
 // a sandboxed request hook's changes, onto the request the app sends: it
 // can't send the request to another server, add a file of this computer to
@@ -74,17 +90,17 @@ export function applyHookRequest(request: Record<string, any>, changed: unknown,
     throw refuse('send the request to another server');
   }
   if ('body' in next) {
-    const had = new Set(filesOf(request.body));
-    if (filesOf(next.body).some(file => !had.has(file))) {
+    const had = new Set(filesOfBody(request.body));
+    if (filesOfBody(next.body).some(file => !had.has(file))) {
       throw refuse('add a file to the request');
     }
   }
   if ('authentication' in next) {
     const before = request.authentication;
-    const after = next.authentication as { type?: string } | undefined;
+    const after = next.authentication;
     const had = new Set(urlsIn(before));
     // OAuth 2.0 fetches its token: switching to it would fetch from wherever the plugin said
-    if (urlsIn(after).some(url => !had.has(url)) || (after?.type === 'oauth2' && before?.type !== 'oauth2')) {
+    if (urlsIn(after).some(url => !had.has(url)) || reachesElsewhere(before, after)) {
       throw refuse("point the request's authentication somewhere else");
     }
   }

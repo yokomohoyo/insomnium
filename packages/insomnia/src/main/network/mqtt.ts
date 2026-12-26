@@ -100,6 +100,18 @@ const shortestBody = (type: number, header: number, body: Buffer) => {
   return [2, 4, 9, 11].includes(type) ? 2 : 0;
 };
 
+// How long the packet at the start is, by its header; 0 when that isn't all there
+const packetLength = (buffer: Buffer) => {
+  let length = 0;
+  for (let index = 1; index < Math.min(buffer.length, 5); index++) {
+    length += (buffer[index] & 0x7f) * 128 ** (index - 1);
+    if ((buffer[index] & 0x80) === 0) {
+      return index + 1 + length;
+    }
+  }
+  return 0;
+};
+
 // The whole packets at the start of what's been received, and what's left of
 // a packet still arriving
 export function readPackets(buffer: Buffer): { packets: MqttPacket[]; rest: Buffer } {
@@ -202,7 +214,10 @@ export function parseSubscriptions(text: string): MqttSubscription[] {
 // A connection's MQTT side: what it sends, and what the event log shows
 export class MqttSession {
   private nextPacketId = 1;
-  private pending: Buffer = Buffer.alloc(0);
+  // what's come of the next packet, and how much of it there has to be
+  private chunks: Buffer[] = [];
+  private received = 0;
+  private needed = 0;
   private ping?: NodeJS.Timeout;
 
   constructor(
@@ -225,8 +240,17 @@ export class MqttSession {
   // what came in; returns why to close, when the broker refused the connection
   // or what it sent isn't MQTT
   receive(data: Buffer): string | undefined {
-    const { packets, rest } = readPackets(Buffer.concat([this.pending, data]));
-    this.pending = rest;
+    // joined only once a whole packet is there: a large one comes in many
+    // pieces, and joining them again for each took the app seconds
+    this.chunks.push(data);
+    this.received += data.length;
+    if (this.received < this.needed) {
+      return undefined;
+    }
+    const { packets, rest } = readPackets(Buffer.concat(this.chunks));
+    this.chunks = rest.length ? [rest] : [];
+    this.received = rest.length;
+    this.needed = packetLength(rest);
     let refusal: string | undefined;
     for (const received of packets) {
       this.log(describePacket(received), 'INCOMING');

@@ -81,7 +81,9 @@ jobs:
         run: |
           printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:$TAG"
-          if [ "$PRERELEASE" != "true" ] && [[ "$TAG" != *-* ]]; then
+          # latest is the newest release: publishing an older one again leaves it
+          newest=$(GH_TOKEN=$TOKEN gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [ "$PRERELEASE" != "true" ] && [[ "$TAG" != *-* ]] && [ "$REF" = "$newest" ]; then
             docker tag "$IMAGE:$TAG" "$IMAGE:latest"
             docker push "$IMAGE:latest"
           fi

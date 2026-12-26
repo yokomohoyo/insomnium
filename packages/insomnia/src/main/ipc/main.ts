@@ -6,8 +6,10 @@ import { credentialStorageStatus } from '../../common/database';
 import type { Bounds, TornOffTab } from '../../common/open-tabs';
 import type { UpdateCheckResult } from '../../common/update-check';
 import * as models from '../../models';
+import { forgetPlugins } from '../../plugins';
 import type { NativeThemeSource } from '../../plugins/native-theme';
 import { runInSandbox, type SandboxResult } from '../../scripting/sandbox';
+import * as templating from '../../templating';
 import type { ToastNotification } from '../../ui/components/toast';
 import { type AiBridgeAPI, aiChat, aiModels, type ChatMessage } from '../ai';
 import { authorizeInSystemBrowser } from '../authorize-in-system-browser';
@@ -32,6 +34,7 @@ import type { gRPCBridgeAPI } from './grpc';
 export interface MainBridgeAPI {
   openInBrowser: (url: string) => void;
   restart: () => void;
+  reloadPlugins: () => void;
   halfSecondAfterAppStart: () => void;
   spectralRun: (options: { contents: string; rulesetPath: string; owasp?: boolean }) => Promise<ISpectralDiagnostic[]>;
   // scripting/sandbox.ts
@@ -173,6 +176,12 @@ export function registerMainHandlers() {
     const name = await installPluginFromFile(file, await pluginInstallOptions(await models.settings.getOrCreate()));
     await revokeFullAccess(name);
     return name;
+  });
+
+  // the window loads its plugins again: this process's (MCP clients' sends) too, when it next needs them
+  ipcMain.on('reloadPlugins', () => {
+    forgetPlugins();
+    templating.reload();
   });
 
   ipcMain.on('restart', () => {

@@ -54,9 +54,10 @@ jest.mock('../main/snapshots', () => ({ restorePendingSnapshot: async () => mock
 jest.mock('../main/ipc/electron', () => ({ registerElectronHandlers: () => {} }));
 const mockCloseCallsOf = jest.fn();
 const mockCloseWebSocketConnectionsOf = jest.fn();
+const mockCloseCurlConnectionsOf = jest.fn();
 jest.mock('../main/ipc/grpc', () => ({ closeCallsOf: (id: number) => mockCloseCallsOf(id), registergRPCHandlers: () => {} }));
 jest.mock('../main/ipc/main', () => ({ registerMainHandlers: () => {} }));
-jest.mock('../main/network/curl', () => ({ registerCurlHandlers: () => {} }));
+jest.mock('../main/network/curl', () => ({ closeCurlConnectionsOf: (id: number) => mockCloseCurlConnectionsOf(id), registerCurlHandlers: () => {} }));
 jest.mock('../main/network/websocket', () => ({ closeWebSocketConnectionsOf: (id: number) => mockCloseWebSocketConnectionsOf(id), registerWebSocketHandlers: () => {} }));
 jest.mock('../main/network/mcp-client', () => ({ registerMcpClientHandlers: () => {} }));
 jest.mock('../main/git-ssh', () => ({ registerGitSshHandlers: () => {} }));
@@ -278,6 +279,7 @@ describe('main.development deep links', () => {
     await new Promise(resolve => setTimeout(resolve, 5));
     expect(mockCloseCallsOf.mock.calls).toEqual([[7]]);
     expect(mockCloseWebSocketConnectionsOf.mock.calls).toEqual([[7]]);
+    expect(mockCloseCurlConnectionsOf.mock.calls).toEqual([[7]]);
   });
 
   it('drops a held link when its window is closed before it loads', async () => {

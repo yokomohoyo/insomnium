@@ -70,8 +70,8 @@ interface ApiContext {
   publicUrl: (req: http.IncomingMessage) => string;
   // whether the request signed in with an access token rather than a password
   byToken?: boolean;
-  // counts a wrong password given to the API; true when that address is now blocked
-  signInFailed?: () => boolean;
+  // checks a password given to the API, unless its address has given too many wrong ones
+  checkPassword: (check: () => Promise<unknown>) => Promise<{ blocked: true } | { blocked: false; result: unknown }>;
 }
 
 export async function handleApi(context: ApiContext, req: http.IncomingMessage, user: User, pathname: string, search: URLSearchParams): Promise<[number, unknown]> {
@@ -200,10 +200,11 @@ export async function handleApi(context: ApiContext, req: http.IncomingMessage, 
 
   if (resource === 'password' && method === 'PUT' && !id) {
     const { current, password } = await readJson(req);
-    if (typeof current !== 'string' || current.startsWith('ist_') || !await store.userOfPassword(user.name, current)) {
-      if (context.signInFailed?.()) {
-        throw new ApiError(429, 'Too many failed sign-ins: wait a few minutes');
-      }
+    const checked = await context.checkPassword(async () => typeof current === 'string' && !current.startsWith('ist_') && await store.userOfPassword(user.name, current));
+    if (checked.blocked) {
+      throw new ApiError(429, 'Too many failed sign-ins: wait a few minutes');
+    }
+    if (!checked.result) {
       throw new ApiError(403, 'The current password is wrong');
     }
     try {

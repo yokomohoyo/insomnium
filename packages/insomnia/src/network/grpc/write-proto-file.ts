@@ -94,6 +94,14 @@ const writeFileAtomic = async (fullPath: string, content: string): Promise<void>
   }
 };
 
+// Whether the file there has this content. The folder's name says when the root
+// directory was last modified, which a file changed by a pull, an import or a
+// team's sync doesn't change. (One that can't be read is left as it is)
+const isWritten = async (fullPath: string, content: string) => {
+  const current = await fs.promises.readFile(fullPath, 'utf8').catch(() => null);
+  return current === null || current === content;
+};
+
 const recursiveWriteProtoDirectory = async (
   dir: ProtoDirectory,
   descendants: BaseModel[],
@@ -107,11 +115,11 @@ const recursiveWriteProtoDirectory = async (
   fs.mkdirSync(dirPath, { recursive: true });
   // Get and write proto files
   const files = descendants.filter(isProtoFile).filter(f => f.parentId === dir._id);
-  await Promise.all(files.map(protoFile => {
+  await Promise.all(files.map(async protoFile => {
     assertSafeNameSegment(protoFile.name, 'proto file');
     const fullPath = path.join(dirPath, protoFile.name);
     assertWithinRoot(dirPath, fullPath);
-    if (!forceWrite && fs.existsSync(fullPath)) {
+    if (!forceWrite && fs.existsSync(fullPath) && await isWritten(fullPath, protoFile.protoText)) {
       return;
     }
     // Returned so callers wait for the write; loadMethods reads the tree right after.

@@ -10,7 +10,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import * as models from '../../models';
 import type { Response } from '../../models/response';
-import { type AuditInput, auditResponse, auditStoredResponse, worstSeverity } from '../response-audit';
+import { type AuditInput, auditResponse, auditStoredResponse, errorDetailsIn, worstSeverity } from '../response-audit';
 
 const SAFE_HEADERS = [
   { name: 'Content-Type', value: 'application/json' },
@@ -277,5 +277,14 @@ describe('auditStoredResponse()', () => {
 
   it('has nothing to say about a request that failed', async () => {
     expect(await auditStoredResponse(stored({ error: 'Could not resolve host', statusCode: 0, url: 'http://api.example.com' }))).toEqual([]);
+  });
+
+  it('finds a JavaScript stack trace, and looks through a body made to be slow at once', () => {
+    expect(errorDetailsIn('Error: x\n    at handler (/srv/app/server.js:10:5)')).toBe('a JavaScript stack trace');
+    expect(errorDetailsIn('{"stack":"Error\\n at /srv/app.mjs:1:2"}')).toBe('a JavaScript stack trace');
+    expect(errorDetailsIn('{"file":"/srv/app.js:10:5"}')).toBeUndefined();
+    const began = Date.now();
+    expect(errorDetailsIn('at '.repeat(60) + 'x'.repeat(256 * 1024))).toBeUndefined();
+    expect(Date.now() - began).toBeLessThan(500);
   });
 });

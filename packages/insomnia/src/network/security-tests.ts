@@ -6,14 +6,14 @@ import fs from 'node:fs';
 
 import clone from 'clone';
 
-import { getRenderedRequestAndContext, type RenderedRequest } from '../common/render';
+import { RENDER_PURPOSE_SEND, type RenderedRequest } from '../common/render';
 import { type AuditFinding, auditResponse, sentRequest } from '../common/response-audit';
 import { CREDENTIAL_HEADER, type ProbeExchange, type ProbeVariant, runSecurityTests, type SecurityTestResult, urlCredentials, withUrlCredentialsOf } from '../common/security-tests';
 import { isRequest } from '../models/request';
 import { getBoundedBodyBuffer } from '../models/response';
 import { runPreRequestScript } from '../scripting/request-scripts';
-import { getAuthHeaders, getAuthQueryParamsList } from './authentication';
-import { cancelCurlAndWriteTimeline, fetchRequestData, sendCurlAndWriteTimeline, transformUrl } from './network';
+import { authHeaderNames, getAuthHeaders, getAuthQueryParamsList } from './authentication';
+import { cancelCurlAndWriteTimeline, fetchRequestData, sendCurlAndWriteTimeline, transformUrl, tryToInterpolateRequest, tryToTransformRequestWithPlugins } from './network';
 
 // as much of each answer as is compared
 const BODY_BYTES = 256 * 1024;
@@ -53,7 +53,7 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
   const envId = environmentId === undefined ? environment._id : environmentId || '';
   // the pre-request script first, as Send runs it
   const scripted = await runPreRequestScript(request, { environmentId: envId || null });
-  const render = async (id: string) => (await getRenderedRequestAndContext({ request: scripted.request, environmentId: id, iterationData: scripted.variables })).request;
+  const render = async (id: string) => tryToTransformRequestWithPlugins(await tryToInterpolateRequest(scripted.request, id, RENDER_PURPOSE_SEND, undefined, scripted.variables));
   const base = await render(envId);
   const other = otherEnvironmentId ? await render(otherEnvironmentId) : null;
   const lower = lowerEnvironmentId ? await render(lowerEnvironmentId) : null;
@@ -97,6 +97,7 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
     ];
     const { finalUrl: sentUrl } = transformUrl(probe.url, [], [], probe.authentication, probe.settingEncodeUrl);
     checkUrl?.(sentUrl);
+    const authHeaders = authHeaderNames(identity.authentication);
     const sentInUrl = urlCredentials(sentUrl, getAuthQueryParamsList(identity.authentication).map(({ name }) => name));
     if (signal?.aborted) {
       throw new Error('Stopped');
@@ -112,7 +113,7 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
       }
       const { headers: sent } = sentRequest(timeline);
       if ('error' in response && response.error) {
-        return { statusCode: 0, headers: [], body: '', sent, sentInUrl, error: response.error };
+        return { statusCode: 0, headers: [], body: '', sent, authHeaders, sentInUrl, error: response.error };
       }
       const answer = response as { statusCode?: number; headers?: { name: string; value: string }[]; bodyPath?: string; bodyCompression?: 'zip' | null };
       const body = answer.bodyPath ? (await getBoundedBodyBuffer(answer, BODY_BYTES)).buffer.toString('utf8') : '';
@@ -126,7 +127,7 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
           timeline,
         });
       }
-      return { statusCode: answer.statusCode || 0, headers: answer.headers || [], body, sent, sentInUrl };
+      return { statusCode: answer.statusCode || 0, headers: answer.headers || [], body, sent, authHeaders, sentInUrl };
     } finally {
       await remove(response.timelinePath);
       await remove('bodyPath' in response ? response.bodyPath : undefined);

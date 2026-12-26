@@ -36,7 +36,6 @@ function mockMethodReturnType(
   type: MethodType,
   mocks?: void | object,
 ): ServiceMethodsPayload {
-  const root = service.root;
   const serviceMethods = service.methods;
 
   return Object.keys(serviceMethods).reduce((methods: ServiceMethodsPayload, method: string) => {
@@ -46,7 +45,8 @@ function mockMethodReturnType(
       ? serviceMethod.requestType
       : serviceMethod.responseType;
 
-    const messageType = root.lookupType(methodMessageType);
+    // from the service outwards: another package may have a message of the same name
+    const messageType = service.lookupType(methodMessageType);
 
     methods[method] = () => {
       let data = {};
@@ -255,12 +255,11 @@ class StackDepth {
 // Skeleton (empty/zero) request body for a gRPC method, derived from its
 // request Message. Used to seed the body editor with field structure.
 export function generateRequestTemplate(service: Service, methodName: string): object {
-  const root = service.root;
   const serviceMethod = service.methods[methodName];
   if (!serviceMethod) {
     throw new Error(`Method ${methodName} not found on service ${service.name}`);
   }
-  const messageType = root.lookupType(serviceMethod.requestType);
+  const messageType = service.lookupType(serviceMethod.requestType);
   return templateTypeFields(messageType, new StackDepth());
 }
 

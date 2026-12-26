@@ -112,9 +112,21 @@ export default class BaseExtension {
       .slice(0, runArgs.length - 1)
       .filter(a => a !== EMPTY_ARG)
       .map(arg => decodeEncoding(unmarked(arg)));
+    const appContext = pluginContexts.app.init(renderPurpose);
+    // a load test's answers: each prompt is asked once for all its sends
+    const prompts: Map<string, Promise<string>> | null = renderContext.getExtraInfo?.('prompts') || null;
+    if (prompts) {
+      const ask = appContext.app.prompt;
+      appContext.app.prompt = (title, options) => {
+        const key = JSON.stringify([renderMeta.requestId, title, options?.label]);
+        const answer = prompts.get(key) || ask(title, options);
+        prompts.set(key, answer);
+        return answer;
+      };
+    }
     // Define a helper context with utils
     const helperContext: HelperContext = {
-      ...pluginContexts.app.init(renderPurpose),
+      ...appContext,
       // @ts-expect-error -- TSCONVERSION
       ...pluginContexts.store.init(this._plugin),
       ...pluginContexts.network.init(),

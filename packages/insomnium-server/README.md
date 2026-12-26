@@ -205,7 +205,7 @@ A finding is the baseline's when it's the same rule on the same request. A reque
 
 A baseline that can't be read stops the run (exit 2).
 
-`--as` and `--as-lower` take their credentials from the collection: a sub environment whose values can come from `{% env 'NAME' %}` (allowed with `INSOMNIUM_ALLOWED_ENV`). `INSOMNIUM_VAR_<name>` sets a variable in the environment chosen with `--env` only.
+With several collections, each uses its own environment of that name; one that has none isn't tried as the other user. `--as` and `--as-lower` take their credentials from the collection: a sub environment whose values can come from `{% env 'NAME' %}` (allowed with `INSOMNIUM_ALLOWED_ENV`). `INSOMNIUM_VAR_<name>` sets a variable in the environment chosen with `--env` only.
 
 ## Fuzz a request in CI
 

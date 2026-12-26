@@ -109,9 +109,12 @@ export const matchRoute = (routes: MockRoute[], method: string, path: string) =>
 // A collection's HTTP requests that have examples
 export async function loadMockRoutes(workspace: Workspace): Promise<MockRoute[]> {
   const docs = await db.withDescendants(workspace);
-  const examples = docs.filter(isResponseExample);
+  const examples = new Map<string, ResponseExample[]>();
+  for (const example of docs.filter(isResponseExample)) {
+    examples.set(example.parentId, [...examples.get(example.parentId) || [], example]);
+  }
   return docs.filter(isRequest).map(request => ({
     request,
-    examples: examples.filter(example => example.parentId === request._id).sort((a, b) => a.metaSortKey - b.metaSortKey),
+    examples: (examples.get(request._id) || []).sort((a, b) => a.metaSortKey - b.metaSortKey),
   })).filter(route => route.examples.length);
 }

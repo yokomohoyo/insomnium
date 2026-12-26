@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-import { getRenderedRequestAndContext } from '../../../common/render';
+import { RENDER_PURPOSE_SEND } from '../../../common/render';
 import * as models from '../../../models';
 import { isRequest } from '../../../models/request';
 import * as networkUtils from '../../../network/network';
@@ -39,11 +39,10 @@ export function registerSendTool(server: McpServer) {
       } catch (err) {
         return fail((err as Error).message);
       }
-      const { request: rendered, context } = await getRenderedRequestAndContext({
-        request: scripted.request,
-        environmentId: envId || '',
-        iterationData: scripted.variables,
-      });
+      // as Send does: with the plugins' hooks and auth, DEFAULT_HEADERS too
+      const renderResult = await networkUtils.tryToInterpolateRequest(scripted.request, envId || '', RENDER_PURPOSE_SEND, undefined, scripted.variables);
+      const rendered = await networkUtils.tryToTransformRequestWithPlugins(renderResult);
+      const { context } = renderResult;
       // Validate the FINAL url (after params/segments/auth query params fold in)
       // so an LLM can't bypass the SSRF guard via a malicious segment/param.
       // Headers are validated in the network send path.

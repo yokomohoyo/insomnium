@@ -106,6 +106,15 @@ export const tryToTransformRequestWithPlugins = async (renderResult: RequestAndC
     throw new Error(`Failed to transform request with plugins: ${request._id}: ${err instanceof Error ? err.message : String(err)}`);
   }
 };
+// null for one that isn't a URL: the redirect is shown rather than followed
+const resolveUrl = (url: string, base: string) => {
+  try {
+    return new URL(url, base);
+  } catch {
+    return null;
+  }
+};
+
 export async function sendCurlAndWriteTimeline(
   renderedRequest: RenderedRequest,
   clientCertificates: ClientCertificate[],
@@ -173,7 +182,7 @@ export async function sendCurlAndWriteTimeline(
   for (let hop = 0; hopByHop && !('error' in output); hop++) {
     const last = output.headerResults[output.headerResults.length - 1];
     const location = last && [301, 302, 303, 307, 308].includes(last.code) ? last.headers.find(({ name }) => name.toLowerCase() === 'location')?.value : undefined;
-    const next = location ? new URL(location, hopOptions.finalUrl) : null;
+    const next = location ? resolveUrl(location, hopOptions.finalUrl) : null;
     if (!next || !['http:', 'https:'].includes(next.protocol) || (settings.maxRedirects > 0 ? hop >= settings.maxRedirects : hop >= 50)) {
       break;
     }
@@ -206,6 +215,8 @@ export async function sendCurlAndWriteTimeline(
         ...(sameOrigin ? {} : {
           headers: req.headers.filter(header => !originBound.includes(header) && !['authorization', 'cookie'].includes(header.name.toLowerCase())),
           authentication: [],
+          // set for the request by a plugin, not by a host
+          cookies: [],
         }),
         ...(asGet ? { method: 'GET', body: {} } : {}),
       },

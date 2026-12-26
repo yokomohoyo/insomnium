@@ -261,7 +261,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends ruby ruby-dev build-essential rpm
-          sudo gem install fpm --no-document
+          sudo gem install fpm --version 1.18.0 --no-document
           fpm --version
 
       - name: Package app (Windows / Linux)

@@ -70,10 +70,9 @@ export function render(
   const templatingContext = { ...context, [NUNJUCKS_TEMPLATE_GLOBAL_PROPERTY_NAME]: context };
   const path = config.path || null;
   const renderMode = config.renderMode || RENDER_ALL;
-  return new Promise<string | null>(async (resolve, reject) => {
+  return getNunjucks(renderMode).then(nj => new Promise<string | null>((resolve, reject) => {
     // NOTE: this is added as a breadcrumb because renderString sometimes hangs
     const id = setTimeout(() => console.log('Warning: nunjucks failed to respond within 5 seconds'), 5000);
-    const nj = await getNunjucks(renderMode);
     nj?.renderString(text, templatingContext, (err: Error | null, result: any) => {
       clearTimeout(id);
       if (err) {
@@ -103,7 +102,7 @@ export function render(
         resolve(config.keepMarks ? result : unmarked(result));
       }
     });
-  });
+  }));
 }
 
 /**
@@ -197,14 +196,19 @@ async function getNunjucks(renderMode: string): Promise<NunjucksEnvironment> {
 
   const pluginTemplateTags = await plugins.getTemplateTags();
 
-  const allExtensions = [...pluginTemplateTags, ...localTemplateTags].filter(({ templateTag }) => !disabledTags.has(templateTag.name));
+  const allExtensions = [...pluginTemplateTags, ...localTemplateTags].filter(({ templateTag }) => templateTag && !disabledTags.has(templateTag.name));
 
   for (const extension of allExtensions) {
     const { templateTag, plugin } = extension;
-    templateTag.priority = templateTag.priority || allExtensions.indexOf(extension);
-    // @ts-expect-error -- TSCONVERSION
-    const instance = new BaseExtension(templateTag, plugin);
-    nunjucksEnvironment.addExtension(instance.getTag() || '', instance);
+    try {
+      templateTag.priority = templateTag.priority || allExtensions.indexOf(extension);
+      // @ts-expect-error -- TSCONVERSION
+      const instance = new BaseExtension(templateTag, plugin);
+      nunjucksEnvironment.addExtension(instance.getTag() || '', instance);
+    } catch (err) {
+      // a plugin's broken tag doesn't stop every other from rendering
+      console.warn('[templating] Skipped a tag that could not be loaded', err);
+    }
     // Hidden helper filter to debug complicated things
     // eg. `{{ foo | urlencode | debug | upper }}`
     nunjucksEnvironment.addFilter('debug', (o: any) => o);

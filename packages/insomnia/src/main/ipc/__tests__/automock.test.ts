@@ -257,3 +257,11 @@ describe('a type that many fields have', () => {
     expect(JSON.stringify(generateRequestTemplate(s, 'M')).length).toBeLessThan(100_000);
   });
 });
+
+it("takes the service's own package's message over another's of the same name", () => {
+  const { root } = parse('syntax = "proto3"; package a; message Req { string wrong = 1; }');
+  parse('syntax = "proto3"; package b; message Req { string right = 1; } service S { rpc Go (Req) returns (Req); }', root);
+  const service = root.lookupService('b.S');
+  expect(mockRequestMethods(service)['Go']().plain).toStrictEqual({ right: 'Hello' });
+  expect(generateRequestTemplate(service, 'Go')).toStrictEqual({ right: '' });
+});

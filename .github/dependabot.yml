@@ -8,8 +8,11 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 0  # security PRs only — no routine bumps
 
+  # the workflows, and the actions of our own that they use
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "monthly"
 

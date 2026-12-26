@@ -55,6 +55,11 @@ export interface SecurityRunSummary {
 }
 
 export interface SecurityRunOptions extends Pick<SecurityTestOptions, 'environmentId' | 'otherEnvironmentId' | 'lowerEnvironmentId' | 'rateLimitRequests' | 'signal' | 'checkUrl'> {
+  // in place of otherEnvironmentId and lowerEnvironmentId, when the requests are
+  // of several collections, each with its own
+  environmentsOf?: (requestId: string) => Pick<SecurityTestOptions, 'otherEnvironmentId' | 'lowerEnvironmentId'>;
+  // whether environmentsOf has any with less privilege
+  triesLower?: boolean;
   // the rules the collection ignores (common/security-rules.ts)
   ignored?: string[];
   // the design document's spec, to compare the requests with (common/spec-inventory.ts)
@@ -123,7 +128,7 @@ export async function runSecurityChecks(requests: RunnableRequest[], { ignored =
       item.note = "An event stream never ends, so it isn't sent.";
     } else if (isSafeToRepeat(request.method)) {
       try {
-        const run = await test(request._id, { ...options, ...(marked && !restricted ? { lowerEnvironmentId: null } : {}), signal });
+        const run = await test(request._id, { ...options, ...options.environmentsOf?.(request._id), ...(marked && !restricted ? { lowerEnvironmentId: null } : {}), signal });
         item.outcome = 'tested';
         item.url = shown(run.url);
         item.checks = run.checks;
@@ -165,7 +170,7 @@ export async function runSecurityChecks(requests: RunnableRequest[], { ignored =
     findings: count(items),
     requests: items.reduce((sent, item) => sent + item.requests, 0),
     stopped: Boolean(signal?.aborted),
-    restrictedUntried: options.lowerEnvironmentId ? 0 : items.filter(item => item.restricted && item.outcome === 'tested').length,
+    restrictedUntried: options.lowerEnvironmentId || options.triesLower ? 0 : items.filter(item => item.restricted && item.outcome === 'tested').length,
     ...(inventory ? { inventory: { operations: inventory.operations, uncovered: uncovered || [] } } : {}),
   };
 }

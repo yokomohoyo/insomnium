@@ -132,8 +132,8 @@ export const notRunnable = (request: Pick<Request, 'type' | 'headers'>) => isEve
   : undefined;
 
 // Stop ends the run at once: the send in flight is cancelled and its result dropped
-class Stopped extends Error {}
-const untilStopped = <T>(promise: Promise<T>, signal: AbortSignal | undefined, onStop: () => void) => signal
+export class Stopped extends Error {}
+export const untilStopped = <T>(promise: Promise<T>, signal: AbortSignal | undefined, onStop: () => void) => signal
   ? new Promise<T>((resolve, reject) => {
     const stop = () => {
       onStop();

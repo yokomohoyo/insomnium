@@ -48,6 +48,14 @@ async function main(): Promise<void> {
   downstream.onmessage = (msg: JSONRPCMessage) => {
     void upstream.send(msg).catch(err => {
       process.stderr.write(`insomnium-mcp: upstream send failed: ${String(err)}\n`);
+      // a request gets an answer, or its client waits for one until it gives up
+      if ('method' in msg && 'id' in msg) {
+        void downstream.send({
+          jsonrpc: '2.0',
+          id: msg.id,
+          error: { code: -32603, message: `The request could not be passed on to Insomnium: ${err instanceof Error ? err.message : String(err)}` },
+        }).catch(() => { /* stdout is gone, and with it the client */ });
+      }
     });
   };
 

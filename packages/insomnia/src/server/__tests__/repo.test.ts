@@ -116,6 +116,18 @@ describe('a repository to serve', () => {
     remove(pets, cats);
   });
 
+  it('updates those after one that fails', async () => {
+    const cats = checkout(files(doc(models.workspace.type, 'wrk_2', { parentId: null, name: 'Cats', scope: 'collection' })));
+    const pets = checkout(files(workspace, base, list));
+    const { workspaces, update } = await load([cats, pets]);
+    write(pets, files({ ...workspace, name: 'More pets' }));
+    fs.rmSync(path.join(cats, '.insomnium'), { recursive: true });
+
+    await expect(update()).rejects.toThrow(`${cats} has no Insomnium workspace`);
+    expect(workspaces.map(({ name }) => name)).toEqual(['Cats', 'More pets']);
+    remove(pets, cats);
+  });
+
   it('needs a workspace, and refuses a path that is neither', async () => {
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'insomnium-empty-'));
     await expect(load([empty])).rejects.toThrow('has no Insomnium workspace');

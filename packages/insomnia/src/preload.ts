@@ -62,6 +62,7 @@ const curl: CurlBridgeAPI = {
   open: options => ipcRenderer.invoke('curl.open', options),
   close: options => ipcRenderer.send('curl.close', options),
   closeAll: () => ipcRenderer.send('curl.closeAll'),
+  closeOwn: () => ipcRenderer.send('curl.closeOwn'),
   readyState: {
     getCurrent: options => ipcRenderer.invoke('curl.readyState', options),
   },
@@ -84,6 +85,7 @@ const grpc: gRPCBridgeAPI = {
 };
 const main: Window['main'] = {
   restart: () => ipcRenderer.send('restart'),
+  reloadPlugins: () => ipcRenderer.send('reloadPlugins'),
   openInBrowser: options => ipcRenderer.send('openInBrowser', options),
   halfSecondAfterAppStart: () => ipcRenderer.send('halfSecondAfterAppStart'),
   getMcpStatus: () => ipcRenderer.invoke('getMcpStatus'),

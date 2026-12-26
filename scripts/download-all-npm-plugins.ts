@@ -50,7 +50,8 @@ const request = https.get(npmSearchUrl, response => {
       }), {}),
     };
     writeFileSync(`${directory}/package.json`, JSON.stringify(packageJson, null, 2));
-    execSync(`npm install --prefix ${directory}`);
+    // (they're only read: nothing any of them runs on install)
+    execSync(`npm install --ignore-scripts --prefix ${directory}`);
   });
 });
 
