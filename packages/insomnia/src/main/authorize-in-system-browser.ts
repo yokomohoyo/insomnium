@@ -28,6 +28,9 @@ export function loopbackRedirect(redirectUrl: string) {
   return url;
 }
 
+// sign-ins waiting for their redirect on a port of their own, and what ends each
+const waiting = new Map<string, () => Promise<void>>();
+
 export async function authorizeInSystemBrowser(
   { url, redirectUrl, timeoutMs = TIMEOUT_MS }: { url: string; redirectUrl: string; timeoutMs?: number },
   // the authorization URL is checked to be http(s) before it's opened
@@ -40,6 +43,9 @@ export async function authorizeInSystemBrowser(
     throw new Error('The authorization URL has to be http or https');
   }
 
+  // the browser's tab may have been closed: a new sign-in on the same port ends the one waiting
+  await waiting.get(redirect.port)?.();
+
   return new Promise((resolve, reject) => {
     // as typed when it has a port, so it matches what the provider has registered
     let redirectUri = redirectUrl;
@@ -48,13 +54,23 @@ export async function authorizeInSystemBrowser(
       if (!settled) {
         settled = true;
         clearTimeout(timer);
+        if (waiting.get(redirect.port) === end) {
+          waiting.delete(redirect.port);
+        }
         server.close();
         settle();
       }
     };
 
     const server = http.createServer((request, response) => {
-      const received = new URL(request.url || '/', redirectUri);
+      let received: URL;
+      try {
+        received = new URL(request.url || '/', redirectUri);
+      } catch {
+        // any program on this computer can ask for "//"
+        response.writeHead(400).end();
+        return;
+      }
       if (received.pathname !== redirect.pathname || !(received.searchParams.has('code') || received.searchParams.has('error'))) {
         response.writeHead(404).end();
         return;
@@ -63,6 +79,18 @@ export async function authorizeInSystemBrowser(
       finish(() => resolve({ redirectedTo: received.toString(), redirectUri }));
     });
     const timer = setTimeout(() => finish(() => reject(new Error('Signing in with the system browser timed out'))), timeoutMs);
+    const end = () => new Promise<void>(closed => {
+      if (settled) {
+        closed();
+        return;
+      }
+      server.once('close', () => closed());
+      finish(() => reject(new Error('Another sign-in was started')));
+      server.closeAllConnections();
+    });
+    if (redirect.port) {
+      waiting.set(redirect.port, end);
+    }
     server.on('error', error => finish(() => reject(error)));
 
     const host = redirect.hostname === '[::1]' ? '::1' : redirect.hostname;

@@ -1,5 +1,8 @@
+import { AUTH_OAUTH_2 } from '../common/constants';
 import { database as db } from '../common/database';
 import * as models from '../models/index';
+import { getAuthStrategies } from '../models/request';
+import { findToken } from '../network/o-auth-2/token-source';
 import * as pluginContexts from '../plugins/context';
 import type { PluginTemplateTag } from './extensions';
 import * as templating from './index';
@@ -137,7 +140,17 @@ export default class BaseExtension {
             getById: models.workspace.getById,
           },
           oAuth2Token: {
-            getByRequestId: models.oAuth2Token.getByParentId,
+            getByRequestId: async (requestId: string) => {
+              // the one for this environment, not the last one another got
+              const request = await models.request.getById(requestId);
+              const auth = getAuthStrategies(request?.authentication).find(({ type }) => type === AUTH_OAUTH_2);
+              if (!auth) {
+                return models.oAuth2Token.getByParentId(requestId);
+              }
+              const rendered = await Promise.all(Object.entries(auth).map(async ([key, value]) =>
+                [key, typeof value === 'string' && value.includes('{') ? await templating.render(value, { context: renderContext }) : value]));
+              return findToken(requestId, Object.fromEntries(rendered));
+            },
           },
           cookieJar: {
             getOrCreateForWorkspace: (workspace: any) => {

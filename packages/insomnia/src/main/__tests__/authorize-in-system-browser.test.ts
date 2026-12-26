@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import { describe, expect, it } from '@jest/globals';
+import http from 'http';
 import { createServer } from 'net';
 
 import { authorizeInSystemBrowser, loopbackRedirect } from '../authorize-in-system-browser';
@@ -74,5 +75,29 @@ describe('authorizeInSystemBrowser()', () => {
     expect(() => loopbackRedirect('not a url')).toThrow('loopback address');
     expect(loopbackRedirect('http://localhost:8484/cb').port).toBe('8484');
     await expect(authorizeInSystemBrowser({ url: 'file:///etc/passwd', redirectUrl: 'http://127.0.0.1/cb' }, async () => undefined)).rejects.toThrow('http or https');
+  });
+
+  it('ends the sign-in that is waiting when another starts on its port', async () => {
+    const port = await freePort();
+    const redirectUrl = `http://127.0.0.1:${port}/cb`;
+    let opened = () => {};
+    const isOpen = new Promise<void>(resolve => (opened = resolve));
+    const first = authorizeInSystemBrowser({ url: 'https://auth.example.com/authorize', redirectUrl }, async () => opened());
+    const ended = expect(first).rejects.toThrow('Another sign-in was started');
+    await isOpen;
+
+    const { redirectedTo } = await authorizeInSystemBrowser({ url: 'https://auth.example.com/authorize', redirectUrl }, browser('code=2'));
+    await ended;
+    expect(new URL(redirectedTo).searchParams.get('code')).toBe('2');
+  });
+
+  it("answers what isn't an address with an error, and waits on", async () => {
+    const { redirectedTo } = await authorizeInSystemBrowser({ url: 'https://auth.example.com/authorize', redirectUrl: 'http://127.0.0.1/cb' }, async url => {
+      const { port } = new URL(new URL(url).searchParams.get('redirect_uri')!);
+      const status = await new Promise(resolve => http.get({ host: '127.0.0.1', port, path: '//' }, response => resolve(response.resume().statusCode)));
+      expect(status).toBe(400);
+      await browser('code=ok')(url);
+    });
+    expect(redirectedTo).toContain('code=ok');
   });
 });

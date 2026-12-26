@@ -29,6 +29,8 @@ export interface BaseOAuth2Token {
   // the token endpoint and client it came from (a refresh goes only there)
   accessTokenUrl: string;
   clientId: string;
+  // those and the rest of what it was given for, hashed (o-auth-2/token-source.ts)
+  source: string;
 }
 
 export const isOAuth2Token = (model: Pick<BaseModel, 'type'>): model is OAuth2Token => (
@@ -51,6 +53,7 @@ export function init(): BaseOAuth2Token {
     errorUri: '',
     accessTokenUrl: '',
     clientId: '',
+    source: '',
   };
 }
 
@@ -74,12 +77,17 @@ export function remove(token: OAuth2Token) {
   return db.remove(token);
 }
 
+// the last one given: a request has a token for each place it asks (its environments')
 export function getByParentId(parentId: string) {
-  return db.getWhere<OAuth2Token>(type, { parentId });
+  return db.getMostRecentlyModified<OAuth2Token>(type, { parentId });
 }
 
-export async function getOrCreateByParentId(parentId: string) {
-  return db.getOrCreateChild<OAuth2Token>(type, parentId);
+export async function findByParentId(parentId: string) {
+  return (await db.find<OAuth2Token>(type, { parentId })).sort((a, b) => b.modified - a.modified);
+}
+
+export async function getOrCreateBySource(parentId: string, { source, ...patch }: Pick<OAuth2Token, 'accessTokenUrl' | 'clientId' | 'source'>) {
+  return db.getOrCreateChild<OAuth2Token>(type, parentId, patch, { source });
 }
 
 export function all() {

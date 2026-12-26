@@ -23,6 +23,7 @@ import {
 } from './constants';
 import { pollForToken, readDeviceAuthorization } from './device-code';
 import { redactTokenResponse } from './redact';
+import { findToken, saveToken, tokenSource } from './token-source';
 
 const LOCALSTORAGE_KEY_SESSION_ID = 'insomnia::current-oauth-session-id';
 
@@ -48,19 +49,30 @@ export const getOAuth2Token = async (
   authentication: AuthTypeOAuth2,
   forceRefresh = false,
 ): Promise<OAuth2Token | null> => {
-  const oAuth2Token = await getExistingAccessTokenAndRefreshIfExpired(requestId, authentication, forceRefresh);
-  if (oAuth2Token) {
-    return oAuth2Token;
+  // One at a time for each token, shared by the sends that wait for it: a
+  // refresh token often works once, and each new grant is another sign-in
+  const key = `${requestId} ${tokenSource(authentication).source}`;
+  const under = fetching.get(key);
+  if (under && (under.forced || !forceRefresh)) {
+    return under.token;
   }
-  const token = await getNewOAuth2Token(requestId, authentication);
-  // where it came from, so its refresh token goes back only there
-  return token && models.oAuth2Token.update(token, tokenSource(authentication));
+  const token = (async () => {
+    // (one that only looked for a valid token isn't the new one asked for)
+    await under?.token.catch(() => undefined);
+    return await getExistingAccessTokenAndRefreshIfExpired(requestId, authentication, forceRefresh)
+      ?? await getNewOAuth2Token(requestId, authentication);
+  })();
+  const fetch = { token, forced: forceRefresh };
+  fetching.set(key, fetch);
+  try {
+    return await token;
+  } finally {
+    if (fetching.get(key) === fetch) {
+      fetching.delete(key);
+    }
+  }
 };
-
-export const tokenSource = (authentication: Pick<AuthTypeOAuth2, 'accessTokenUrl' | 'clientId'>) => ({
-  accessTokenUrl: authentication.accessTokenUrl || '',
-  clientId: authentication.clientId || '',
-});
+const fetching = new Map<string, { token: Promise<OAuth2Token | null>; forced: boolean }>();
 
 const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAuth2): Promise<OAuth2Token | null> => {
   const validGrantType = ['implicit', 'authorization_code', 'password', 'client_credentials', GRANT_TYPE_DEVICE_CODE, GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE].includes(authentication.grantType);
@@ -92,14 +104,12 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
     const responseUrl = new URL(redirectedTo);
     if (responseUrl.searchParams.has('error')) {
       const params = Object.fromEntries(responseUrl.searchParams);
-      const old = await models.oAuth2Token.getOrCreateByParentId(requestId);
-      return models.oAuth2Token.update(old, transformNewAccessTokenToOauthModel(params));
+      return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel(params));
     }
     const hash = responseUrl.hash.slice(1);
     guard(hash, 'No hash found in response URL from OAuth2 provider');
     const data = Object.fromEntries(new URLSearchParams(hash));
-    const old = await models.oAuth2Token.getOrCreateByParentId(requestId);
-    return models.oAuth2Token.update(old, transformNewAccessTokenToOauthModel({
+    return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel({
       ...data,
       access_token: data.access_token || data.id_token,
     }));
@@ -213,8 +223,7 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
   }
   const authenticated = clientAuthenticationFor(authentication)(authentication, params, originHeaders(authentication));
   const { response, body } = await sendAccessTokenRequest(requestId, authentication, authenticated.params, authenticated.headers);
-  const old = await models.oAuth2Token.getOrCreateByParentId(requestId);
-  return models.oAuth2Token.update(old, transformNewAccessTokenToOauthModel(
+  return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel(
     oauthResponseToAccessToken(authentication.accessTokenUrl, response, body)
   ));
 };
@@ -272,8 +281,7 @@ async function getTokenWithDeviceCode(requestId: string, authentication: AuthTyp
     last = sent;
     return { status: sent.response.statusCode, body };
   });
-  const old = await models.oAuth2Token.getOrCreateByParentId(requestId);
-  return models.oAuth2Token.update(old, transformNewAccessTokenToOauthModel(
+  return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel(
     oauthResponseToAccessToken(accessTokenUrl, last.response, last.body)
   ));
 }
@@ -287,21 +295,28 @@ async function getExistingAccessTokenAndRefreshIfExpired(
   authentication: AuthTypeOAuth2,
   forceRefresh: boolean,
 ): Promise<OAuth2Token | null> {
-  const token: OAuth2Token | null = await models.oAuth2Token.getByParentId(requestId);
+  // (only one from these settings' endpoint, client, user and scope)
+  const token = await findToken(requestId, authentication);
   if (!token) {
     return null;
   }
-  const expiresAt = token.expiresAt || Infinity;
-  const isExpired = Date.now() > expiresAt;
-  if (!isExpired && !forceRefresh) {
-    return token;
+  // one without an access token is a failed fetch's, or a refresh token typed in
+  const isValid = !!token.accessToken && Date.now() <= (token.expiresAt || Infinity);
+  if (isValid && !forceRefresh) {
+    return token.source ? token : models.oAuth2Token.update(token, tokenSource(authentication));
   }
   // a refresh token goes only to the token endpoint, for the client, it came
-  // from: after either changes, a new grant
-  const source = tokenSource(authentication);
-  if (!token.refreshToken || token.accessTokenUrl !== source.accessTokenUrl || token.clientId !== source.clientId) {
+  // from: one that doesn't say (from before that was kept) isn't sent
+  const { accessTokenUrl, clientId } = tokenSource(authentication);
+  if (!token.refreshToken || token.accessTokenUrl !== accessTokenUrl || token.clientId !== clientId) {
     return null;
   }
+  // The refresh token was refused: another window or an MCP client may have used
+  // it first, and has the new token. If not, null, for a new grant.
+  const givenMeanwhile = async () => {
+    const now = await findToken(requestId, authentication);
+    return now?.accessToken && now.refreshToken !== token.refreshToken && Date.now() <= (now.expiresAt || Infinity) ? now : null;
+  };
 
   const params = [
     { name: 'grant_type', value: 'refresh_token' },
@@ -316,11 +331,8 @@ async function getExistingAccessTokenAndRefreshIfExpired(
 
   if (statusCode === 401) {
     // If the refresh token was rejected due an unauthorized request, we will
-    // return a null access_token to trigger an authentication request to fetch
-    // brand new refresh and access tokens.
-    const old = await models.oAuth2Token.getOrCreateByParentId(requestId);
-    models.oAuth2Token.update(old, transformNewAccessTokenToOauthModel({ access_token: null }));
-    return null;
+    // authenticate again, for brand new refresh and access tokens.
+    return await givenMeanwhile();
   }
   const isSuccessful = statusCode >= 200 && statusCode < 300;
   const hasBodyAndIsError = bodyBuffer && statusCode === 400;
@@ -328,13 +340,10 @@ async function getExistingAccessTokenAndRefreshIfExpired(
     if (hasBodyAndIsError) {
       const body = tryToParse(bodyBuffer.toString());
       // If the refresh token was rejected due an oauth2 invalid_grant error, we will
-      // return a null access_token to trigger an authentication request to fetch
-      // brand new refresh and access tokens.
+      // authenticate again, for brand new refresh and access tokens.
       if (body?.error === 'invalid_grant') {
         console.log(`[oauth2] Refresh token rejected due to invalid_grant error: ${body.error_description}`);
-        const old = await models.oAuth2Token.getOrCreateByParentId(requestId);
-        models.oAuth2Token.update(old, transformNewAccessTokenToOauthModel({ access_token: null }));
-        return null;
+        return await givenMeanwhile();
       }
     }
 
@@ -345,8 +354,7 @@ async function getExistingAccessTokenAndRefreshIfExpired(
   if (!data) {
     return null;
   }
-  const old = await models.oAuth2Token.getOrCreateByParentId(requestId);
-  return models.oAuth2Token.update(old, transformNewAccessTokenToOauthModel({
+  return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel({
     ...data,
     refresh_token: data.refresh_token || token.refreshToken,
   }));
