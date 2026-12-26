@@ -38,7 +38,7 @@ order: 2
 
 A new file needs a `type` (`Request`, `GrpcRequest`, `WebSocketRequest` or `McpRequest`, or `RequestGroup` in `_folder.yaml`, or `Environment` in `environments/`), and gets its `_id` when Insomnium takes it in. A file without a `type` is left alone, so other YAML in the folder, such as a CI workflow, isn't mistaken for a request. Dot folders such as `.git` are skipped.
 
-Requests, folders, environments and response examples are synced. Private environments, responses, cookies, certificates and OAuth tokens stay in the app, as with [Git Sync](git-sync.md). A design document's spec isn't written to the folder; use Git Sync for that.
+Requests, folders, environments and response examples are synced. Private environments, responses, cookies, certificates and OAuth tokens stay in the app, as with [Git Sync](git-sync.md). When a file goes, from checking out another branch say, the app keeps those of its request for 30 days, in case it comes back. A design document's spec isn't written to the folder; use Git Sync for that.
 
 ## When both sides change
 

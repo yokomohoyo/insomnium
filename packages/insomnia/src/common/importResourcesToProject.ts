@@ -4,7 +4,7 @@ import { isWorkspace, type Workspace } from '../models/workspace';
 import { guard } from '../utils/guard';
 import { database as db } from './database';
 import { importGlobalEnvironments } from './global-environments';
-import { ResourceCache } from './import';
+import { ResourceCache, withOwnIds } from './import';
 import { importResourcesToNewWorkspace, newIds } from './importResourcesToNewWorkspace';
 
 // Each workspace with what's in it. What says no workspace of its own goes with
@@ -27,8 +27,9 @@ const resourcesByWorkspace = (resources: BaseModel[]) => {
 
 export async function importResourcesToProject({ projectId = DEFAULT_PROJECT_ID, _resources }: { projectId?: string; _resources?: BaseModel[] }) {
 
-  const scanned = _resources || ResourceCache!.resources;
-  guard(scanned, 'No resources to import');
+  const found = _resources || ResourceCache!.resources;
+  guard(found, 'No resources to import');
+  const scanned = withOwnIds(found);
 
   const bufferId = await db.bufferChanges();
   // globals (Postman's) go to the project, not a new collection

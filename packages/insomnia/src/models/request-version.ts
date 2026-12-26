@@ -115,6 +115,17 @@ export function getLatestByParentId(parentId: string) {
   return db.getMostRecentlyModified<RequestVersion>(type, { parentId });
 }
 
+/** Whether the request has edits that no version has: restoring one would lose them */
+export async function hasUnsentEdits(request: BaseModel) {
+  if (!isRequest(request) && !isWebSocketRequest(request)) {
+    return false;
+  }
+  const versions = await findByParentId(request._id);
+  const now = asVersioned(request);
+  return versions.length > 0 && versions.every(({ compressedRequest }) =>
+    _diffRequests(decompressObject<Request | WebSocketRequest>(compressedRequest), now));
+}
+
 export async function restore(requestVersionId: string) {
   const requestVersion = await getById(requestVersionId);
 

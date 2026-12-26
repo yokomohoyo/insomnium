@@ -391,6 +391,42 @@ export class GitVCS {
     }
   }
 
+  // Those of these files that are as committed, found in one pass over the
+  // commit and the index: git.status reads both again for each file, which for
+  // a large workspace took seconds
+  async unmodified(filePaths: string[]) {
+    const head = await git.resolveRef({ ...this._baseOpts, ref: 'HEAD' }).catch(() => null);
+    if (!head) {
+      return new Set<string>();
+    }
+    const committed = await filesAt(this._baseOpts, head);
+    const staged = new Map<string, string>();
+    await git.walk({
+      ...this._baseOpts,
+      trees: [git.STAGE()],
+      map: async (filepath, [entry]) => {
+        if (entry && (await entry.type()) === 'blob') {
+          staged.set(filepath, await entry.oid());
+        }
+        return true;
+      },
+    });
+    const { promises: fs } = this._baseOpts.fs as git.PromiseFsClient;
+    const same = new Set<string>();
+    for (const filePath of filePaths) {
+      const file = convertToPosixSep(filePath);
+      const oid = committed.get(file)?.oid;
+      if (!oid || staged.get(file) !== oid) {
+        continue;
+      }
+      const content = await fs.readFile(path.posix.join(this._baseOpts.dir, file)).catch(() => null);
+      if (content && (await git.hashBlob({ object: Buffer.from(content) })).oid === oid) {
+        same.add(filePath);
+      }
+    }
+    return same;
+  }
+
   async status(filepath: string) {
     filepath = convertToPosixSep(filepath);
     const status = await git.status({ ...this._baseOpts, filepath });
@@ -494,7 +530,8 @@ export class GitVCS {
     const localHead = logs[0].oid;
     const remoteRefs = remoteInfo.refs || {};
     const remoteHeads = remoteRefs.heads || {};
-    const remoteHead = remoteHeads[branch];
+    // the refs come nested by their names' slashes: feature/x is under feature
+    const remoteHead = branch.split('/').reduce<any>((refs, part) => refs?.[part], remoteHeads);
 
     if (localHead === remoteHead) {
       return false;
@@ -621,14 +658,63 @@ export class GitVCS {
         return result;
       });
     } catch (err) {
+      // something deleted on one side and changed on the other, which git.merge
+      // has no way to settle
+      const deleted = err instanceof git.Errors.MergeConflictError && (err.data.deleteByUs.length || err.data.deleteByTheirs.length);
+      if (deleted || err instanceof git.Errors.MergeNotSupportedError) {
+        return this._mergeFiles(theirs, choices);
+      }
       if (err instanceof git.Errors.MergeConflictError && conflicts.length) {
         throw new GitConflictsError(conflicts);
       }
-      if (err instanceof git.Errors.MergeNotSupportedError) {
-        throw new Error("Something was deleted on one side and changed on the other, which can't be merged yet. Undo the delete or the change on one side, commit, and merge again.");
-      }
       throw err;
     }
+  }
+
+  // The merge a file at a time (trees.ts), as rebase does it: a file deleted on
+  // one side and changed on the other is a clash like any other, for choices to settle
+  async _mergeFiles(theirs: string, choices: Record<string, MergeChoice>) {
+    const branch = await this.getBranch();
+    const ours = await git.resolveRef({ ...this._baseOpts, ref: 'HEAD' });
+    const incoming = await git.resolveRef({ ...this._baseOpts, ref: branchRef(theirs) });
+    const [base] = await git.findMergeBase({ ...this._baseOpts, oids: [ours, incoming] });
+    if (!base) {
+      throw new Error(`${branch} and ${theirs} have no history in common to merge.`);
+    }
+    const files = await filesAt(this._baseOpts, ours);
+    const conflicts: DocConflict[] = [];
+    for (const [file, before, after] of await this._changedBetween(base, incoming)) {
+      const here = files.get(file);
+      if (here?.oid === after?.oid) {
+        continue;
+      }
+      let next: TreeFile | undefined = after;
+      if (here?.oid !== before?.oid) {
+        const [was, mine, yours] = await Promise.all([before, here, after].map(entry => readText(this._baseOpts, entry?.oid)));
+        // (by the file's name, or its path, as the dialog gives them back)
+        const result = mergeFile(file, was, mine, yours, choices[file] || choices[path.posix.basename(file)]);
+        if ('conflict' in result) {
+          conflicts.push(result.conflict);
+          continue;
+        }
+        next = result.merged === null ? undefined : { oid: await git.writeBlob({ ...this._baseOpts, blob: Buffer.from(result.merged) }), mode: (after || here || before)?.mode || '100644' };
+      }
+      if (next) {
+        files.set(file, next);
+      } else {
+        files.delete(file);
+      }
+    }
+    if (conflicts.length) {
+      throw new GitConflictsError(conflicts);
+    }
+    return this._removingDroppedDocs(async () => {
+      const tree = await writeFiles(this._baseOpts, files);
+      const name = theirs.replace(/^refs\/(remotes|heads)\//, '');
+      const oid = await git.commit({ ...this._baseOpts, message: `Merge branch '${name}' into ${branch}`, tree, parent: [ours, incoming] });
+      await git.checkout({ ...this._baseOpts, ref: branchRef(branch), remote: 'origin' });
+      return { oid, tree, mergeCommit: true };
+    });
   }
 
   /**

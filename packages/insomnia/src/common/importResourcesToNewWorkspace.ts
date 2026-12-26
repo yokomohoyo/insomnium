@@ -8,7 +8,7 @@ import { isUnitTest } from '../models/unit-test';
 import { isWorkspace, type Workspace } from '../models/workspace';
 import { guard } from '../utils/guard';
 import { database as db } from './database';
-import { isApiSpecImport, isSubEnvironmentResource, remapTemplateIds, ResourceCache, sortKeyer } from './import';
+import { isApiSpecImport, isSubEnvironmentResource, remapTemplateIds, ResourceCache, sortKeyer, withOwnIds } from './import';
 import { generateId } from './misc';
 import { ignoredRules } from './security-rules';
 
@@ -20,8 +20,9 @@ export const newIds = (resources: BaseModel[]) => new Map(resources.flatMap(reso
 
 export const importResourcesToNewWorkspace = async (projectId: string, _resources?: BaseModel[], workspaceToImport?: Workspace, ids?: Map<string, string>) => {
 
-  const resources = _resources || ResourceCache?.resources;
-  guard(resources, 'No resources to import');
+  const found = _resources || ResourceCache?.resources;
+  guard(found, 'No resources to import');
+  const resources = withOwnIds(found);
   const ResourceIdMap = new Map<any, any>(ids || newIds(resources));
   // in order to support import from api spec yaml
   if (ResourceCache?.type?.id && isApiSpecImport(ResourceCache.type)) {
@@ -73,13 +74,19 @@ export const importResourcesToNewWorkspace = async (projectId: string, _resource
 
   // environments an importer gave the base environment as their parent (Bruno's,
   // Postman environment files): the import's own base, or else the new workspace's
-  if (resources.some(resource => resource.parentId === '__BASE_ENVIRONMENT_ID__')) {
+  const isLost = (resource: BaseModel) => !ResourceIdMap.has(resource.parentId);
+  let baseEnvironmentId: string | undefined;
+  if (resources.some(resource => resource.parentId === '__BASE_ENVIRONMENT_ID__' || (isEnvironment(resource) && isLost(resource)))) {
     const importedBase = resourcesWithoutWorkspaceAndApiSpec.find(resource => isEnvironment(resource) && (resource.parentId === workspaceToImport?._id || resource.parentId === '__WORKSPACE_ID__'));
-    ResourceIdMap.set('__BASE_ENVIRONMENT_ID__', importedBase
+    baseEnvironmentId = importedBase
       ? ResourceIdMap.get(importedBase._id)
-      : (await models.environment.getOrCreateForParentId(newWorkspace._id))._id);
+      : (await models.environment.getOrCreateForParentId(newWorkspace._id))._id;
+    ResourceIdMap.set('__BASE_ENVIRONMENT_ID__', baseEnvironmentId);
   }
 
+  // what says no parent, or one that isn't in the import, goes in the collection
+  // itself, an environment under its base one
+  const parentOf = (resource: BaseModel) => ResourceIdMap.get(resource.parentId) || (isEnvironment(resource) && baseEnvironmentId) || newWorkspace._id;
   const sortKeyed = sortKeyer();
   for (const [index, unmapped] of resourcesWithoutWorkspaceAndApiSpec.entries()) {
     const resource = remapTemplateIds(sortKeyed(unmapped, index), ResourceIdMap);
@@ -91,14 +98,14 @@ export const importResourcesToNewWorkspace = async (projectId: string, _resource
           ...resource,
           _id: ResourceIdMap.get(resource._id),
           protoFileId: ResourceIdMap.get(resource.protoFileId),
-          parentId: ResourceIdMap.get(resource.parentId),
+          parentId: parentOf(resource),
         });
       } else if (isUnitTest(resource)) {
         await db.docCreate(model.type, {
           ...resource,
           _id: ResourceIdMap.get(resource._id),
           requestId: ResourceIdMap.get(resource.requestId),
-          parentId: ResourceIdMap.get(resource.parentId),
+          parentId: parentOf(resource),
         });
 
         // and a flow to the new requests
@@ -107,13 +114,13 @@ export const importResourcesToNewWorkspace = async (projectId: string, _resource
           ...resource,
           _id: ResourceIdMap.get(resource._id),
           graph: resource.graph && remapRequests(resource.graph, id => ResourceIdMap.get(id)),
-          parentId: ResourceIdMap.get(resource.parentId),
+          parentId: parentOf(resource),
         });
       } else {
         await db.docCreate(model.type, {
           ...resource,
           _id: ResourceIdMap.get(resource._id),
-          parentId: ResourceIdMap.get(resource.parentId),
+          parentId: parentOf(resource),
         });
       }
     }
