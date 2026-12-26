@@ -150,12 +150,12 @@ export const database = {
 
   // The one document of a type its parent has (a request's meta, a collection's
   // cookie jar), made if there's none. Asked for twice at once, there's still one.
-  getOrCreateChild: async function<T extends BaseModel>(type: string, parentId: string, patch: Patch<T> = {}) {
+  getOrCreateChild: async function<T extends BaseModel>(type: string, parentId: string, patch: Patch<T> = {}, which: Partial<T> = {}) {
     if (!store) {
       return _send<T>('getOrCreateChild', ...arguments);
     }
     return inTurn(`${type} ${parentId}`, async () =>
-      await database.getWhere<T>(type, { parentId }) ?? await database.docCreate<T>(type, { ...patch, parentId }));
+      await database.getWhere<T>(type, { ...which, parentId }) ?? await database.docCreate<T>(type, { ...patch, ...which, parentId }));
   },
 
   duplicate: async function<T extends BaseModel>(originalDoc: T, patch: Patch<T> = {}) {
@@ -548,7 +548,7 @@ export const database = {
     const flushId = await database.bufferChanges();
 
     const s = store;
-    const docs = await database.withDescendants(doc);
+    const docs = await withTokenResponses(await database.withDescendants(doc));
     // One transaction so a chunked multi-DELETE tree can't be left half-deleted.
     s.transaction(() => s.removeByIds(docs.map(d => d._id)));
 
@@ -563,10 +563,11 @@ export const database = {
     const flushId = await database.bufferChanges();
 
     const s = store;
-    const toRemove: BaseModel[] = [];
+    const found: BaseModel[] = [];
     for (const doc of await database.find<T>(type, query)) {
-      toRemove.push(...await database.withDescendants(doc));
+      found.push(...await database.withDescendants(doc));
     }
+    const toRemove = await withTokenResponses(found);
     // All matched trees in one transaction so removeWhere is atomic.
     s.transaction(() => s.removeByIds(toRemove.map(d => d._id)));
     toRemove.map(d => notifyOfChange('remove', d, false));
@@ -679,6 +680,17 @@ export const database = {
 
     return docs;
   },
+};
+
+// The answers to a request's OAuth 2 token requests are kept under an id that
+// isn't a document's (get-token.ts), so its children don't include them
+const withTokenResponses = async (docs: BaseModel[]) => {
+  const parents = docs.filter(({ type }) => type === models.request.type).map(({ _id }) => `${_id}.other`);
+  const responses: BaseModel[] = [];
+  for (let start = 0; start < parents.length; start += 500) {
+    responses.push(...await database.find(models.response.type, { parentId: { $in: parents.slice(start, start + 500) } }));
+  }
+  return [...docs, ...responses];
 };
 
 // What a window can have the main process's database do (db.fn): the

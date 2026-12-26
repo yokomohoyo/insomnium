@@ -39,7 +39,7 @@ Hover the response time to see how it was spent: the DNS lookup, connecting, the
 
 ### OAuth 2.0
 
-OAuth 2.0 auth gets a token with the authorization code (with PKCE if you like), implicit, password, client credentials, device code, JWT bearer or token exchange grant, keeps it with the request, and refreshes it when it expires.
+OAuth 2.0 auth gets a token with the authorization code (with PKCE if you like), implicit, password, client credentials, device code, JWT bearer or token exchange grant, keeps it with the request, one for each environment whose settings differ, and refreshes it when it expires.
 
 - **Device Code** (RFC 8628) is for signing in on another device, as a TV or a CLI does. Give the **Device Authorization URL** and the access token URL. Insomnium shows the code to enter and the page to enter it on (**Open the Page** opens it, with the code in when the provider allows), then asks for the token every few seconds until you've signed in. Close the dialog to stop.
 - **JWT Bearer** (RFC 7523) sends a signed JWT for the grant itself, as Google's service accounts and Salesforce's JWT flow use. Paste an **Assertion** to send as it is, or give a **Private Key** and Insomnium signs one: from the **Issuer** (the client ID when empty), about the **Subject** (the issuer when empty), for the access token URL (or the **Audience**), with the scope as a claim too.

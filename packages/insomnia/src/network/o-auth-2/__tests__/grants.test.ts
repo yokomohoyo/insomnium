@@ -251,6 +251,69 @@ describe('the newer grants', () => {
     await getOAuth2Token(requestId, { ...authentication, accessTokenUrl: 'https://other.example.com/token', clientId: 'another' });
     expect(sent[3].form).toMatchObject({ grant_type: 'refresh_token', refresh_token: 'rt-1' });
   });
+
+  describe('which token a send uses', () => {
+    const auth = (host: string, patch = {}): Parameters<typeof getOAuth2Token>[1] => ({
+      type: 'oauth2', grantType: 'client_credentials', accessTokenUrl: `https://${host}.example.com/token`, clientId: 'app', clientSecret: 's', ...patch,
+    });
+    const tokenOf = async (authentication: Parameters<typeof getOAuth2Token>[1]) => (await getOAuth2Token(requestId, authentication))?.accessToken;
+    let given = 0;
+    beforeEach(() => {
+      given = 0;
+      answer = url => ({ status: 200, body: JSON.stringify({ access_token: `${new URL(url).hostname.split('.')[0]}-${++given}`, refresh_token: `rt-${given}`, expires_in: 3600 }) });
+    });
+
+    it('is the one of its own environment, kept beside the others', async () => {
+      expect(await tokenOf(auth('staging'))).toBe('staging-1');
+      expect(await tokenOf(auth('production'))).toBe('production-2');
+      expect(await tokenOf(auth('staging'))).toBe('staging-1');
+      expect(await tokenOf(auth('staging', { scope: 'admin' }))).toBe('staging-3');
+      expect(sent).toHaveLength(3);
+    });
+
+    it("takes a token from before that was kept, only for the endpoint and client it's from", async () => {
+      await models.oAuth2Token.create({ parentId: requestId, accessToken: 'old', accessTokenUrl: 'https://staging.example.com/token', clientId: 'app' });
+      expect(await tokenOf(auth('production'))).toBe('production-1');
+      expect(await tokenOf(auth('staging'))).toBe('old');
+      expect(await tokenOf(auth('staging', { scope: 'admin' }))).toBe('staging-2');
+    });
+
+    it('asks again after a failed fetch', async () => {
+      const works = answer;
+      answer = () => ({ status: 503, body: '' });
+      expect(await tokenOf(auth('staging'))).toBeFalsy();
+      answer = works;
+      expect(await tokenOf(auth('staging'))).toBe('staging-1');
+    });
+
+    it('is fetched, and refreshed, once for sends at the same time', async () => {
+      const tokens = await Promise.all([1, 2, 3, 4].map(() => tokenOf(auth('staging'))));
+      expect(tokens).toEqual(Array(4).fill('staging-1'));
+
+      const [token] = await models.oAuth2Token.findByParentId(requestId);
+      await models.oAuth2Token.update(token, { expiresAt: Date.now() - 1 });
+      // refresh tokens that work once
+      const used = new Set<string>();
+      const works = answer;
+      answer = (url, form) => {
+        if (form.refresh_token && used.has(form.refresh_token)) {
+          return { status: 400, body: '{"error":"invalid_grant"}' };
+        }
+        used.add(form.refresh_token);
+        return works(url, form);
+      };
+      expect(await Promise.all([1, 2, 3, 4].map(() => tokenOf(auth('staging'))))).toEqual(Array(4).fill('staging-2'));
+      expect(sent.map(({ form }) => form.grant_type)).toEqual(['client_credentials', 'refresh_token']);
+    });
+
+    it('goes with its request, with the answers it came in', async () => {
+      await tokenOf(auth('staging'));
+      expect(await models.response.findByParentId(`${requestId}.other`)).toHaveLength(1);
+      await models.request.remove((await models.request.getById(requestId))!);
+      expect(await models.response.findByParentId(`${requestId}.other`)).toHaveLength(0);
+      expect(await models.oAuth2Token.findByParentId(requestId)).toHaveLength(0);
+    });
+  });
 });
 
 describe('device code polling', () => {

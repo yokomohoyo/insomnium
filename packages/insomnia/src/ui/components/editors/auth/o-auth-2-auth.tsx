@@ -1,11 +1,13 @@
-import React, { type ChangeEvent, type FC, type ReactNode, useEffect, useMemo, useState } from 'react';
+import React, { type ChangeEvent, type FC, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouteLoaderData } from 'react-router-dom';
 
+import { type ChangeBufferEvent, database } from '../../../../common/database';
 import { toKebabCase } from '../../../../common/misc';
+import { createQueue } from '../../../../common/one-at-a-time';
 import accessTokenUrls from '../../../../datasets/access-token-urls';
 import authorizationUrls from '../../../../datasets/authorization-urls';
 import * as models from '../../../../models';
-import type { OAuth2Token } from '../../../../models/o-auth-2-token';
+import { isOAuth2Token, type OAuth2Token } from '../../../../models/o-auth-2-token';
 import type { AuthTypeOAuth2, OAuth2ResponseType } from '../../../../models/request';
 import { CLIENT_ASSERTION_ALGORITHMS } from '../../../../network/o-auth-2/client-assertion';
 import {
@@ -20,9 +22,12 @@ import {
   PKCE_CHALLENGE_S256,
   TOKEN_TYPES,
 } from '../../../../network/o-auth-2/constants';
-import { getOAuth2Token, initNewOAuthSession, tokenSource  } from '../../../../network/o-auth-2/get-token';
+import { getOAuth2Token, initNewOAuthSession } from '../../../../network/o-auth-2/get-token';
+import { findToken, saveToken } from '../../../../network/o-auth-2/token-source';
 import { useNunjucks } from '../../../context/nunjucks/use-nunjucks';
+import { trackSave } from '../../../pending-edits';
 import type { RequestLoaderData } from '../../../routes/request';
+import type { WorkspaceLoaderData } from '../../../routes/workspace';
 import { Link } from '../../base/link';
 import { showModal } from '../../modals';
 import { ResponseDebugModal } from '../../modals/response-debug-modal';
@@ -446,7 +451,7 @@ const renderIdentityTokenExpiry = (token?: Pick<OAuth2Token, 'identityToken'>) =
   let decodedString = '';
 
   try {
-    decodedString = window.atob(base64Url);
+    decodedString = Buffer.from(base64Url || '', 'base64url').toString();
   } catch (error) {
     return;
   }
@@ -486,21 +491,29 @@ const renderAccessTokenExpiry = (token?: Pick<OAuth2Token, 'accessToken' | 'expi
   );
 };
 
-const OAuth2TokenInput: FC<{ token: OAuth2Token | null; label: string; property: keyof Pick<OAuth2Token, 'accessToken' | 'refreshToken' | 'identityToken'> }> = ({ token, label, property }) => {
+const savesInTurn = createQueue();
+
+const OAuth2TokenInput: FC<{ token: OAuth2Token | null; label: string; property: keyof Pick<OAuth2Token, 'accessToken' | 'refreshToken' | 'identityToken'> ; onSaved: () => void }> = ({ token, label, property, onSaved }) => {
   const { activeRequest } = useRouteLoaderData('request/:requestId') as RequestLoaderData;
   const { strategy: authentication } = useAuthStrategy();
   const { handleRender } = useNunjucks();
+  // what's being typed, until it's saved
+  const [typed, setTyped] = useState<string>();
+  const edits = useRef(0);
 
-  const onChange = async ({ currentTarget: { value } }: ChangeEvent<HTMLInputElement>) => {
-    // a refresh token typed in is for the token endpoint and client set here
-    const source = property === 'refreshToken'
-      ? await handleRender(authentication).then(rendered => tokenSource(rendered as AuthTypeOAuth2), () => ({}))
-      : {};
-    if (token) {
-      await models.oAuth2Token.update(token, { [property]: value, ...source });
-    } else {
-      await models.oAuth2Token.create({ [property]: value, ...source, parentId: activeRequest._id });
-    }
+  const onChange = ({ currentTarget: { value } }: ChangeEvent<HTMLInputElement>) => {
+    setTyped(value);
+    const edit = ++edits.current;
+    // in the order typed; for the token endpoint, client and so on set here
+    trackSave(savesInTurn(activeRequest._id, async () => {
+      const rendered = await handleRender(authentication).catch(() => authentication) as AuthTypeOAuth2;
+      await saveToken(activeRequest._id, rendered, { [property]: value });
+      onSaved();
+    }).finally(() => {
+      if (edits.current === edit) {
+        setTyped(undefined);
+      }
+    }));
   };
 
   const expiryLabel = useMemo(() => {
@@ -520,7 +533,7 @@ const OAuth2TokenInput: FC<{ token: OAuth2Token | null; label: string; property:
       <label htmlFor={id}>
         <small>{label}{expiryLabel ? <em> {expiryLabel}</em> : null}</small>
         <input
-          value={token?.[property] || ''}
+          value={typed ?? token?.[property] ?? ''}
           placeholder='n/a'
           onChange={onChange}
         />
@@ -579,14 +592,31 @@ const OAuth2Tokens: FC = () => {
   const { activeRequest: { _id: requestId } } = useRouteLoaderData('request/:requestId') as RequestLoaderData;
   const { strategy: authentication } = useAuthStrategy();
   const [token, setToken] = useState<OAuth2Token | null>(null);
-  useEffect(() => {
-    const fn = async () => {
-      const token = await models.oAuth2Token.getByParentId(requestId);
-      setToken(token);
-    };
-    fn();
-  }, [requestId]);
   const { handleRender } = useNunjucks();
+  const { activeEnvironment } = useRouteLoaderData(':workspaceId') as WorkspaceLoaderData;
+  // the one these settings and this environment use
+  const latest = useRef(0);
+  const load = useCallback(async () => {
+    const asked = ++latest.current;
+    const rendered = await handleRender(authentication).catch(() => null) as AuthTypeOAuth2 | null;
+    const token = rendered ? await findToken(requestId, rendered) : null;
+    if (asked === latest.current) {
+      setToken(token);
+    }
+    // (handleRender reads the environment as it is when it's called)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestId, authentication, activeEnvironment?._id, activeEnvironment?.modified]);
+  useEffect(() => {
+    load();
+    // a send, another window or an MCP client gets one too
+    const listener = (changes: ChangeBufferEvent[]) => {
+      if (changes.some(([, doc]) => isOAuth2Token(doc) && doc.parentId === requestId)) {
+        load();
+      }
+    };
+    database.onChange(listener);
+    return () => database.offChange(listener);
+  }, [load, requestId]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -598,9 +628,9 @@ const OAuth2Tokens: FC = () => {
         </p>
       )}
       <OAuth2Error token={token} />
-      <OAuth2TokenInput token={token} label='Refresh Token' property='refreshToken' />
-      <OAuth2TokenInput token={token} label='Identity Token' property='identityToken' />
-      <OAuth2TokenInput token={token} label='Access Token' property='accessToken' />
+      <OAuth2TokenInput token={token} label='Refresh Token' property='refreshToken' onSaved={load} />
+      <OAuth2TokenInput token={token} label='Identity Token' property='identityToken' onSaved={load} />
+      <OAuth2TokenInput token={token} label='Access Token' property='accessToken' onSaved={load} />
       <div className='pad-top text-right'>
         {token ? (
           <button

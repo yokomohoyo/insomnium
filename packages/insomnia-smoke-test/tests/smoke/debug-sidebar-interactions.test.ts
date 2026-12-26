@@ -43,7 +43,6 @@ test.describe('Debug-Sidebar', async () => {
       // Close settings modal
       await page.locator('.app').press('Escape');
       const folderLocator = page.getByLabel('Request Collection').getByRole('row', { name: 'test folder' });
-      await folderLocator.click();
       await folderLocator.getByLabel('Request Group Actions').click();
       await page.getByRole('menuitemradio', { name: 'Settings' }).click();
       await page.getByRole('tab', { name: 'Preview' }).click();
@@ -111,7 +110,6 @@ test.describe('Debug-Sidebar', async () => {
 
     test('Update a request folder via settings @ci', async ({ page }) => {
       const folderLocator = page.getByLabel('Request Collection').getByRole('row', { name: 'test folder' });
-      await folderLocator.click();
       await folderLocator.getByLabel('Request Group Actions').click();
       await page.getByRole('menuitemradio', { name: 'Settings' }).click();
       await page.getByPlaceholder('test folder').fill('test folder1');
