@@ -111,6 +111,7 @@ const parseEnvs = (baseEnv: ImportRequest, document?: OpenAPIV3.Document | null)
   );
 
   return servers
+    .filter((server, index) => servers.findIndex(({ url }) => url === server.url) === index)
     .map(server => {
       const currentServerUrl = getServerUrl(server);
       const protocol = currentServerUrl.protocol || '';
@@ -183,7 +184,7 @@ const parseEndpoints = (document?: OpenAPIV3.Document | null) => {
   const declaredTags: OpenAPIV3.TagObject[] = document.tags || [];
   const usedTags = new Set(endpointsSchemas.flatMap(({ tags }) => tags || []));
   const folders = [
-    ...declaredTags,
+    ...declaredTags.filter((tag, index) => declaredTags.findIndex(({ name }) => name === tag.name) === index),
     ...[...usedTags].filter(name => name && !declaredTags.some(tag => tag.name === name)).map(name => ({ name })),
   ].map(importFolderItem(defaultParent));
   const folderLookup = folders.reduce((accumulator, folder) => ({

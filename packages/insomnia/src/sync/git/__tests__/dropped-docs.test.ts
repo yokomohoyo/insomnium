@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import * as git from 'isomorphic-git';
 
 import { globalBeforeEach } from '../../../__jest__/before-each';
-import { database as db } from '../../../common/database';
+import { _pruneRemovedBySync, database as db } from '../../../common/database';
 import * as models from '../../../models';
 import { DEFAULT_PROJECT_ID } from '../../../models/project';
 import GitVCS, { GIT_CLONE_DIR, GIT_INSOMNIA_DIR, GIT_INTERNAL_DIR } from '../git-vcs';
@@ -78,12 +78,15 @@ describe('docs removed upstream', () => {
     jest.restoreAllMocks();
   });
 
-  it('are removed from the app by a pull, with what hangs off them', async () => {
+  it('are removed from the app by a pull, and what hangs off them once they have been gone a while', async () => {
     await pullDeleting(FOLDER, IN_FOLDER, REQUEST);
 
     expect(await db.get(models.requestGroup.type, 'fld_1')).toBeNull();
     expect(await db.get(models.request.type, 'req_1')).toBeNull();
     expect(await db.get(models.request.type, 'req_2')).toBeNull();
+    // (they may be back: another branch, a file moved)
+    expect(await db.get(models.requestMeta.type, 'reqm_2')).not.toBeNull();
+    await _pruneRemovedBySync(Date.now() + 31 * 24 * 60 * 60 * 1000);
     expect(await db.get(models.requestMeta.type, 'reqm_2')).toBeNull();
     expect(await db.get(models.request.type, 'req_3')).not.toBeNull();
     // they used to come back as added

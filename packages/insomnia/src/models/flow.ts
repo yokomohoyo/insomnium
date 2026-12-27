@@ -40,6 +40,10 @@ export function init(): BaseFlow {
 }
 
 export function migrate(doc: Flow) {
+  // (from a file, it may lack either)
+  if (!Array.isArray(doc.graph.nodes) || !Array.isArray(doc.graph.edges)) {
+    doc.graph = { ...doc.graph, nodes: Array.isArray(doc.graph.nodes) ? doc.graph.nodes : init().graph.nodes, edges: Array.isArray(doc.graph.edges) ? doc.graph.edges : [] };
+  }
   return doc;
 }
 

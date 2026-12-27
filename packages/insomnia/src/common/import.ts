@@ -21,6 +21,7 @@ import { database as db } from './database';
 import { importGlobalEnvironments } from './global-environments';
 import { importResourcesToProject } from './importResourcesToProject';
 import { generateId } from './misc';
+import { remapTemplateIds } from './remap-template-ids';
 
 interface ExportedModel extends BaseModel {
   _type: string;
@@ -37,21 +38,7 @@ export const isSubEnvironmentResource = (environment: Environment) => {
   return !environment.parentId || environment.parentId.startsWith(models.environment.prefix) || environment.parentId.startsWith('__BASE_ENVIRONMENT_ID__');
 };
 
-// A {% response %} tag names its request by id, so an import, which gives
-// every resource a new id, points the tags in its strings at the new ones, as
-// it does a flow's requests. Only quoted ids inside {% %} tags change.
-export const remapTemplateIds = <T>(value: T, ids: Map<string, string>): T => {
-  if (typeof value === 'string') {
-    return value.replace(/{%[\s\S]*?%}/g, tag => tag.replace(/(['"])([a-z]+_[\w-]+)\1/g, (quoted, quote, id) => (ids.has(id) ? `${quote}${ids.get(id)}${quote}` : quoted))) as T;
-  }
-  if (Array.isArray(value)) {
-    return value.map(item => remapTemplateIds(item, ids)) as T;
-  }
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, remapTemplateIds(item, ids)])) as T;
-  }
-  return value;
-};
+export { remapTemplateIds };
 
 // In the order they came: a sort key each for the resources a format gives
 // none (a curl list, a Postman collection, a hand-written export), as the same
@@ -77,6 +64,10 @@ export async function fetchImportContentFromURI(
 
   if (uri.match(/^https?:\/\//)) {
     const response = await fetch(uri);
+    // an error's page isn't what was asked for
+    if (!response.ok) {
+      throw new Error(`Nothing was imported: the server answered ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`);
+    }
     const content = await response.text();
 
     return content;
@@ -117,6 +108,20 @@ export interface ScanResult {
   resources?: BaseModel[];
   errors: string[];
 }
+
+// Each resource with an id of its own: a file can have one twice (or none), and
+// the database holds one document of an id. What refers to it means the first.
+export const withOwnIds = <T extends BaseModel>(resources: T[]): T[] => {
+  const seen = new Set<string>();
+  return resources.map(resource => {
+    let _id = resource._id;
+    for (let count = 2; !_id || seen.has(_id); count++) {
+      _id = `${resource._id || '__NO_ID__'}__${count}`;
+    }
+    seen.add(_id);
+    return _id === resource._id ? resource : { ...resource, _id };
+  });
+};
 
 export let ResourceCache: {
   content: string;
@@ -211,7 +216,8 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
     existingWorkspace,
     `Could not find workspace with id ${workspaceId}`
   );
-  const resources = existingWorkspace.parentId ? await importGlobalEnvironments(existingWorkspace.parentId, imported) : imported;
+  const own = withOwnIds(imported);
+  const resources = existingWorkspace.parentId ? await importGlobalEnvironments(existingWorkspace.parentId, own) : own;
   // Map new IDs
   ResourceIdMap.set(workspaceId, existingWorkspace._id);
   ResourceIdMap.set('__WORKSPACE_ID__', existingWorkspace._id);
@@ -250,12 +256,16 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
   const importedBases = resources.filter(isEnvironment).filter(environment => !isSubEnvironmentResource(environment));
   const importedData = Object.assign({}, ...importedBases.reverse().map(environment => remapTemplateIds(environment, ResourceIdMap).data));
   const added = Object.keys(importedData).filter(key => !(key in (baseEnvironment.data || {})));
+  const importedSecrets = new Set(importedBases.flatMap(({ secretKeys }) => Array.isArray(secretKeys) ? secretKeys : []));
+  const addedSecrets = added.filter(key => importedSecrets.has(key));
   if (added.length) {
     const order = baseEnvironment.dataPropertyOrder;
     await models.environment.update(baseEnvironment, {
       data: { ...importedData, ...baseEnvironment.data },
       // the editor's key order, when it keeps one, with the new keys after
       ...(order?.['&'] ? { dataPropertyOrder: { ...order, '&': [...order['&'], ...added] } } : {}),
+      // a secret variable stays one, so that the value typed for it is encrypted
+      ...(addedSecrets.length ? { secretKeys: [...(baseEnvironment.secretKeys || []), ...addedSecrets] } : {}),
     });
   }
 
@@ -270,6 +280,8 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
   }
 
   const sortKeyed = sortKeyer();
+  // what says no parent, or one that isn't in the import, goes in the collection itself
+  const parentOf = (resource: BaseModel) => ResourceIdMap.get(resource.parentId) || existingWorkspace._id;
 
   // Preserve optionalResource relationships
   for (const [index, unsorted] of optionalResources.entries()) {
@@ -282,7 +294,7 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
           ...resource,
           _id: ResourceIdMap.get(resource._id),
           protoFileId: ResourceIdMap.get(resource.protoFileId),
-          parentId: ResourceIdMap.get(resource.parentId),
+          parentId: parentOf(resource),
         });
 
         // Make sure we point unit test to the new request
@@ -291,7 +303,7 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
           ...resource,
           _id: ResourceIdMap.get(resource._id),
           requestId: ResourceIdMap.get(resource.requestId),
-          parentId: ResourceIdMap.get(resource.parentId),
+          parentId: parentOf(resource),
         });
 
         // and a flow to the new requests
@@ -300,13 +312,13 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
           ...resource,
           _id: ResourceIdMap.get(resource._id),
           graph: resource.graph && remapRequests(resource.graph, id => ResourceIdMap.get(id)),
-          parentId: ResourceIdMap.get(resource.parentId),
+          parentId: parentOf(resource),
         });
       } else {
         await db.docCreate(model.type, {
           ...resource,
           _id: ResourceIdMap.get(resource._id),
-          parentId: ResourceIdMap.get(resource.parentId),
+          parentId: parentOf(resource),
         });
       }
     }

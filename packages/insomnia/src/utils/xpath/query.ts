@@ -1,6 +1,12 @@
 import { DOMParser } from '@xmldom/xmldom';
 import xpath, { type SelectedValue } from 'xpath';
 
+// (the main process and the servers have no Node to take these from)
+const ELEMENT_NODE = 1;
+const ATTRIBUTE_NODE = 2;
+const TEXT_NODE = 3;
+const CDATA_SECTION_NODE = 4;
+
 /**
  * Query an XML blob with XPath
  */
@@ -22,22 +28,22 @@ export const queryXPath = (xml: string, query?: string) => {
   }
 
   return (selectedValues as Node[])
-    .filter(sv => sv.nodeType === Node.ATTRIBUTE_NODE
-      || sv.nodeType === Node.ELEMENT_NODE
-      || sv.nodeType === Node.TEXT_NODE
-      || sv.nodeType === Node.CDATA_SECTION_NODE)
+    .filter(sv => sv.nodeType === ATTRIBUTE_NODE
+      || sv.nodeType === ELEMENT_NODE
+      || sv.nodeType === TEXT_NODE
+      || sv.nodeType === CDATA_SECTION_NODE)
     .map(selectedValue => {
       const outer = selectedValue.toString().trim();
-      if (selectedValue.nodeType === Node.ATTRIBUTE_NODE) {
+      if (selectedValue.nodeType === ATTRIBUTE_NODE) {
         return { outer, inner: selectedValue.nodeValue };
       }
-      if (selectedValue.nodeType === Node.ELEMENT_NODE) {
+      if (selectedValue.nodeType === ELEMENT_NODE) {
         return { outer, inner: selectedValue.childNodes.toString() };
       }
-      if (selectedValue.nodeType === Node.TEXT_NODE) {
+      if (selectedValue.nodeType === TEXT_NODE) {
         return { outer, inner: selectedValue.toString().trim() };
       }
-      if (selectedValue.nodeType === Node.CDATA_SECTION_NODE) {
+      if (selectedValue.nodeType === CDATA_SECTION_NODE) {
         return { outer, inner: selectedValue.nodeValue };
       }
       return { outer, inner: null };

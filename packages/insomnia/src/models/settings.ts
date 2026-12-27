@@ -6,7 +6,7 @@ import {
 import { database as db } from '../common/database';
 import * as hotkeys from '../common/hotkeys';
 import { createQueue } from '../common/one-at-a-time';
-import { HttpVersions, type KeyboardShortcut, type PluginConfig, type Settings as BaseSettings, UpdateChannel } from '../common/settings';
+import { HttpVersions, type KeyboardShortcut, type KeyCombination, type PluginConfig, type Settings as BaseSettings, UpdateChannel } from '../common/settings';
 import type { BaseModel } from './index';
 
 export type Settings = BaseModel & BaseSettings;
@@ -139,6 +139,17 @@ export const patchPlugin = (name: string, patch: Partial<PluginConfig>) => inTur
   const pluginConfig = settings.pluginConfig || {};
   const current = Object.hasOwn(pluginConfig, name) ? pluginConfig[name] : { disabled: false };
   return update(settings, { pluginConfig: { ...pluginConfig, [name]: { ...current, ...patch } } });
+});
+
+// Changes one keyboard shortcut, in those stored now: another window may have
+// changed others since this one read them
+export const changeShortcut = (shortcut: KeyboardShortcut, change: (combinations: KeyCombination[]) => KeyCombination[]) => inTurn('hotKeyRegistry', async () => {
+  const settings = await getOrCreate();
+  // a copy: getPlatformKeyCombinations gives this platform's list itself
+  const bindings: typeof settings.hotKeyRegistry[typeof shortcut] = JSON.parse(JSON.stringify(settings.hotKeyRegistry[shortcut] ?? hotkeys.newDefaultRegistry()[shortcut]));
+  const combinations = hotkeys.getPlatformKeyCombinations(bindings);
+  combinations.splice(0, combinations.length, ...change([...combinations]));
+  return update(settings, { hotKeyRegistry: { ...settings.hotKeyRegistry, [shortcut]: bindings } });
 });
 
 export async function getOrCreate() {

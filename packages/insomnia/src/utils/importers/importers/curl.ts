@@ -103,14 +103,20 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
     const withScheme = !urlValue || /^[a-z][a-z0-9+.-]*:\/\//i.test(urlValue) ? urlValue : `http://${urlValue}`;
     // what isn't a URL yet (it has a {{ variable }}) is kept as it is
     url = urlValue;
-    const { searchParams, href, search, pathname } = new URL(withScheme);
+    // (one in the host makes it no URL)
+    new URL(withScheme);
+    // one after it is kept as it is too, where the URL would encode its braces
+    const tags: string[] = [];
+    const masked = withScheme.replace(/{{[\s\S]*?}}|{%[\s\S]*?%}/g, tag => `insomniumtag${tags.push(tag) - 1}x`);
+    const unmasked = (text: string) => text.replace(/insomniumtag(\d+)x/g, (match, index) => tags[index] ?? match);
+    const { searchParams, href, search, pathname } = new URL(masked);
     parameters = Array.from(searchParams.entries()).map(([name, value]) => ({
-      name,
-      value,
+      name: unmasked(name),
+      value: unmasked(value),
       disabled: false,
     }));
 
-    url = href.replace(search, '');
+    url = unmasked(href.replace(search, ''));
     if (pathname === '/') {
       url = url.replace(/\/$/, '');
     }
@@ -431,13 +437,49 @@ const decodeAnsiCString = (body: string): string => {
   return out;
 };
 
-// shell-quote mis-tokenizes $'...' containing escaped quotes, swallowing the
-// tokens that follow it. Decode those strings up front and hand shell-quote an
-// ordinary single-quoted string instead.
-const normalizeAnsiCQuotes = (rawData: string): string =>
-  rawData.replace(/\$'((?:[^'\\]|\\.)*)'/g, (_match, body: string) =>
-    "'" + decodeAnsiCString(body).split("'").join("'\\''") + "'",
-  );
+// The text for shell-quote, read the way a shell does, a quoted string at a time:
+// - $'...' becomes an ordinary single-quoted string: shell-quote mis-tokenizes
+//   one with escaped quotes, swallowing the tokens that follow it
+// - a new line that starts another curl command separates it from the one before
+// - -# (a progress bar) goes: shell-quote takes it for a comment
+const forShellQuote = (rawData: string): string => {
+  let out = '';
+  for (let i = 0; i < rawData.length;) {
+    const rest = (pattern: RegExp) => {
+      pattern.lastIndex = i;
+      return pattern.exec(rawData);
+    };
+    const ansiC = rest(/\$'((?:[^'\\]|\\[\s\S])*)'/y);
+    if (ansiC) {
+      out += "'" + decodeAnsiCString(ansiC[1]).split("'").join("'\\''") + "'";
+      i += ansiC[0].length;
+      continue;
+    }
+    // a whole quoted string, or an escaped character, as it is
+    const kept = rest(/'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\(?:\r\n|[\s\S])/y);
+    if (kept) {
+      out += kept[0];
+      i += kept[0].length;
+      continue;
+    }
+    const nextCommand = rest(/\r?\n\s*(?:\$\s+)?(?=curl\s)/y);
+    if (nextCommand) {
+      out += ' ; ';
+      i += nextCommand[0].length;
+      continue;
+    }
+    const progressBar = rest(/\s-#(?=\s)/y);
+    if (progressBar) {
+      i += progressBar[0].length;
+      continue;
+    }
+    out += rawData[i++];
+  }
+  return out;
+};
+
+// between one command and the next
+const SEPARATORS = new Set([';', '&&', '||', '|', '|&']);
 
 export const convert: Converter = rawData => {
   requestCount = 1;
@@ -447,8 +489,7 @@ export const convert: Converter = rawData => {
   }
 
   // Parse the whole thing into one big tokenized list
-  // (without -#, a progress bar, which shell-quote takes for a comment)
-  const parseEntries = parse(normalizeAnsiCQuotes(rawData.replace(/^(\s*curl(?:\s+-{1,2}[\w-]+)*)\s+-#(?=\s)/, '$1')));
+  const parseEntries = parse(forShellQuote(rawData));
 
   // ~~~~~~~~~~~~~~~~~~~~~~ //
   // Aggregate the commands //
@@ -459,11 +500,7 @@ export const convert: Converter = rawData => {
 
   for (const parseEntry of parseEntries) {
     if (typeof parseEntry === 'string') {
-      if (parseEntry.startsWith('$')) {
-        currentCommand.push(parseEntry.slice(1, Infinity));
-      } else {
-        currentCommand.push(parseEntry);
-      }
+      currentCommand.push(parseEntry);
       continue;
     }
 
@@ -473,8 +510,7 @@ export const convert: Converter = rawData => {
 
     const { op } = parseEntry as ControlOperator | GlobPattern;
 
-    // `;` separates commands
-    if (op === ';') {
+    if (SEPARATORS.has(op)) {
       commands.push(currentCommand);
       currentCommand = [];
       continue;

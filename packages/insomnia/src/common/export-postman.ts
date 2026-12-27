@@ -195,7 +195,10 @@ export function toPostmanCollection(resources: Resource[], name: string) {
   // a collection's variables are its base environment's
   const baseEnvironmentOf = (workspaceId: string) => resources.find(resource => resource._type === 'environment' && resource.parentId === workspaceId);
   const only = workspaces.length === 1 ? workspaces[0] : undefined;
-  const variable = only ? Object.entries(baseEnvironmentOf(only._id)?.data || {}).map(([key, value]) => ({ key, value: typeof value === 'string' ? toPostmanTemplate(value) : JSON.stringify(value) })) : [];
+  // (Postman has them for the whole file only: of several collections with one
+  // of the same name, the first's)
+  const data: Record<string, unknown> = Object.assign({}, ...[...workspaces].reverse().map(workspace => baseEnvironmentOf(workspace._id)?.data));
+  const variable = Object.entries(data).map(([key, value]) => ({ key, value: typeof value === 'string' ? toPostmanTemplate(value) : JSON.stringify(value) }));
   return {
     info: {
       name: only?.name || name,

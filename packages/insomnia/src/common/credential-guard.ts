@@ -65,6 +65,7 @@ interface Doc {
 }
 
 const isEmpty = (value: unknown) => value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0);
+const isBlank = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(isEmpty);
 export const isEnvelope = (value: unknown): value is Envelope =>
   !!value && typeof value === 'object' && ((value as Envelope).$enc === 1 || (value as Envelope).$enc === 2) && typeof (value as Envelope).k === 'string' && typeof (value as Envelope).v === 'string';
 // what a field reads as when its envelope can't be opened
@@ -294,7 +295,8 @@ export class CredentialGuard {
       const value = doc[field];
       const before = previous?.[field];
       const sessionKey = `${doc._id}\0${field}`;
-      if (isEmpty(value)) {
+      // (an environment's secrets that couldn't be opened are saved back by name, with nothing in them)
+      if (isEmpty(value) || (isEnvelope(before) && !this.canOpen(doc, field, before) && isBlank(value))) {
         this.sessionValues.delete(sessionKey);
         // an unreadable credential reads as empty; writing that back must not destroy it
         if (isEnvelope(before) && !this.canOpen(doc, field, before)) {
