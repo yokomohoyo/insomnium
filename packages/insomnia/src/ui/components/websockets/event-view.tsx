@@ -8,6 +8,7 @@ import type { CurlEvent, CurlMessageEvent } from '../../../main/network/curl';
 import type { WebSocketEvent, WebSocketMessageEvent } from '../../../main/network/websocket';
 import { hexDump, loggedBytes } from '../../../main/network/websocket-frames';
 import { requestMeta } from '../../../models';
+import { jsonPrettify } from '../../../utils/prettify/json';
 import type { RequestLoaderData } from '../../routes/request';
 import { CodeEditor } from '../codemirror/code-editor';
 import { showError } from '../modals';
@@ -75,8 +76,9 @@ export const MessageEventView: FC<Props<CurlMessageEvent | WebSocketMessageEvent
   // TODO(johnwchadwick): Should allow selecting a type instead of assuming JSON.
   let pretty = raw;
   try {
-    const parsed = JSON.parse(raw);
-    pretty = JSON.stringify(parsed, null, '\t');
+    JSON.parse(raw);
+    // (from the text: a number too big for JSON.parse stays as it came)
+    pretty = jsonPrettify(raw, '\t');
   } catch {
     // Can't parse as JSON.
   }

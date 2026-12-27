@@ -100,6 +100,14 @@ export const RealtimeResponsePane: FC<{ requestId: string }> = () => {
   return <RealtimeActiveResponsePane response={activeResponse} />;
 };
 
+const parseTimelineLines = (text: string): ResponseTimelineEntry[] => text.split('\n').filter(line => line.trim()).flatMap(line => {
+  try {
+    return [JSON.parse(line)];
+  } catch {
+    return [];
+  }
+});
+
 const RealtimeActiveResponsePane: FC<{ response: WebSocketResponse | Response }> = ({
   response,
 }) => {
@@ -151,21 +159,31 @@ const RealtimeActiveResponsePane: FC<{ response: WebSocketResponse | Response }>
     setClearEventsBefore(null);
   }, [response._id]);
 
+  // how much of the timeline's file has been read: only what's new is, as it grows
+  const read = useRef({ path: '', bytes: 0 });
   useEffect(() => {
     let isMounted = true;
     const fn = async () => {
-      const rawBuffer = await fs.promises.readFile(response.timelinePath);
-      const timelineString = rawBuffer.toString();
-      const timelineParsed = timelineString.split('\n').filter(e => e?.trim()).map(e => JSON.parse(e));
-      if (isMounted) {
-        setTimeline(timelineParsed);
+      const from = read.current.path === response.timelinePath ? read.current.bytes : 0;
+      const chunks: Buffer[] = [];
+      for await (const chunk of fs.createReadStream(response.timelinePath, { start: from })) {
+        chunks.push(chunk as Buffer);
       }
+      const added = Buffer.concat(chunks);
+      // a line half written is read with the next event
+      const end = added.lastIndexOf('\n') + 1;
+      if (!isMounted) {
+        return;
+      }
+      read.current = { path: response.timelinePath, bytes: from + end };
+      const entries = parseTimelineLines(added.subarray(0, end).toString());
+      setTimeline(shown => from ? [...shown, ...entries] : entries);
     };
-    fn();
+    fn().catch(err => console.warn('Failed to read the timeline', err));
     return () => {
       isMounted = false;
     };
-  }, [response.timelinePath, events.length]);
+  }, [response.timelinePath, allEvents.length]);
 
   // a model's streamed reply, when the stream is one
   const llmStream = useMemo(() => {
@@ -246,8 +264,10 @@ const RealtimeActiveResponsePane: FC<{ response: WebSocketResponse | Response }>
                     </EventSearchFormControl>
                     <PaddedButton
                       onClick={() => {
-                        const lastEvent = events[0];
-                        setClearEventsBefore(lastEvent.timestamp);
+                        // the newest there is, whether or not a filter shows it
+                        if (allEvents.length) {
+                          setClearEventsBefore(allEvents.reduce((newest, { timestamp }) => Math.max(newest, timestamp), 0));
+                        }
                       }}
                     >
                       <SvgIcon icon='prohibited' />

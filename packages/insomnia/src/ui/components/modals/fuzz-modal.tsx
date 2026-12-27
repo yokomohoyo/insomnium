@@ -1,5 +1,4 @@
-import fs from 'fs';
-import React, { type FC, Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import React, { type FC, Fragment, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { OverlayContainer } from 'react-aria';
 
 import { customPayloads, FUZZ_LISTS, type FuzzMode, fuzzPlanSize, type FuzzPoint } from '../../../common/fuzz';
@@ -7,6 +6,7 @@ import { t } from '../../../common/i18n';
 import { isSafeToRepeat } from '../../../common/security-tests';
 import { fuzzCsv, fuzzJson } from '../../../network/fuzz-report';
 import { FUZZ_MAX_ATTEMPTS, type FuzzAttemptResult, type FuzzRunSummary, listFuzzPoints, runFuzz } from '../../../network/fuzz-run';
+import { saveReport } from '../../save-report';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
 import { ModalFooter } from '../base/modal-footer';
@@ -21,7 +21,10 @@ interface Props {
 
 const shown = (payload: string) => payload.length > 80 ? `${payload.slice(0, 77)}… (${payload.length} characters)` : payload;
 
-const AttemptRow: FC<{ attempt: FuzzAttemptResult }> = ({ attempt }) => {
+// attempts arriving in a burst are shown together, this often
+const SHOW_ATTEMPTS_EVERY = 100;
+
+const AttemptRow: FC<{ attempt: FuzzAttemptResult }> = memo(({ attempt }) => {
   const [open, setOpen] = useState(false);
   return (
     <Fragment>
@@ -52,7 +55,8 @@ const AttemptRow: FC<{ attempt: FuzzAttemptResult }> = ({ attempt }) => {
       ) : null}
     </Fragment>
   );
-};
+});
+AttemptRow.displayName = 'AttemptRow';
 
 // Fuzzing one request (common/fuzz.ts): choose where the payloads go and which
 // ones, see how many requests that is, and send them. The request's scripts
@@ -73,6 +77,18 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, onHide, list = list
   const [onlyNotable, setOnlyNotable] = useState(false);
   const [error, setError] = useState('');
   const controller = useRef<AbortController>();
+  const unshown = useRef<FuzzAttemptResult[]>([]);
+  const showTimer = useRef<ReturnType<typeof setTimeout>>();
+  const showAttempts = () => {
+    clearTimeout(showTimer.current);
+    showTimer.current = undefined;
+    const arrived = unshown.current;
+    unshown.current = [];
+    if (arrived.length) {
+      setAttempts(sent => [...sent, ...arrived]);
+    }
+  };
+  useEffect(() => () => clearTimeout(showTimer.current), []);
 
   useEffect(() => {
     modalRef.current?.show();
@@ -117,11 +133,16 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, onHide, list = list
         mode,
         delay,
         signal: controller.current.signal,
-        onAttempt: attempt => setAttempts(sent => [...sent, attempt]),
+        onAttempt: attempt => {
+          unshown.current.push(attempt);
+          showTimer.current ??= setTimeout(showAttempts, SHOW_ATTEMPTS_EVERY);
+        },
       });
+      showAttempts();
       setSummary(done);
       setOnlyNotable(done.notable > 0);
     } catch (err) {
+      showAttempts();
       setError(err instanceof Error ? err.message : String(err));
     }
     setRunning(false);
@@ -131,15 +152,10 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, onHide, list = list
     if (!summary) {
       return;
     }
-    const { canceled, filePath } = await window.dialog.showSaveDialog({
+    await saveReport({
       title: kind === 'csv' ? 'Save CSV' : 'Save JSON',
-      buttonLabel: 'Save',
       defaultPath: `${request.name.replace(/[\\/:*?"<>|]/g, '-')}-fuzz.${kind}`,
-    });
-    if (canceled || !filePath) {
-      return;
-    }
-    await fs.promises.writeFile(filePath, kind === 'csv' ? fuzzCsv(summary) : fuzzJson(summary, request.name));
+    }, () => kind === 'csv' ? fuzzCsv(summary) : fuzzJson(summary, request.name));
   };
 
   // closing it stops the run

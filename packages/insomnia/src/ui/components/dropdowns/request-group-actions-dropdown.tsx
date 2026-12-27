@@ -247,7 +247,6 @@ export const RequestGroupActionsDropdown = ({
         id: 'Duplicate',
         name: t('Duplicate'),
         icon: 'copy',
-        hint: hotKeyRegistry.request_createHTTP,
         action: () => handleRequestGroupDuplicate(),
       },
       {

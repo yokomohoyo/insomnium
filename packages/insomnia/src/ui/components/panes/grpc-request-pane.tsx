@@ -10,11 +10,13 @@ import type { GrpcMethodInfo, GrpcMethodType } from '../../../main/ipc/grpc';
 import * as models from '../../../models';
 import type { GrpcRequestHeader } from '../../../models/grpc-request';
 import { queryAllWorkspaceUrls } from '../../../models/helpers/query-all-workspace-urls';
+import type { RenderError } from '../../../templating';
 import { tryToInterpolateRequestOrShowRenderErrorModal } from '../../../utils/try-interpolate';
 import { useOutsideChanges } from '../../hooks/use-outside-changes';
 import { useRequestSetter } from '../../hooks/use-request';
 import { useTagRefresh } from '../../hooks/use-tag-refresh';
 import { useGitVCSVersion } from '../../hooks/use-vcs-version';
+import { settleEdits } from '../../pending-edits';
 import type { GrpcRequestState } from '../../routes/debug';
 import type { GrpcRequestLoaderData } from '../../routes/request';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
@@ -39,7 +41,8 @@ import { EmptyStatePane } from './empty-state-pane';
 import { Pane, PaneBody, PaneHeader } from './pane';
 interface Props {
   grpcState: GrpcRequestState;
-  setGrpcState: (states: GrpcRequestState) => void;
+  // from the state as it is then: a message can come in while a send renders
+  setGrpcState: (change: (state: GrpcRequestState) => GrpcRequestState) => void;
   reloadRequests: (requestIds: string[]) => void;
 }
 
@@ -63,6 +66,14 @@ const StyledDropdownWrapper = styled.div({
   paddingRight: 'var(--padding-sm)',
   gap: 'var(--padding-xs)',
 });
+
+const NO_MESSAGES = {
+  requestMessages: [],
+  responseMessages: [],
+  headers: undefined,
+  status: undefined,
+  error: undefined,
+};
 
 const canClientStream = (methodType?: GrpcMethodType) => methodType === 'client' || methodType === 'bidi';
 // getters, so each read is in the app's current language
@@ -89,40 +100,45 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
   const { activeRequest } = useRouteLoaderData('request/:requestId') as GrpcRequestLoaderData;
 
   const [isProtoModalOpen, setIsProtoModalOpen] = useState(false);
-  const { requestMessages, running, method } = grpcState;
-  const [methods, setMethods] = useState<GrpcMethodInfo[] | undefined>(undefined);
+  const { requestMessages, running, method, methods, methodsOf } = grpcState;
+  const { protoFileId, protoMethodName } = activeRequest;
 
   useEffect(() => {
-    async function loadMethods() {
-      if (!activeRequest.protoFileId) {
+    // (a changed proto file has the page forget the methods: routes/debug.tsx)
+    if (!protoFileId || (methods && methodsOf === protoFileId)) {
+      return;
+    }
+    let current = true;
+    const loadMethods = async () => {
+      console.log(`[gRPC] loading proto file methods pf=${protoFileId}`);
+      let loaded: GrpcMethodInfo[] = [];
+      let failure: Error | undefined;
+      try {
+        loaded = await window.main.grpc.loadMethods(protoFileId);
+      } catch (error) {
+        // Empty list so the next render doesn't retry and show the error again.
+        failure = error;
+      }
+      if (!current) {
         return;
       }
-
-      let loadedMethods = methods;
-      if (methods === undefined) {
-        console.log(`[gRPC] loading proto file methods pf=${activeRequest.protoFileId}`);
-        try {
-          loadedMethods = await window.main.grpc.loadMethods(activeRequest.protoFileId);
-        } catch (error) {
-          // Empty list so the next render doesn't retry and show the error again.
-          loadedMethods = [];
-          showModal(ErrorModal, { title: t('Failed to load proto file methods'), error });
-        }
-        setMethods(loadedMethods);
+      if (failure) {
+        showModal(ErrorModal, { title: t('Failed to load proto file methods'), error: failure });
       }
-
-      if (!grpcState.method) {
-        const method = loadedMethods?.find(c => c.fullPath === activeRequest.protoMethodName);
-        if (method) {
-          setGrpcState({ ...grpcState, method });
-        }
-      }
-    }
+      setGrpcState(state => ({
+        ...state,
+        methods: loaded,
+        methodsOf: protoFileId,
+        method: loaded.find(({ fullPath }) => fullPath === protoMethodName),
+      }));
+    };
     loadMethods();
-    // for a change of request only: it sets the state it reads, so depending on
-    // that would run it again after each of its own updates
+    return () => {
+      current = false;
+    };
+    // (setGrpcState is made again on every render of the page)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeRequest]);
+  }, [methods, methodsOf, protoFileId, protoMethodName]);
 
   const editorRef = useRef<CodeEditorHandle>(null);
   const gitVersion = useGitVCSVersion();
@@ -138,45 +154,45 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
   const keyOf = (field: string) => `${gitVersion}::${outside(field)}`;
 
   const methodType = method?.type;
+  // the request with what was typed last, which the props may not have yet
+  const latestRequest = async () => {
+    await settleEdits();
+    return await models.grpcRequest.getById(requestId) || activeRequest;
+  };
+  const showFailure = (err: Error & { type?: string }) => {
+    if (err.type === 'render') {
+      showModal(RequestRenderErrorModal, {
+        request: activeRequest,
+        error: err as RenderError,
+      });
+    } else {
+      showAlert({
+        title: t('Unexpected Request Failure'),
+        message: (
+          <div>
+            <p>{t('The request failed due to an unhandled error:')}</p>
+            <code className="wide selectable">
+              <pre className="force-pre-wrap">{err.message}</pre>
+            </code>
+          </div>
+        ),
+      });
+    }
+  };
   const handleRequestSend = async () => {
     if (method && !running) {
       try {
         const request = await getRenderedGrpcRequest({
-          request: activeRequest,
+          request: await latestRequest(),
           environmentId,
           purpose: RENDER_PURPOSE_SEND,
           skipBody: canClientStream(methodType),
         });
+        setGrpcState(state => ({ ...state, ...NO_MESSAGES }));
         window.main.grpc.start({ request });
-        setGrpcState({
-          ...grpcState,
-          requestMessages: [],
-          responseMessages: [],
-          headers: undefined,
-          status: undefined,
-          error: undefined,
-        });
       } catch (err) {
-        if (err.type === 'render') {
-          showModal(RequestRenderErrorModal, {
-            request: activeRequest,
-            error: err,
-          });
-        } else {
-          showAlert({
-            title: t('Unexpected Request Failure'),
-            message: (
-              <div>
-                <p>{t('The request failed due to an unhandled error:')}</p>
-                <code className="wide selectable">
-                  <pre className="force-pre-wrap">{err.message}</pre>
-                </code>
-              </div>
-            ),
-          });
-        }
+        showFailure(err);
       }
-
     }
   };
 
@@ -212,7 +228,7 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
                   // when the editor is empty or still holds the previous
                   // method's template. Don't clobber user edits.
                   if (nextMethod?.example) {
-                    const currentBody = (activeRequest.body.text ?? '').trim();
+                    const currentBody = (editorRef.current?.getValue() ?? activeRequest.body.text ?? '').trim();
                     const previousTemplate = method?.example
                       ? JSON.stringify(method.example, null, 2).trim()
                       : '';
@@ -227,15 +243,7 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
                   } else {
                     patchRequest(requestId, { protoMethodName });
                   }
-                  setGrpcState({
-                    ...grpcState,
-                    requestMessages: [],
-                    responseMessages: [],
-                    headers: undefined,
-                    status: undefined,
-                    error: undefined,
-                    method: nextMethod,
-                  });
+                  setGrpcState(state => ({ ...state, ...NO_MESSAGES, method: nextMethod }));
                 }}
               />
               <Button
@@ -258,9 +266,10 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
                 disabled={!activeRequest.url}
                 onClick={async () => {
                   try {
-                    const rendered = await tryToInterpolateRequestOrShowRenderErrorModal({ request: activeRequest, environmentId, payload: { url: activeRequest.url, metadata: activeRequest.metadata } });
+                    const request = await latestRequest();
+                    const rendered = await tryToInterpolateRequestOrShowRenderErrorModal({ request, environmentId, payload: { url: request.url, metadata: request.metadata } });
                     const methods = await window.main.grpc.loadMethodsFromReflection(rendered);
-                    setMethods(methods);
+                    setGrpcState(state => ({ ...state, methods, methodsOf: '' }));
                     patchRequest(requestId, { protoFileId: '', protoMethodName: '' });
                   } catch (error) {
                     showModal(ErrorModal, { error });
@@ -299,23 +308,24 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
                       <button
                         className='btn btn--compact btn--clicky-small margin-left-sm bg-default'
                         onClick={async () => {
-                          const requestBody = await getRenderedGrpcRequestMessage({
-                              request: activeRequest,
+                          try {
+                            const body = await getRenderedGrpcRequestMessage({
+                              request: await latestRequest(),
                               environmentId,
                               purpose: RENDER_PURPOSE_SEND,
                             });
-                          const preparedMessage = {
-                            body: requestBody,
-                            requestId,
-                          };
-                          window.main.grpc.sendMessage(preparedMessage);
-                          setGrpcState({
-                            ...grpcState, requestMessages: [...requestMessages, {
+                            window.main.grpc.sendMessage({ body, requestId });
+                            setGrpcState(state => ({
+                              ...state,
+                              requestMessages: [...state.requestMessages, {
                                 id: generateId(),
-                              text: preparedMessage.body.text || '',
+                                text: body.text || '',
                                 created: Date.now(),
-                            }],
-                          });
+                              }],
+                            }));
+                          } catch (err) {
+                            showFailure(err);
+                          }
                         }}
                       >
                         {t('Stream')} <i className='fa fa-plus' />
@@ -342,7 +352,7 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
                           showPrettifyButton={true}
                         />
                       </TabItem>,
-                      ...requestMessages.sort((a, b) => a.created - b.created).map((m, index) => (
+                      ...[...requestMessages].sort((a, b) => a.created - b.created).map((m, index) => (
                           <TabItem key={m.id} title={t('Stream {number}', { number: index + 1 })}>
                             <CodeEditor
                               id={'grpc-request-editor-tab' + m.id}
@@ -408,14 +418,8 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
                 protoFileId,
                 protoMethodName: undefined,
               });
-              setGrpcState({ ...grpcState, method: undefined });
-              try {
-                setMethods(await window.main.grpc.loadMethods(protoFileId));
-              } catch (error) {
-                setMethods([]);
-                showModal(ErrorModal, { title: t('Failed to load proto file methods'), error });
-              }
-              setIsProtoModalOpen(false);
+              // (its methods load once the request has it)
+              setGrpcState(state => ({ ...state, method: undefined }));
             }
             setIsProtoModalOpen(false);
           }}

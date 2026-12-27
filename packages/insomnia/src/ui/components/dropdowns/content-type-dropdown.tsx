@@ -30,7 +30,7 @@ export const ContentTypeDropdown: FC = () => {
   const { activeRequest } = useRouteLoaderData('request/:requestId') as RequestLoaderData;
   const patchRequest = useRequestSetter();
   const { requestId } = useParams() as { requestId: string };
-  const handleChangeMimeType = async (mimeType: string | null) => {
+  const handleChangeMimeType = (mimeType: string | null) => {
     const { body } = activeRequest;
     const hasMimeType = 'mimeType' in body;
     if (hasMimeType && body.mimeType === mimeType) {
@@ -45,23 +45,26 @@ export const ContentTypeDropdown: FC = () => {
     const isFile = hasMimeType && body.mimeType === CONTENT_TYPE_FILE;
     const isMultipart = hasMimeType && body.mimeType === CONTENT_TYPE_FORM_DATA;
     const isFormUrlEncoded = hasMimeType && body.mimeType === CONTENT_TYPE_FORM_URLENCODED;
-    const isText = !isFile && !isMultipart;
+    const isText = !isFile && !isMultipart && !isFormUrlEncoded;
     const willBeFile = mimeType === CONTENT_TYPE_FILE;
     const willBeMultipart = mimeType === CONTENT_TYPE_FORM_DATA;
     const willBeGraphQL = mimeType === CONTENT_TYPE_GRAPHQL;
-    const willConvertToText = !willBeGraphQL && !willBeFile && !willBeMultipart;
+    const willBeForm = willBeMultipart || mimeType === CONTENT_TYPE_FORM_URLENCODED;
+    const willConvertToText = mimeType !== EMPTY_MIME_TYPE && !willBeGraphQL && !willBeFile && !willBeForm;
     const willPreserveText = willConvertToText && isText;
-    const willPreserveForm = isFormUrlEncoded && willBeMultipart;
+    // (a file can't be sent URL-encoded)
+    const willPreserveForm = isFormUrlEncoded && willBeMultipart || isMultipart && willBeForm && !body.params?.some(({ type }) => type === 'file');
 
     if (!isEmpty && !willPreserveText && !willPreserveForm) {
-      await showModal(AlertModal, {
+      showModal(AlertModal, {
         title: t('Switch Body Type?'),
         message: t('Current body will be lost. Are you sure you want to continue?'),
         addCancel: true,
+        onConfirm: () => patchRequest(requestId, { body: { mimeType } }),
       });
+      return;
     }
     patchRequest(requestId, { body: { mimeType } });
-
   };
 
   const { body } = activeRequest;

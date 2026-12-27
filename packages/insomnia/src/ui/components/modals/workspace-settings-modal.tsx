@@ -9,6 +9,7 @@ import type { CaCertificate } from '../../../models/ca-certificate';
 import type { ClientCertificate } from '../../../models/client-certificate';
 import * as models from '../../../models/index';
 import { isRequest } from '../../../models/request';
+import { isWebSocketRequest } from '../../../models/websocket-request';
 import { isDesign, type Workspace } from '../../../models/workspace';
 import type { WorkspaceMeta } from '../../../models/workspace-meta';
 import { projectPath, workspacePath } from '../../routes/paths';
@@ -108,9 +109,12 @@ export const WorkspaceSettingsModal = ({ workspace, clientCertificates, caCertif
       return;
     }
     const docs = await db.withDescendants(workspace, models.request.type);
-    const requests = docs.filter(isRequest);
-    for (const req of requests) {
-      await models.response.removeForRequest(req._id);
+    for (const doc of docs) {
+      if (isRequest(doc)) {
+        await models.response.removeForRequest(doc._id);
+      } else if (isWebSocketRequest(doc)) {
+        await models.webSocketResponse.removeForRequest(doc._id);
+      }
     }
     modalRef.current?.hide();
   };
@@ -372,7 +376,7 @@ export const WorkspaceSettingsModal = ({ workspace, clientCertificates, caCertif
                           <label>
                             {t('Shared Certificates')}
                             <HelpTooltip position="right" className="space-left">
-                              {t('Shared certificates will be synced.')}
+                              {t("Client certificates stay on this computer: they aren't exported or synced.")}
                             </HelpTooltip>
                           </label>
                           {sharedCertificates.map(renderCertificate)}
@@ -384,7 +388,7 @@ export const WorkspaceSettingsModal = ({ workspace, clientCertificates, caCertif
                           <label>
                             {t('Private Certificates')}
                             <HelpTooltip position="right" className="space-left">
-                              {t('Certificates will not be Git Synced.')}
+                              {t("Client certificates stay on this computer: they aren't exported or synced.")}
                             </HelpTooltip>
                           </label>
                           {privateCertificates.map(renderCertificate)}

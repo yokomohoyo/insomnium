@@ -10,6 +10,7 @@ import {
 } from '../../../common/hotkeys';
 import { t } from '../../../common/i18n';
 import type { HotKeyRegistry, KeyboardShortcut, KeyCombination } from '../../../common/settings';
+import { changeShortcut } from '../../../models/settings';
 import { useSettingsPatcher } from '../../hooks/use-request';
 import type { RootLoaderData } from '../../routes/root';
 import { Dropdown, DropdownButton, DropdownItem, DropdownSection, ItemContent } from '../base/dropdown';
@@ -86,9 +87,7 @@ export const Shortcuts: FC = () => {
                               keyboardShortcut,
                               checkKeyCombinationDuplicate: (pressed: KeyCombination) => isKeyCombinationInRegistry(pressed, hotKeyRegistry),
                               addKeyCombination: (keyboardShortcut: KeyboardShortcut, keyComb: KeyCombination) => {
-                                const keyCombs = getPlatformKeyCombinations(hotKeyRegistry[keyboardShortcut]);
-                                keyCombs.push(keyComb);
-                                patchSettings({ hotKeyRegistry });
+                                changeShortcut(keyboardShortcut, combinations => [...combinations, keyComb]);
                               },
                             }
                           )}
@@ -112,16 +111,7 @@ export const Shortcuts: FC = () => {
                                 label={display}
                                 withPrompt
                                 onClick={() => {
-                                  let toBeRemovedIndex = -1;
-                                  keyCombosForThisPlatform.forEach((existingKeyComb, index) => {
-                                    if (areSameKeyCombinations(existingKeyComb, keyComb)) {
-                                      toBeRemovedIndex = index;
-                                    }
-                                  });
-                                  if (toBeRemovedIndex >= 0) {
-                                    keyCombosForThisPlatform.splice(toBeRemovedIndex, 1);
-                                    patchSettings({ hotKeyRegistry });
-                                  }
+                                  changeShortcut(keyboardShortcut, combinations => combinations.filter(existing => !areSameKeyCombinations(existing, keyComb)));
                                 }}
                               />
                             </DropdownItem>
@@ -137,8 +127,7 @@ export const Shortcuts: FC = () => {
                           label={t('Reset keyboard shortcuts')}
                           withPrompt
                           onClick={() => {
-                            hotKeyRegistry[keyboardShortcut] = newDefaultRegistry()[keyboardShortcut];
-                            patchSettings({ hotKeyRegistry });
+                            changeShortcut(keyboardShortcut, () => getPlatformKeyCombinations(newDefaultRegistry()[keyboardShortcut]));
                           }}
                         />
                       </DropdownItem>

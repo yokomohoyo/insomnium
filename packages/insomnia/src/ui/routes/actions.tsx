@@ -16,7 +16,9 @@ import type { UnitTest } from '../../models/unit-test';
 import type { Workspace } from '../../models/workspace';
 import type { WorkspaceMeta } from '../../models/workspace-meta';
 import { getSendRequestCallback } from '../../network/unit-test-feature';
+import { removeGitRepository } from '../../sync/git/git-folder';
 import { guard } from '../../utils/guard';
+import { asOwnEdit } from '../own-edits';
 import { mayRunTests, trustTestCode } from '../test-code-trust';
 import { projectPath, testPath, testResultPath, testSuitePath, workspacePath } from './paths';
 
@@ -61,7 +63,13 @@ export const deleteProjectAction: ActionFunction = async ({ params }) => {
   guard(project, 'Project not found');
 
   await models.stats.incrementDeletedRequestsForDescendents(project);
+  const metas = await Promise.all((await models.workspace.findByParentId(projectId)).map(({ _id }) => models.workspaceMeta.getByParentId(_id)));
   await models.project.remove(project);
+  for (const meta of metas) {
+    if (meta?.gitRepositoryId) {
+      await removeGitRepository(meta.gitRepositoryId);
+    }
+  }
 
   return redirect(projectPath({ organizationId: DEFAULT_ORGANIZATION_ID, projectId: DEFAULT_PROJECT_ID }));
 };
@@ -132,7 +140,11 @@ export const deleteWorkspaceAction: ActionFunction = async ({
   guard(workspace, 'Workspace not found');
 
   await models.stats.incrementDeletedRequestsForDescendents(workspace);
+  const { gitRepositoryId } = await models.workspaceMeta.getByParentId(workspaceId) || {};
   await models.workspace.remove(workspace);
+  if (gitRepositoryId) {
+    await removeGitRepository(gitRepositoryId);
+  }
 
   return redirect(projectPath({ organizationId, projectId }));
 };
@@ -390,14 +402,19 @@ export const updateTestAction: ActionFunction = async ({ request, params }) => {
   const { testId } = params;
   const formData = await request.formData();
   guard(typeof testId === 'string', 'Test ID is required');
+  // only what was changed: the page may have the rest as it was
+  const patch: Partial<UnitTest> = {};
   const code = formData.get('code');
-  guard(typeof code === 'string', 'Code is required');
+  if (typeof code === 'string') {
+    patch.code = code;
+  }
   const name = formData.get('name');
-  guard(typeof name === 'string', 'Name is required');
+  if (typeof name === 'string') {
+    patch.name = name;
+  }
   const requestId = formData.get('requestId');
-
-  if (requestId) {
-    guard(typeof requestId === 'string', 'Request ID is required');
+  if (typeof requestId === 'string') {
+    patch.requestId = requestId || null;
   }
 
   const unitTest = await database.getWhere<UnitTest>(models.unitTest.type, {
@@ -405,9 +422,11 @@ export const updateTestAction: ActionFunction = async ({ request, params }) => {
   });
   guard(unitTest, 'Test not found');
 
-  // written here, so it runs without asking
-  trustTestCode([code]);
-  await models.unitTest.update(unitTest, { name, code, requestId: requestId || null });
+  if (patch.code !== undefined) {
+    // written here, so it runs without asking
+    trustTestCode([patch.code]);
+  }
+  await asOwnEdit(unitTest._id, () => models.unitTest.update(unitTest, patch));
 
   return null;
 };

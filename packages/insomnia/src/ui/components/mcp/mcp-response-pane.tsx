@@ -1,4 +1,4 @@
-import React, { type FC, useEffect, useRef, useState } from 'react';
+import React, { type FC, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useParams, useRouteLoaderData } from 'react-router-dom';
 
 import type { McpServerSummary } from '../../../main/network/mcp-client';
@@ -13,6 +13,9 @@ import { mcpErrorMessage, useMcpConnection } from './mcp-connection';
 
 type Kind = 'tool' | 'prompt' | 'resource';
 
+// arguments typed and not called yet, by request and tool
+const drafts = new Map<string, string>();
+
 const Explorer: FC<{ kind: Kind; server: McpServerSummary; environmentId: string }> = ({ kind, server, environmentId }) => {
   const { activeRequest } = useRouteLoaderData('request/:requestId') as McpRequestLoaderData;
   const { requestId } = useParams() as { requestId: string };
@@ -25,7 +28,8 @@ const Explorer: FC<{ kind: Kind; server: McpServerSummary; environmentId: string
   const [calling, setCalling] = useState(false);
   const argsRef = useRef<CodeEditorHandle>(null);
 
-  const savedArgs = (name: string) => activeRequest.toolArguments?.[`${kind}:${name}`];
+  const draftKey = (name: string) => `${requestId} ${kind}:${name}`;
+  const savedArgs = (name: string) => drafts.get(draftKey(name)) ?? activeRequest.toolArguments?.[`${kind}:${name}`];
   const startingArgs = () => {
     if (!item || kind === 'resource') {
       return '';
@@ -36,6 +40,20 @@ const Explorer: FC<{ kind: Kind; server: McpServerSummary; environmentId: string
     const promptArgs = server.prompts.find(prompt => prompt.name === chosen)?.arguments || [];
     return savedArgs(chosen) ?? JSON.stringify(Object.fromEntries(promptArgs.map(arg => [arg.name, ''])), null, 2);
   };
+  const keepDraft = () => {
+    const text = argsRef.current?.getValue();
+    if (text !== undefined && text !== startingArgs()) {
+      drafts.set(draftKey(chosen), text);
+    }
+  };
+  // the tool chosen now, for an answer that comes after another was
+  const shown = useRef(chosen);
+  const leave = useRef(keepDraft);
+  useLayoutEffect(() => {
+    shown.current = chosen;
+    leave.current = keepDraft;
+  });
+  useLayoutEffect(() => () => leave.current(), []);
   useEffect(() => {
     argsRef.current?.setValue(startingArgs());
     setResult(undefined);
@@ -47,11 +65,13 @@ const Explorer: FC<{ kind: Kind; server: McpServerSummary; environmentId: string
   }
 
   const call = async () => {
+    const show = (result: { text: string; isError: boolean }) => shown.current === chosen && setResult(result);
     setCalling(true);
     try {
       let args: Record<string, any> = {};
       if (kind !== 'resource') {
         const text = argsRef.current?.getValue() || '';
+        drafts.delete(draftKey(chosen));
         patchRequest(requestId, { toolArguments: { ...activeRequest.toolArguments, [`${kind}:${chosen}`]: text } });
         const rendered = text.trim() ? await tryToInterpolateRequestOrShowRenderErrorModal({ request: activeRequest, environmentId, payload: text }) : '{}';
         args = JSON.parse(rendered);
@@ -64,9 +84,9 @@ const Explorer: FC<{ kind: Kind; server: McpServerSummary; environmentId: string
         : kind === 'prompt'
           ? await window.main.mcpClient.call({ requestId, kind, name: chosen, args: Object.fromEntries(Object.entries(args).map(([key, value]) => [key, String(value)])) })
           : await window.main.mcpClient.call({ requestId, kind, uri: chosen });
-      setResult({ text: JSON.stringify(response, null, 2), isError: Boolean((response as { isError?: boolean }).isError) });
+      show({ text: JSON.stringify(response, null, 2), isError: Boolean((response as { isError?: boolean }).isError) });
     } catch (err) {
-      setResult({ text: mcpErrorMessage(err), isError: true });
+      show({ text: mcpErrorMessage(err), isError: true });
     } finally {
       setCalling(false);
     }
@@ -76,7 +96,15 @@ const Explorer: FC<{ kind: Kind; server: McpServerSummary; environmentId: string
   return (
     <div className="flex flex-col h-full overflow-y-auto">
       <div className="flex items-center gap-2 pad-sm">
-        <select aria-label={`MCP ${kind}`} value={chosen} onChange={event => setChosen(event.currentTarget.value)} className="input-box flex-1 min-w-0">
+        <select
+          aria-label={`MCP ${kind}`}
+          value={chosen}
+          onChange={event => {
+          keepDraft();
+          setChosen(event.currentTarget.value);
+        }}
+          className="input-box flex-1 min-w-0"
+        >
           {items.map(other => <option key={keyOf(other)} value={keyOf(other)}>{other.uri ? `${other.name} (${other.uri})` : other.name}</option>)}
         </select>
         <button type="button" className="btn btn--clicky" disabled={calling || !item} onClick={call}>

@@ -1,27 +1,36 @@
 import { differenceInHours, differenceInMinutes, isThisWeek, isToday } from 'date-fns';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useFetcher, useParams, useRevalidator, useRouteLoaderData  } from 'react-router-dom';
 
 import { t } from '../../../common/i18n';
 import { decompressObject } from '../../../common/misc';
+import * as requestOperations from '../../../models/helpers/request-operations';
 import * as models from '../../../models/index';
 import { isRequest, type Request } from '../../../models/request';
 import type { Response } from '../../../models/response';
 import type { WebSocketRequest } from '../../../models/websocket-request';
 import { isWebSocketResponse, type WebSocketResponse } from '../../../models/websocket-response';
 import { useRequestMetaPatcher } from '../../hooks/use-request';
+import { settleEdits } from '../../pending-edits';
 import { requestPath } from '../../routes/paths';
 import type { RequestLoaderData, WebSocketRequestLoaderData } from '../../routes/request';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
 import { tx } from '../../tx';
 import { Dropdown, DropdownButton, type DropdownHandle, DropdownItem, DropdownSection, ItemContent } from '../base/dropdown';
 import { useDocBodyKeyboardShortcuts } from '../keydown-binder';
+import { showAlert, showModal } from '../modals';
+import { AskModal } from '../modals/ask-modal';
 import { CompareResponsesModal } from '../modals/compare-responses-modal';
 import { SizeTag } from '../tags/size-tag';
 import { StatusTag } from '../tags/status-tag';
 import { TimeTag } from '../tags/time-tag';
 import { URLTag } from '../tags/url-tag';
 import { TimeFromNow } from '../time-from-now';
+
+const MAX_EXAMPLE_BYTES = 1024 * 1024;
+// a zero byte is in no text but UTF-16's
+const isBinary = (body: Buffer, contentType: string) => !/charset=["']?utf-?(16|32)/i.test(contentType) && body.includes(0)
+  || /^(image\/(?!svg)|audio\/|video\/|font\/|application\/(pdf|zip|gzip|octet-stream))/i.test(contentType);
 
 export const ResponseHistoryDropdown = ({
   activeResponse,
@@ -50,15 +59,30 @@ export const ResponseHistoryDropdown = ({
   const fetcher = useFetcher();
 
   const handleSetActiveResponse = useCallback(async (requestId: string, activeResponse: Response | WebSocketResponse) => {
-    if (isWebSocketResponse(activeResponse)) {
-      window.main.webSocket.close({ requestId });
+    const open = async (restore: boolean) => {
+      if (isWebSocketResponse(activeResponse)) {
+        window.main.webSocket.close({ requestId });
+      }
+      if (restore && activeResponse.requestVersionId) {
+        await models.requestVersion.restore(activeResponse.requestVersionId);
+      }
+      await patchRequestMeta(requestId, { activeResponseId: activeResponse._id });
+    };
+    // the request goes back to what it was when this response came: not
+    // without asking, when that loses edits that were never sent
+    await settleEdits();
+    const request = await requestOperations.getById(requestId);
+    if (!activeResponse.requestVersionId || !request || !await models.requestVersion.hasUnsentEdits(request)) {
+      return open(true);
     }
-
-    if (activeResponse.requestVersionId) {
-      await models.requestVersion.restore(activeResponse.requestVersionId);
-    }
-
-    await patchRequestMeta(requestId, { activeResponseId: activeResponse._id });
+    dropdownRef.current?.hide();
+    showModal(AskModal, {
+      title: t('Restore the request?'),
+      message: t('This request has changes that were never sent. Going back to the request this response was sent with loses them.'),
+      yesText: t('Restore Request'),
+      noText: t('Keep My Changes'),
+      onDone: open,
+    });
   }, [patchRequestMeta]);
 
   // the response as one the request should answer (models/response-example.ts)
@@ -67,13 +91,22 @@ export const ResponseHistoryDropdown = ({
     if (isWebSocketResponse(activeResponse)) {
       return;
     }
+    // an example is text, kept in the collection and its files
+    const body = models.response.getBodyBuffer(activeResponse) as Buffer | null;
+    const problem = body && body.length > MAX_EXAMPLE_BYTES
+      ? t('Its body is too large to keep in the collection.')
+      : body && isBinary(body, activeResponse.contentType) ? t("Its body isn't text.") : null;
+    if (problem) {
+      showAlert({ title: t('Not saved as an example'), message: problem });
+      return;
+    }
     await models.responseExample.create({
       parentId: requestId,
       name: `${activeResponse.statusCode} ${activeResponse.statusMessage}`.trim(),
       statusCode: activeResponse.statusCode,
       statusMessage: activeResponse.statusMessage,
       headers: activeResponse.headers.map(({ name, value }) => ({ name, value })),
-      body: models.response.getBodyBuffer(activeResponse, '')?.toString() || '',
+      body: body ? models.response.decodeBody(body, activeResponse.contentType) : '',
     });
     revalidate();
   }, [activeResponse, requestId, revalidate]);
@@ -114,11 +147,14 @@ export const ResponseHistoryDropdown = ({
     categories[match].push(response);
   });
 
+  // each version unpacked once, not on every render
+  const requests = useMemo(() => new Map(requestVersions.map(({ _id, compressedRequest }) =>
+    [_id, decompressObject<Request | WebSocketRequest>(compressedRequest)])), [requestVersions]);
+
   const renderResponseRow = (response: Response | WebSocketResponse) => {
     const activeResponseId = activeResponse ? activeResponse._id : 'n/a';
     const active = response._id === activeResponseId;
-    const requestVersion = requestVersions.find(({ _id }) => _id === response.requestVersionId);
-    const request = requestVersion ? decompressObject<Request | WebSocketRequest>(requestVersion.compressedRequest) : null;
+    const request = requests.get(response.requestVersionId || '') || null;
 
     return (
       <DropdownItem

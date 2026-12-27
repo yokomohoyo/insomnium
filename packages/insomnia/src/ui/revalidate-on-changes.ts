@@ -2,32 +2,52 @@ import type { createMemoryRouter } from 'react-router-dom';
 
 import { type ChangeBufferEvent, database } from '../common/database';
 import type { BaseModel } from '../models';
+import { isRequestMeta, type RequestMeta } from '../models/request-meta';
 import { isWorkspaceMeta, type WorkspaceMeta } from '../models/workspace-meta';
 
 type Router = ReturnType<typeof createMemoryRouter>;
 
-// What the routes' loaders show; Response/Stats/*Meta excluded to avoid Send-loop,
-// but for the environment chosen (environmentChanged).
+// What the routes' loaders show; Response/Stats excluded to avoid Send-loop, and
+// a *Meta counts only for what shownMetaChanged looks at.
 const REVALIDATE_TYPES = new Set([
   'Workspace', 'Project', 'Request', 'RequestGroup', 'Environment',
   'GrpcRequest', 'WebSocketRequest', 'McpRequest', 'ApiSpec', 'ProtoFile', 'ProtoDirectory',
   // the Flows tab's list, and an open flow changed elsewhere (over MCP, or by Git)
   'Flow',
-  // the settings dialog saves what it shows, so an old copy would undo a change
-  'Settings',
+  // shown in dialogs and tabs that save what they show, so an old copy would undo a change
+  'Settings', 'UnitTest', 'UnitTestSuite',
 ]);
 
-// The environment chosen is kept in the collection's meta, which is written all
-// the time (what was open last, and when). It matters when it isn't the one
-// shown: a send uses the one that's stored.
-const environmentChanged = (router: Router, doc: BaseModel) => {
-  if (!isWorkspaceMeta(doc)) {
-    return false;
+type Loaded = { activeWorkspaceMeta?: WorkspaceMeta; activeRequestMeta?: RequestMeta } | undefined;
+
+// The environment and the response chosen are kept in the metas, which are
+// written all the time (what was open last, and when). They matter when they
+// aren't the ones shown: a send uses the environment that's stored.
+const shownMetaChanged = (router: Router, doc: BaseModel) => {
+  if (isWorkspaceMeta(doc)) {
+    const shown = (router.state.loaderData?.[':workspaceId'] as Loaded)?.activeWorkspaceMeta;
+    return shown?._id === doc._id
+      && (shown.activeEnvironmentId !== doc.activeEnvironmentId || shown.activeGlobalEnvironmentId !== doc.activeGlobalEnvironmentId);
   }
-  const shown = (router.state.loaderData?.[':workspaceId'] as { activeWorkspaceMeta?: WorkspaceMeta } | undefined)?.activeWorkspaceMeta;
-  return shown?._id === doc._id
-    && (shown.activeEnvironmentId !== doc.activeEnvironmentId || shown.activeGlobalEnvironmentId !== doc.activeGlobalEnvironmentId);
+  if (isRequestMeta(doc)) {
+    const shown = (router.state.loaderData?.['request/:requestId'] as Loaded)?.activeRequestMeta;
+    return shown?._id === doc._id && shown.activeResponseId !== doc.activeResponseId;
+  }
+  return false;
 };
+
+// what this window's own send writes, which its action loads once it's done
+const writtenBySend = (router: Router, doc: BaseModel) => (isRequestMeta(doc) || doc.type === 'CookieJar')
+  && [...router.state.fetchers.values()].some(({ state, formAction }) => state === 'submitting' && /\/send$/.test(formAction || ''));
+
+const isShown = (router: Router, doc: BaseModel) =>
+  (REVALIDATE_TYPES.has(doc.type) || doc.type === 'CookieJar' || shownMetaChanged(router, doc)) && !writtenBySend(router, doc);
+
+// Actions that can take as long as a server does, and redirect nowhere: a window
+// shows what others change meanwhile. Waiting for them hid it, for good when a
+// connection was never answered.
+const LONG_ACTION = /\/(send|connect|run|run-all-tests)$/;
+const isLong = (fetcher: { formAction?: string }) => LONG_ACTION.test((fetcher.formAction || '').split('?')[0]);
 
 // A window's navigation, or a fetcher's action (submitting, then loading what
 // it changed), under way. Not a fetcher's plain load: a revalidation loads it
@@ -36,7 +56,7 @@ const environmentChanged = (router: Router, doc: BaseModel) => {
 // neither loads it again nor drops it, which would hold every change back.
 const busy = (router: Router) =>
   router.state.navigation.state !== 'idle'
-  || [...router.state.fetchers.values()].some(fetcher => fetcher.state === 'submitting' || (fetcher.state === 'loading' && fetcher.formMethod !== undefined));
+  || [...router.state.fetchers.values()].some(fetcher => (fetcher.state === 'submitting' && !isLong(fetcher)) || (fetcher.state === 'loading' && fetcher.formMethod !== undefined));
 
 /**
  * Revalidates a window's routes when the database changes what they show (an
@@ -70,7 +90,7 @@ export function revalidateOnDatabaseChanges(router: Router, db: Pick<typeof data
   // a revalidation waiting this long says on what, in the window's console
   let slow: ReturnType<typeof setTimeout> | undefined;
   const listener = (changes: ChangeBufferEvent[]) => {
-    if (!changes.some(([, doc]) => REVALIDATE_TYPES.has(doc.type) || environmentChanged(router, doc))) {
+    if (!changes.some(([, doc]) => isShown(router, doc))) {
       return;
     }
     if (busy(router)) {
@@ -128,7 +148,7 @@ export function revalidateOnDatabaseChanges(router: Router, db: Pick<typeof data
 const SLOW = 5000;
 
 // a fetcher's action under way, which may not have written yet
-const submitting = (router: Router) => [...router.state.fetchers.values()].some(fetcher => fetcher.state === 'submitting');
+const submitting = (router: Router) => [...router.state.fetchers.values()].some(fetcher => fetcher.state === 'submitting' && !isLong(fetcher));
 
 // the loads after an action (a fetcher's, or a submitting navigation's), which
 // React Router makes of every route

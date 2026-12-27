@@ -108,6 +108,9 @@ const EventMessageCell = styled('div')({
   padding: 'var(--padding-xs)',
 });
 
+// more than the widest window's row holds
+const MAX_ROW_TEXT = 1000;
+
 const getMessage = (event: WebSocketEvent | CurlEvent): string => {
   switch (event.type) {
     case 'message': {
@@ -117,7 +120,8 @@ const getMessage = (event: WebSocketEvent | CurlEvent): string => {
         const first = [...bytes.subarray(0, 16)].map(byte => byte.toString(16).padStart(2, '0')).join(' ');
         return `Binary, ${bytes.length} bytes: ${first}${bytes.length > 16 ? ' …' : ''}`;
       }
-      return event.data.toString();
+      // the start of it: a row shows no more, and a whole one of 1 MB is slow to lay out
+      return event.data.toString().slice(0, MAX_ROW_TEXT);
     }
     case 'open': {
       return 'Connected successfully';

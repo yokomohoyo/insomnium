@@ -41,6 +41,7 @@ import { type GrpcRequest, isGrpcRequest, isGrpcRequestId } from '../../models/g
 import { getByParentId as getGrpcRequestMetaByParentId } from '../../models/grpc-request-meta';
 import * as requestOperations from '../../models/helpers/request-operations';
 import { isMcpRequest, isMcpRequestId, type McpRequest } from '../../models/mcp-request';
+import { isProtoFile } from '../../models/proto-file';
 import {
   isEventStreamRequest,
   isRequest,
@@ -135,6 +136,9 @@ export interface GrpcRequestState {
   status?: GrpcStatus;
   error?: ServiceError;
   method?: GrpcMethodInfo;
+  // to choose from, and the proto file they're of ('' for server reflection's)
+  methods?: GrpcMethodInfo[];
+  methodsOf?: string;
 }
 
 const INITIAL_GRPC_REQUEST_STATE: Omit<GrpcRequestState, 'requestId'> = {
@@ -158,7 +162,8 @@ export const loader: LoaderFunction = async ({ params }) => {
     const activeRequestId = activeWorkspaceMeta.activeRequestId;
     // of any kind: a WebSocket, gRPC or MCP request is not in the HTTP requests
     const activeRequest = activeRequestId ? await requestOperations.getById(activeRequestId) : null;
-    if (activeRequest) {
+    // (one moved to another collection is that one's to open)
+    if (activeRequest && (await db.withAncestors(activeRequest)).some(({ _id }) => _id === workspaceId)) {
       return redirect(requestPath({ organizationId, projectId, workspaceId }, activeRequestId));
     }
   }
@@ -230,6 +235,10 @@ export const Debug: FC = () => {
             { requestId: doc._id, ...INITIAL_GRPC_REQUEST_STATE },
           ]);
         }
+        // changed proto files, or ones they import: their methods are read again
+        if (isProtoFile(doc)) {
+          setGrpcStates(states => states.map(state => state.methodsOf ? { ...state, methods: undefined, methodsOf: undefined } : state));
+        }
       }
     };
     db.onChange(listener);
@@ -240,14 +249,14 @@ export const Debug: FC = () => {
   const { settings } = useRouteLoaderData('root') as RootLoaderData;
 
   const grpcState = grpcStates.find(s => s.requestId === requestId);
-  const setGrpcState = (newState: GrpcRequestState) =>
+  const setGrpcState = (change: (state: GrpcRequestState) => GrpcRequestState) =>
     setGrpcStates(state =>
-      state.map(s => (s.requestId === requestId ? newState : s)),
+      state.map(s => (s.requestId === requestId ? change(s) : s)),
     );
   const reloadRequests = (requestIds: string[]) => {
     setGrpcStates(state =>
       state.map(s =>
-        requestIds.includes(s.requestId) ? { ...s, methods: [] } : s,
+        requestIds.includes(s.requestId) ? { ...s, methods: undefined, methodsOf: undefined } : s,
       ),
     );
   };
@@ -425,6 +434,7 @@ export const Debug: FC = () => {
   useEffect(() => {
     return () => {
       window.main.webSocket.closeOwn();
+      window.main.curl.closeOwn();
       window.main.grpc.closeOwn();
     };
   }, [activeEnvironment?._id]);
@@ -1187,6 +1197,7 @@ export const Debug: FC = () => {
           <ErrorBoundary showAlert>
             {isGrpcRequestId(requestId) && grpcState && (
               <GrpcRequestPane
+                key={requestId}
                 grpcState={grpcState}
                 setGrpcState={setGrpcState}
                 reloadRequests={reloadRequests}

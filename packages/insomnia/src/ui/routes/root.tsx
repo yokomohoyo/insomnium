@@ -216,6 +216,7 @@ const Root = () => {
                     null,
                     2
                   )}];`;
+                  try {
                   await createPlugin(
                     `theme-${parsedTheme.name}`,
                     '0.0.1',
@@ -224,6 +225,10 @@ const Root = () => {
                   patchSettings({ theme: parsedTheme.name });
                   await reloadPlugins();
                   await setTheme(parsedTheme.name, (await models.settings.getOrCreate()).autoDetectColorScheme);
+                  } catch (err) {
+                    // such as one that's installed already
+                    showError({ title: t('Install Theme'), message: err.message, error: err });
+                  }
                   showModal(SettingsModal, { tab: TAB_INDEX_THEMES });
                 }
               },
