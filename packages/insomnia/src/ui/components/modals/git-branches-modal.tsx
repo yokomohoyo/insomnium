@@ -5,7 +5,7 @@ import { useFetcher, useParams } from 'react-router-dom';
 
 import { t } from '../../../common/i18n';
 import type { GitRepository } from '../../../models/git-repository';
-import type { CheckoutGitBranchResult, CreateNewGitBranchResult, GitBranchesLoaderData, MergeGitBranchResult } from '../../routes/git-actions';
+import type { CheckoutGitBranchResult, CreateNewGitBranchResult, DeleteGitBranchResult, GitBranchesLoaderData, MergeGitBranchResult } from '../../routes/git-actions';
 import { gitPath } from '../../routes/paths';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
@@ -55,7 +55,12 @@ export const GitBranchesModal: FC<Props> = (({
     setConflictsOpen(Boolean(mergeBranchFetcher.data?.conflicts?.length));
   }, [mergeBranchFetcher.data]);
   const newBranchFetcher = useFetcher<CreateNewGitBranchResult>();
-  const deleteBranchFetcher = useFetcher();
+  const deleteBranchFetcher = useFetcher<DeleteGitBranchResult>();
+  useEffect(() => {
+    if (deleteBranchFetcher.data?.errors?.length) {
+      showAlert({ title: t('Delete Branch Failed'), message: deleteBranchFetcher.data.errors.join('\n') });
+    }
+  }, [deleteBranchFetcher.data]);
 
   // const errors = branchesFetcher.data && 'errors' in branchesFetcher.data ? branchesFetcher.data.errors : [];
   const { remoteBranches, branches: localBranches, branch: checkedOut } = branchesFetcher.data && 'branches' in branchesFetcher.data ? branchesFetcher.data : { branches: [], remoteBranches: [], branch: '' };

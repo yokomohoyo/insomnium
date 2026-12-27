@@ -29,7 +29,6 @@ interface Part {
 }
 
 interface Props {
-  download: (...args: any[]) => any;
   responseId: string;
   bodyBuffer: Buffer | null;
   contentType: string;
@@ -42,7 +41,6 @@ interface Props {
 }
 
 export const ResponseMultipartViewer: FC<Props> = ({
-  download,
   disableHtmlPreviewJs,
   disablePreviewLinks,
   editorFontSize,
@@ -100,7 +98,8 @@ export const ResponseMultipartViewer: FC<Props> = ({
     const lastDir = window.localStorage.getItem('insomnia.lastExportPath');
     const dir = lastDir || window.app.getPath('desktop');
     const date = format(Date.now(), 'yyyy-MM-dd');
-    const filename = selectedPart.filename || `${selectedPart.name}_${date}`;
+    // (the server's names: without any folders in them)
+    const filename = (selectedPart.filename || `${selectedPart.name}_${date}`).split(/[/\\]/).pop()?.replace(/^\.+$/, '') || `part_${date}`;
     const options: SaveDialogOptions = {
       title: 'Save as File',
       buttonLabel: 'Save',
@@ -225,7 +224,7 @@ export const ResponseMultipartViewer: FC<Props> = ({
           contentType={getContentTypeFromHeaders(selectedPart.headers, 'text/plain')}
           disableHtmlPreviewJs={disableHtmlPreviewJs}
           disablePreviewLinks={disablePreviewLinks}
-          download={download}
+          download={saveAsFile}
           editorFontSize={editorFontSize}
           error={null}
           filter={filter}

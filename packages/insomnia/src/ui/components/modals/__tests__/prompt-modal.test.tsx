@@ -34,4 +34,24 @@ describe('<PromptModal />', () => {
     fireEvent.focus(input);
     expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'My Folder'.length]);
   });
+
+  it('asks one thing at a time, in the order asked', () => {
+    const answers: string[] = [];
+    const ref = createRef<PromptModalHandle>();
+    const view = render(<PromptModal ref={ref} />);
+    const options = (title: string) => ({ title, submitName: 'Go', onComplete: (value: string) => void answers.push(`${title}: ${value}`) });
+    act(() => {
+      ref.current?.show(options('First'));
+      ref.current?.show(options('Second'));
+    });
+    const answer = (value: string) => {
+      fireEvent.change(document.getElementById('prompt-input')!, { target: { value } });
+      fireEvent.click(view.getByText('Go'));
+    };
+    expect(view.queryByText('Second')).toBeNull();
+    answer('one');
+    expect(view.queryByText('First')).toBeNull();
+    answer('two');
+    expect(answers).toEqual(['First: one', 'Second: two']);
+  });
 });

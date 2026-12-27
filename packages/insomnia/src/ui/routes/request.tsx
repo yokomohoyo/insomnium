@@ -6,7 +6,6 @@ import { type ActionFunction, type LoaderFunction, redirect } from 'react-router
 
 import { version } from '../../../package.json';
 import { CONTENT_TYPE_EVENT_STREAM, CONTENT_TYPE_GRAPHQL, CONTENT_TYPE_JSON, METHOD_GET, METHOD_POST } from '../../common/constants';
-import { type ChangeBufferEvent, database } from '../../common/database';
 import { getContentDispositionHeader } from '../../common/misc';
 import { RENDER_PURPOSE_SEND, type RenderedRequest } from '../../common/render';
 import { writeToFile } from '../../common/write-to-file';
@@ -22,9 +21,10 @@ import type { CookieJar } from '../../models/cookie-jar';
 import { type GrpcRequest, isGrpcRequestId } from '../../models/grpc-request';
 import type { GrpcRequestMeta } from '../../models/grpc-request-meta';
 import * as requestOperations from '../../models/helpers/request-operations';
+import { removeFiles } from '../../models/helpers/response-history';
 import { isMcpRequestId, type McpRequest } from '../../models/mcp-request';
 import { isEventStreamRequest, isRequest, type Request, type RequestAuthentication, type RequestBody, type RequestHeader, type RequestParameter } from '../../models/request';
-import { isRequestMeta, type RequestMeta } from '../../models/request-meta';
+import type { RequestMeta } from '../../models/request-meta';
 import type { RequestVersion } from '../../models/request-version';
 import type { Response } from '../../models/response';
 import type { ResponseExample } from '../../models/response-example';
@@ -357,6 +357,8 @@ export const connectAction: ActionFunction = async ({ request, params }) => {
   guard(workspaceId, 'Workspace ID is required');
   const rendered = await request.json() as ConnectActionParams;
   if (isWebSocketRequestId(requestId)) {
+    // (not waited for: a server may never answer, and the response shows once
+    // there is one: revalidate-on-changes.ts)
     window.main.webSocket.open({
       requestId,
       workspaceId,
@@ -375,20 +377,7 @@ export const connectAction: ActionFunction = async ({ request, params }) => {
     // the url bar sends a renderEventStreamConnection result for event streams
     window.main.curl.open({ requestId, workspaceId, ...rendered as EventStreamConnection });
   }
-  // HACK: even more elaborate hack to get the request to update
-  return new Promise(resolve => {
-    const listener = async (changes: ChangeBufferEvent[]) => {
-      for (const change of changes) {
-        const [event, doc] = change;
-        if (isRequestMeta(doc) && doc.parentId === requestId && event === 'update') {
-          // (kept, there'd be one more listener for each connect)
-          database.offChange(listener);
-          resolve(null);
-        }
-      }
-    };
-    database.onChange(listener);
-  });
+  return null;
 };
 const writeToDownloadPath = async (downloadPathAndName: string, responsePatch: ResponsePatch, requestMeta: RequestMeta, maxHistoryResponses: number) => {
   guard(downloadPathAndName, 'filename should be set by now');
@@ -438,19 +427,26 @@ export const sendAction: ActionFunction = async ({ request, params }) => {
     caCert,
     settings,
   );
-  const requestMeta = await models.requestMeta.getByParentId(requestId);
-  guard(requestMeta, 'RequestMeta not found');
   const responsePatch = await responseTransform(response, activeEnvironmentId, renderedRequest, renderResult.context, { preRequestLogs });
+  if (!await requestOperations.getById(requestId)) {
+    // deleted while it was under way: nothing would delete these with it
+    removeFiles(responsePatch.bodyPath || '', responsePatch.timelinePath || '');
+    return null;
+  }
+  const requestMeta = await models.requestMeta.getOrCreateByParentId(requestId);
   const is2XXWithBodyPath = responsePatch.statusCode && responsePatch.statusCode >= 200 && responsePatch.statusCode < 300 && responsePatch.bodyPath;
-  const shouldWriteToFile = shouldPromptForPathAfterResponse && is2XXWithBodyPath;
+  // asked for now (Send And Download), or for each send (Download After Send)
+  const shouldWriteToFile = (shouldPromptForPathAfterResponse || requestMeta.downloadPath) && is2XXWithBodyPath;
   const header = getContentDispositionHeader(responsePatch.headers || []);
   const name = (header && dispositionFilename(header.value))
     || `${req.name.replace(/\s/g, '-').toLowerCase()}.${responsePatch.contentType && mimeExtension(responsePatch.contentType) || 'unknown'}`;
-  if (!shouldWriteToFile) {
+  const showResponse = async () => {
     const response = await models.response.create(responsePatch, settings.maxHistoryResponses);
     await models.requestMeta.update(requestMeta, { activeResponseId: response._id });
-    // setLoading(false);
     return null;
+  };
+  if (!shouldWriteToFile) {
+    return showResponse();
   }
   if (requestMeta.downloadPath) {
     return writeToDownloadPath(path.join(requestMeta.downloadPath, name), responsePatch, requestMeta, settings.maxHistoryResponses);
@@ -464,8 +460,8 @@ export const sendAction: ActionFunction = async ({ request, params }) => {
       defaultPath,
     });
     if (!filePath) {
-      // setLoading(false);
-      return null;
+      // it was sent all the same: only the file isn't wanted
+      return showResponse();
     }
     window.localStorage.setItem('insomnia.sendAndDownloadLocation', filePath);
     return writeToDownloadPath(filePath, responsePatch, requestMeta, settings.maxHistoryResponses);
@@ -497,12 +493,14 @@ export const deleteResponseAction: ActionFunction = async ({ request, params }) 
   guard(workspaceId, 'Workspace ID is required');
   const workspaceMeta = await models.workspaceMeta.getByParentId(workspaceId);
   guard(workspaceMeta, 'Active workspace meta not found');
+  // the request goes back to what the next response was sent with, unless that loses edits
+  const unsentEdits = await models.requestVersion.hasUnsentEdits(req);
   if (isWebSocketRequestId(requestId)) {
     const res = await models.webSocketResponse.getById(responseId);
     guard(res, 'Response not found');
     await models.webSocketResponse.remove(res);
     const response = await models.webSocketResponse.getLatestForRequest(requestId, workspaceMeta.activeEnvironmentId);
-    if (response?.requestVersionId) {
+    if (response?.requestVersionId && !unsentEdits) {
       await models.requestVersion.restore(response.requestVersionId);
     }
     await models.requestMeta.updateOrCreateByParentId(requestId, { activeResponseId: response?._id || null });
@@ -511,7 +509,7 @@ export const deleteResponseAction: ActionFunction = async ({ request, params }) 
     guard(res, 'Response not found');
     await models.response.remove(res);
     const response = await models.response.getLatestForRequest(requestId, workspaceMeta.activeEnvironmentId);
-    if (response?.requestVersionId) {
+    if (response?.requestVersionId && !unsentEdits) {
       await models.requestVersion.restore(response.requestVersionId);
     }
     await models.requestMeta.updateOrCreateByParentId(requestId, { activeResponseId: response?._id || null });

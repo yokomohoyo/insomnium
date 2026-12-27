@@ -17,6 +17,7 @@ import {
 } from '../../models/workspace';
 import type { WorkspaceMeta } from '../../models/workspace-meta';
 import { fsClient } from '../../sync/git/fs-client';
+import { removeGitRepository } from '../../sync/git/git-folder';
 import { gitRollback } from '../../sync/git/git-rollback';
 import GitVCS, {
   GIT_CLONE_DIR,
@@ -338,8 +339,9 @@ export const gitChangesLoader: LoaderFunction = async ({
 
   const { workspace } = await requireGitContext(workspaceId);
 
-  const branch = await GitVCS.getBranch();
+  let branch = '';
   try {
+    branch = await GitVCS.getBranch();
     const { changes, statusNames } = await getGitChanges(GitVCS, workspace);
 
     return {
@@ -663,7 +665,7 @@ export const resetGitRepoAction: ActionFunction = async ({ params }) => {
     cachedGitLastAuthor: null,
   });
 
-  await models.gitRepository.remove(repo);
+  await removeGitRepository(repo._id);
   await database.flushChanges(flushId);
 
   return null;
@@ -703,7 +705,9 @@ export const commitToGitRepoAction: ActionFunction = async ({
       } else if (allUnversioned && change.added) {
         return true;
       }
-      return stagedChangesPaths.includes(change.path);
+      // the workspace's own, which is shown ticked and can't be unticked: a
+      // repository without it can't be cloned (a locked box isn't in the form)
+      return !change.editable || stagedChangesPaths.includes(change.path);
     });
     if (!changesToCommit.length) {
       return { errors: ['Choose the changes to commit.'] };
@@ -866,7 +870,7 @@ export const rebaseGitBranchAction: ActionFunction = async ({
   });
 };
 
-interface DeleteGitBranchResult {
+export interface DeleteGitBranchResult {
   errors?: string[];
 }
 
@@ -1046,16 +1050,23 @@ export interface GitStashesLoaderData {
   changes: number;
   // a stash's files, by name
   statusNames: Record<string, string>;
+  // why they couldn't be read
+  errors?: string[];
 }
 
 export const gitStashesLoader: LoaderFunction = async ({ params }): Promise<GitStashesLoaderData> => {
   const { workspaceId } = params;
   guard(typeof workspaceId === 'string', 'Workspace Id is required');
   const workspace = await requireWorkspace(workspaceId);
-  const { changes, statusNames } = await getGitChanges(GitVCS, workspace);
-  // a stash's files are git paths, with / where Windows' names have \
-  const names = Object.fromEntries(Object.entries(statusNames).map(([file, name]) => [convertToPosixSep(file), name]));
-  return { stashes: await GitVCS.listStashes(), changes: changes.filter(change => change.editable).length, statusNames: names };
+  try {
+    const { changes, statusNames } = await getGitChanges(GitVCS, workspace);
+    // a stash's files are git paths, with / where Windows' names have \
+    const names = Object.fromEntries(Object.entries(statusNames).map(([file, name]) => [convertToPosixSep(file), name]));
+    return { stashes: await GitVCS.listStashes(), changes: changes.filter(change => change.editable).length, statusNames: names };
+  } catch (err) {
+    console.error(err);
+    return { stashes: [], changes: 0, statusNames: {}, errors: [messageOf(err, 'Failed to read the stashes')] };
+  }
 };
 
 export interface GitStashResult {

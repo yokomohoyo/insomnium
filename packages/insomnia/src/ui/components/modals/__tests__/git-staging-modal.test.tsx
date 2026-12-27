@@ -10,6 +10,8 @@ const changes = [
 // what the changes loader returned
 const mockLoaded: { data: object } = { data: { changes, branch: 'main', statusNames: {} } };
 
+const mockSubmit = jest.fn<(...args: unknown[]) => void>();
+
 jest.mock('react-router-dom', () => {
   const { forwardRef } = require('react') as typeof import('react');
   const Form = forwardRef<HTMLFormElement, React.FormHTMLAttributes<HTMLFormElement>>((props, ref) => <form ref={ref} {...props} />);
@@ -17,7 +19,7 @@ jest.mock('react-router-dom', () => {
     ...(jest.requireActual('react-router-dom') as object),
     useParams: () => ({ organizationId: 'org_1', projectId: 'proj_1', workspaceId: 'wrk_1' }),
     useRouteLoaderData: () => ({ settings: {}, activeWorkspace: { scope: 'collection' } }),
-    useFetcher: () => ({ state: 'idle', data: mockLoaded.data, load: () => {}, submit: () => {}, Form }),
+    useFetcher: () => ({ state: 'idle', data: mockLoaded.data, load: () => {}, submit: (...args: unknown[]) => mockSubmit(...args), Form }),
   };
 });
 jest.mock('react-aria', () => ({
@@ -72,5 +74,16 @@ describe('<GitStagingModal />', () => {
     } finally {
       mockLoaded.data = loaded;
     }
+  });
+
+  it.each([['Rollback All', 'modified'], ['Delete All', 'unversioned']])('%s is of every row, ticked or not', (label, changeType) => {
+    const { getByText } = render(<GitStagingModal />);
+    const button = getByText(label);
+    mockSubmit.mockClear();
+    fireEvent.click(button);
+    fireEvent.click(button);
+    const [data] = mockSubmit.mock.calls[0] as [FormData];
+    // (no paths: all of them)
+    expect([data.getAll('paths'), data.get('changeType')]).toEqual([[], changeType]);
   });
 });

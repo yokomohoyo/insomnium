@@ -23,6 +23,8 @@ import { EmptyStatePane } from '../components/panes/empty-state-pane';
 import { SvgIcon } from '../components/svg-icon';
 import { Button } from '../components/themed-button';
 import { UnitTestEditable } from '../components/unit-test-editable';
+import { useOutsideChanges } from '../hooks/use-outside-changes';
+import { settleEdits } from '../pending-edits';
 import { testSuitePath, unitTestPath } from './paths';
 
 const HeaderButton = styled(Button)({
@@ -50,6 +52,7 @@ const UnitTestItemView = ({
   ) as LoaderData;
 
   const deleteUnitTestFetcher = useFetcher();
+  const outsideChanges = useOutsideChanges(unitTest);
   const runTestFetcher = useFetcher();
   const updateUnitTestFetcher = useFetcher();
 
@@ -77,8 +80,6 @@ const UnitTestItemView = ({
       onSetActiveRequest={event =>
         updateUnitTestFetcher.submit(
           {
-            code: unitTest.code,
-            name: unitTest.name,
             requestId:
               event.currentTarget.value === '__NULL__'
                 ? ''
@@ -99,15 +100,17 @@ const UnitTestItemView = ({
           }
         )
       }
-      onRunTest={() =>
+      onRunTest={async () => {
+        // the code as it's typed now
+        await settleEdits();
         runTestFetcher.submit(
           {},
           {
             action: unitTestPath({ organizationId, projectId, workspaceId }, testSuiteId, unitTest._id, 'run'),
             method: 'post',
           }
-        )
-      }
+        );
+      }}
       testsRunning={testsRunning || runTestFetcher.state === 'submitting'}
       selectedRequestId={unitTest.requestId}
       selectableRequests={requests}
@@ -116,11 +119,7 @@ const UnitTestItemView = ({
           onSubmit={name =>
             name &&
             updateUnitTestFetcher.submit(
-              {
-                code: unitTest.code,
-                name,
-                requestId: unitTest.requestId || '',
-              },
+              { name },
               {
                 action: unitTestPath({ organizationId, projectId, workspaceId }, unitTestSuite._id, unitTest._id, 'update'),
                 method: 'post',
@@ -133,6 +132,7 @@ const UnitTestItemView = ({
     >
       <CodeEditor
         id="unit-test-editor"
+        key={outsideChanges('code')}
         ref={editorRef}
         dynamicHeight
         showPrettifyButton
@@ -160,11 +160,7 @@ const UnitTestItemView = ({
         lintOptions={lintOptions}
         onChange={code =>
           updateUnitTestFetcher.submit(
-            {
-              code,
-              name: unitTest.name,
-              requestId: unitTest.requestId || '',
-            },
+            { code },
             {
               action: unitTestPath({ organizationId, projectId, workspaceId }, unitTestSuite._id, unitTest._id, 'update'),
               method: 'post',
@@ -314,7 +310,8 @@ const TestSuiteRoute = () => {
         <HeaderButton
           variant="contained"
           bg="surprise"
-          onClick={() => {
+          onClick={async () => {
+            await settleEdits();
             runAllTestsFetcher.submit(
               {},
               {

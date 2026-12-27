@@ -10,6 +10,7 @@ import { requestRunStats } from '../../../network/run-stats';
 import { listRunnableRequests, notRunnable, type RunnableRequest, runRequests, type RunResult, type RunSummary } from '../../../network/runner';
 import { requestPath } from '../../routes/paths';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
+import { saveReport } from '../../save-report';
 import { requestDisplayName } from '../../utils/request-name';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
@@ -190,15 +191,10 @@ export const RunnerModal: FC<ModalProps & Props> = ({ parentId, name, folders = 
       return;
     }
     const report = REPORTS[kind];
-    const { canceled, filePath } = await window.dialog.showSaveDialog({
+    await saveReport({
       title: `Save ${report.label}`,
-      buttonLabel: 'Save',
       defaultPath: `${name.replace(/[\\/:*?"<>|]/g, '-')}-run.${report.extension}`,
-    });
-    if (canceled || !filePath) {
-      return;
-    }
-    await fs.promises.writeFile(filePath, report.write(summary, name, comparison));
+    }, () => report.write(summary, name, comparison));
   };
 
   const openRequest = useCallback((requestId: string) => {

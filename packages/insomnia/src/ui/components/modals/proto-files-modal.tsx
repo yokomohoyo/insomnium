@@ -163,7 +163,9 @@ export const ProtoFilesModal: FC<Props> = ({ defaultId, onHide, onSave, reloadRe
       return;
     }
     const workspace = await models.workspace.getById(workspaceId);
-    const addResult = await protoLoader.addDirectoryFromPath(filePath, workspace!);
+    // (the list is loaded once, not for every file)
+    const flushId = await db.bufferChangesIndefinitely();
+    const addResult = await protoLoader.addDirectoryFromPath(filePath, workspace!).finally(() => db.flushChanges(flushId));
 
     if (addResult.success && addResult.loaded.length > 0) {
       // Auto-select the first loaded file so user doesn't have to drill in to pick one.

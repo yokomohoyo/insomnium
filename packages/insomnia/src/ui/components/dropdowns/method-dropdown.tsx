@@ -53,8 +53,9 @@ export const MethodDropdown = forwardRef<DropdownHandle, Props>(({
         if (!methodToAdd) {
           return;
         }
-        // Don't add base methods
+        // one of the menu's own: chosen, but not kept as a recent one
         if (HTTP_METHODS.includes(methodToAdd)) {
+          onChange(methodToAdd);
           return;
         }
 

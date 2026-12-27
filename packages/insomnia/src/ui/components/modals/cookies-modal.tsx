@@ -1,11 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { OverlayContainer } from 'react-aria';
-import { useFetcher, useParams, useRouteLoaderData } from 'react-router-dom';
+import { useRevalidator, useRouteLoaderData } from 'react-router-dom';
 
 import { fuzzyMatch } from '../../../common/misc';
-import type { Cookie, CookieJar } from '../../../models/cookie-jar';
+import type { Cookie } from '../../../models/cookie-jar';
+import { changeCookies, sameCookie } from '../../../network/set-cookie-util';
 import { useNunjucks } from '../../context/nunjucks/use-nunjucks';
-import { workspacePath } from '../../routes/paths';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
@@ -17,22 +17,46 @@ export const CookiesModal = ({ onHide }: ModalProps) => {
   const modalRef = useRef<ModalHandle>(null);
   const { handleRender } = useNunjucks();
   const [filter, setFilter] = useState<string>('');
-  const [visibleCookieIndexes, setVisibleCookieIndexes] = useState<number[] | null>(null);
+  // those the filter finds, by what's in them once rendered; null without one
+  const [found, setFound] = useState<Cookie[] | null>(null);
   const { activeCookieJar } = useRouteLoaderData(':workspaceId') as WorkspaceLoaderData;
-  const { organizationId, projectId, workspaceId } = useParams<{ organizationId: string; projectId: string; workspaceId: string }>();
-  const updateCookieJarFetcher = useFetcher<CookieJar>();
+  const { revalidate } = useRevalidator();
   useEffect(() => {
     modalRef.current?.show();
   }, []);
 
-  const updateCookieJar = async (cookieJarId: string, patch: CookieJar) => {
-    updateCookieJarFetcher.submit(JSON.stringify({ patch, cookieJarId }), {
-      encType: 'application/json',
-      method: 'post',
-      action: workspacePath({ organizationId, projectId, workspaceId }, 'cookieJar/update'),
-    });
+  const cookies = useMemo(() => activeCookieJar?.cookies || [], [activeCookieJar]);
+  // in the jar as it's stored now: a response may have set others since
+  const change = async (update: (cookies: Cookie[]) => Cookie[]) => {
+    if (activeCookieJar) {
+      await changeCookies(activeCookieJar._id, update);
+      revalidate();
+    }
   };
-  const filteredCookies = visibleCookieIndexes ? (activeCookieJar?.cookies || []).filter((_, i) => visibleCookieIndexes.includes(i)) : (activeCookieJar?.cookies || []);
+  useEffect(() => {
+    let current = true;
+    const find = async () => {
+      if (!filter) {
+        setFound(null);
+        return;
+      }
+      const matching: Cookie[] = [];
+      for (const cookie of cookies) {
+        const rendered = await handleRender(cookie).catch(() => cookie);
+        if (fuzzyMatch(filter, JSON.stringify(rendered), { splitSpace: true })) {
+          matching.push(cookie);
+        }
+      }
+      if (current) {
+        setFound(matching);
+      }
+    };
+    find();
+    return () => {
+      current = false;
+    };
+  }, [cookies, filter, handleRender]);
+  const shown = found || cookies;
   return (
     <OverlayContainer>
       <Modal ref={modalRef} wide tall onHide={onHide}>
@@ -45,27 +69,7 @@ export const CookiesModal = ({ onHide }: ModalProps) => {
                   <label>
                     Filter Cookies
                     <input
-                      onChange={async event => {
-                        setFilter(event.target.value);
-                        const renderedCookies: Cookie[] = [];
-                        for (const cookie of (activeCookieJar?.cookies || [])) {
-                          try {
-                            renderedCookies.push(await handleRender(cookie));
-                          } catch (err) {
-                            renderedCookies.push(cookie);
-                          }
-                        }
-                        if (!filter) {
-                          setVisibleCookieIndexes(null);
-                        }
-                        const visibleCookieIndexes: number[] = [];
-                        renderedCookies.forEach((cookie, i) => {
-                          if (fuzzyMatch(filter, JSON.stringify(cookie), { splitSpace: true })) {
-                            visibleCookieIndexes.push(i);
-                          }
-                        });
-                        setVisibleCookieIndexes(visibleCookieIndexes);
-                      }}
+                      onChange={event => setFilter(event.target.value)}
                       type="text"
                       placeholder="example.com"
                       defaultValue=""
@@ -75,22 +79,11 @@ export const CookiesModal = ({ onHide }: ModalProps) => {
               </div>
               <div className="cookie-list__list border-tops pad">
                 <CookieList
-                  cookies={filteredCookies}
-                  handleDeleteAll={() => {
-                    const updated = activeCookieJar;
-                    updated.cookies = [];
-                    updateCookieJar(activeCookieJar._id, updated);
-                  }}
-                  handleCookieAdd={cookie => {
-                    const updated = activeCookieJar;
-                    updated.cookies = [cookie, ...activeCookieJar.cookies];
-                    updateCookieJar(activeCookieJar._id, updated);
-                  }}
-                  handleCookieDelete={cookie => {
-                    const updated = activeCookieJar;
-                    updated.cookies = activeCookieJar.cookies.filter(c => c.id !== cookie.id);
-                    updateCookieJar(activeCookieJar._id, updated);
-                  }}
+                  cookies={shown}
+                  // (with a filter on, those it shows)
+                  handleDeleteAll={() => change(cookies => cookies.filter(cookie => !shown.some(one => sameCookie(one, cookie))))}
+                  handleCookieAdd={cookie => change(cookies => [cookie, ...cookies])}
+                  handleCookieDelete={deleted => change(cookies => cookies.filter(cookie => !sameCookie(deleted, cookie)))}
                   // Set the domain to the filter so that it shows up if we're filtering
                   newCookieDomainName={filter || 'domain.com'}
                 />

@@ -40,6 +40,8 @@ interface State {
   target?: AvailableTarget;
   client?: ClientInfo;
   targets: AvailableTarget[];
+  // why there's no code
+  error: string;
 }
 interface GenerateCodeModalHandle {
   show: (options: GenerateCodeModalOptions) => void;
@@ -60,13 +62,31 @@ export const GenerateCodeModal = forwardRef<GenerateCodeModalHandle, Props>((pro
   } catch (error) {}
   const [state, setState] = useState<State>({
     cmd: '',
+    error: '',
     request: undefined,
     target: storedTarget,
     client: storedClient,
     targets: [],
   });
 
+  // the last asked for, which is the one to show
+  const latest = useRef(0);
   const generateCode = useCallback(async (request: Request, target?: AvailableTarget, client?: ClientInfo) => {
+    const asked = ++latest.current;
+    const show = (patch: Partial<State>) => {
+      if (asked === latest.current) {
+        setState(state => ({ ...state, request, cmd: '', error: '', ...patch }));
+      }
+    };
+    try {
+      await generate(request, show, target, client);
+    } catch (err) {
+      // not another request's code, which is what was there
+      show({ error: err instanceof Error ? err.message : String(err) });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- generate depends on the environment alone
+  }, [props.environmentId]);
+  const generate = async (request: Request, show: (patch: Partial<State>) => void, target?: AvailableTarget, client?: ClientInfo) => {
     const { HTTPSnippet, availableTargets } = await import('httpsnippet');
 
     const targets = availableTargets();
@@ -75,16 +95,14 @@ export const GenerateCodeModal = forwardRef<GenerateCodeModalHandle, Props>((pro
     // Some clients need a content-length for the request to succeed
     const addContentLength = Boolean((TO_ADD_CONTENT_LENGTH[targetOrFallback.key] || []).find(c => c === clientOrFallback.key));
     const har = await exportHarRequest(request._id, props.environmentId, addContentLength);
-    // @TODO Should we throw instead?
     if (!har) {
-      return;
+      throw new Error('The request could not be read');
     }
     const snippet = new HTTPSnippet(har as any);
     const result = snippet.convert(targetOrFallback.key as TargetId, clientOrFallback.key);
     const cmd = Array.isArray(result) ? result.join('\n') : (result || '');
 
-    setState({
-      request,
+    show({
       cmd,
       client:clientOrFallback,
       target:targetOrFallback,
@@ -93,7 +111,7 @@ export const GenerateCodeModal = forwardRef<GenerateCodeModalHandle, Props>((pro
     // Save client/target for next time
     window.localStorage.setItem('insomnia::generateCode::client', JSON.stringify(clientOrFallback));
     window.localStorage.setItem('insomnia::generateCode::target', JSON.stringify(targetOrFallback));
-  }, [props.environmentId]);
+  };
 
   useImperativeHandle(ref, () => ({
     hide: () => {
@@ -186,6 +204,7 @@ export const GenerateCodeModal = forwardRef<GenerateCodeModalHandle, Props>((pro
           ref={editorRef}
           defaultValue={cmd}
         />}
+        {state.error && <p className="notice error margin selectable">{state.error}</p>}
       </ModalBody>
       <ModalFooter>
         <div className="margin-left italic txt-sm">

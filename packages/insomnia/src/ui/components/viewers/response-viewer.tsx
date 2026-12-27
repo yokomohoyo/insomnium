@@ -1,4 +1,3 @@
-import iconv from 'iconv-lite';
 import React, {
   Fragment,
   useMemo,
@@ -13,6 +12,7 @@ import {
   PREVIEW_MODE_FRIENDLY,
   PREVIEW_MODE_RAW,
 } from '../../../common/constants';
+import { decodeBody } from '../../../models/response';
 import { CodeEditor, type CodeEditorHandle } from '../codemirror/code-editor';
 import { useDocBodyKeyboardShortcuts } from '../keydown-binder';
 import { ResponseCSVViewer } from './response-csv-viewer';
@@ -158,19 +158,11 @@ export const ResponseViewer = ({
       if (!bodyBuffer) {
         return '';
       }
-      // Show everything else as "source"
-      const match = contentType.match(/charset=([\w-]+)/);
-      const charset = match && match.length >= 2 ? match[1] : 'utf-8';
-      // Sometimes iconv conversion fails so fallback to regular buffer
-      try {
-        return iconv.decode(bodyBuffer, charset);
-      } catch (err) {
-        console.warn('[response] Failed to decode body', err);
-        return bodyBuffer.toString();
-      }
+      // (the header's charset: the type shown can be one found in the body)
+      return decodeBody(bodyBuffer, originalContentType);
     };
     return () => decoded ??= decode();
-  }, [bodyBuffer, contentType]);
+  }, [bodyBuffer, originalContentType]);
 
   if (responseError || parseError) {
     return (
@@ -188,7 +180,7 @@ export const ResponseViewer = ({
             <p className="pad faint">
               Responses over {HUGE_RESPONSE_MB}MB cannot be shown
             </p>
-            <button onClick={download} className="inline-block btn btn--clicky">
+            <button onClick={() => download(false)} className="inline-block btn btn--clicky">
               Save Response To File
             </button>
           </Fragment>
@@ -199,7 +191,7 @@ export const ResponseViewer = ({
             </p>
             <div>
               <button
-                onClick={download}
+                onClick={() => download(false)}
                 className="inline-block btn btn--clicky margin-xs"
               >
                 Save To File
@@ -311,7 +303,6 @@ export const ResponseViewer = ({
         contentType={contentType}
         disableHtmlPreviewJs={disableHtmlPreviewJs}
         disablePreviewLinks={disablePreviewLinks}
-        download={download}
         editorFontSize={editorFontSize}
         filter={filter}
         filterHistory={filterHistory}

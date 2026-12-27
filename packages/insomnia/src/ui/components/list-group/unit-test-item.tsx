@@ -2,7 +2,9 @@ import React, { type FunctionComponent, type ReactNode } from 'react';
 import useToggle from 'react-use/lib/useToggle';
 import styled from 'styled-components';
 
+import { t } from '../../../common/i18n';
 import type { Request } from '../../../models/request';
+import { PromptButton } from '../base/prompt-button';
 import { SvgIcon } from '../svg-icon';
 import { Button } from '../themed-button';
 import { ListGroupItem } from './list-group-item';
@@ -93,9 +95,9 @@ export const UnitTestItem: FunctionComponent<UnitTestItemProps> = ({
           onSetActiveRequest={onSetActiveRequest}
         />
 
-        <Button variant="text" onClick={onDeleteTest}>
+        <PromptButton className="btn btn--compact" title={t('Delete Test')} confirmMessage="" onClick={() => onDeleteTest?.()}>
           <SvgIcon icon="trashcan" />
-        </Button>
+        </PromptButton>
 
         <Button
           variant="text"

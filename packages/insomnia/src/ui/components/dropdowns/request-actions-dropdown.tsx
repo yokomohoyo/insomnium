@@ -14,7 +14,6 @@ import type { McpRequest } from '../../../models/mcp-request';
 import type { Project } from '../../../models/project';
 import { isRequest, type Request } from '../../../models/request';
 import type { RequestGroup } from '../../../models/request-group';
-import { incrementDeletedRequests } from '../../../models/stats';
 // Plugin action related imports
 import type { WebSocketRequest } from '../../../models/websocket-request';
 import type { RequestAction } from '../../../plugins';
@@ -158,7 +157,6 @@ export const RequestActionsDropdown = ({
   };
 
   const deleteRequest = () => {
-    incrementDeletedRequests();
     requestFetcher.submit({ id: request._id },
       {
         action: debugPath({ organizationId, projectId, workspaceId }, 'request/delete'),

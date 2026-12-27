@@ -61,6 +61,7 @@ export const GitStashesModal: FC<ModalProps> = ({ onHide }) => {
       <Modal ref={modalRef} onHide={onHide}>
         <ModalHeader><i className="fa fa-archive space-right" />{t('Stashes')}</ModalHeader>
         <ModalBody className="pad">
+          {stashesFetcher.data?.errors?.length ? <p className="notice error selectable">{stashesFetcher.data.errors.join('\n')}</p> : null}
           <stashFetcher.Form method="post" action={action} data-testid="git-stash-form">
             <input type="hidden" name="intent" value="stash" />
             <div className="form-row">

@@ -113,7 +113,7 @@ export const GitStagingModal: FC<ModalProps> = ({
   const [isSuggesting, setSuggesting] = useState(false);
   const suggestMessage = async () => {
     const chosen = new Set((formRef.current ? new FormData(formRef.current).getAll('paths') : []).map(String));
-    const committed = changes.filter(change => chosen.has(change.path)
+    const committed = changes.filter(change => chosen.has(change.path) || !change.editable
       || (checkAllModified && !change.status.includes('added'))
       || (checkAllUnversioned && change.status.includes('added')));
     setSuggesting(true);
@@ -188,6 +188,8 @@ export const GitStagingModal: FC<ModalProps> = ({
                         e.preventDefault();
                         if (formRef.current) {
                           const data = new FormData(formRef.current);
+                          // all of them, ticked or not
+                          data.delete('paths');
                           data.append('changeType', 'modified');
 
                           rollbackFetcher.submit(data, {
@@ -296,6 +298,7 @@ export const GitStagingModal: FC<ModalProps> = ({
                         e.preventDefault();
                         if (formRef.current) {
                           const data = new FormData(formRef.current);
+                          data.delete('paths');
                           data.append('changeType', 'unversioned');
 
                           rollbackFetcher.submit(data, {

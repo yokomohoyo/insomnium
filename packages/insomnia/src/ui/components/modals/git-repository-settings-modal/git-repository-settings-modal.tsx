@@ -131,12 +131,18 @@ export const GitRepositorySettingsModal = (props: ModalProps & {
             <button
               className="btn"
               disabled={!gitRepository}
-              onClick={() => {
-                deleteGitRepositoryFetcher.submit({}, {
-                  action: gitPath({ organizationId, projectId, workspaceId }, 'reset'),
-                  method: 'post',
-                });
-              }}
+              onClick={() => showAlert({
+                title: t('Reset'),
+                message: t("Unlink this collection from its Git repository? The copy of the repository on this computer is deleted: commits you haven't pushed, stashes and local branches are lost. The collection stays as it is."),
+                okLabel: t('Reset'),
+                addCancel: true,
+                onConfirm: () => {
+                  deleteGitRepositoryFetcher.submit({}, {
+                    action: gitPath({ organizationId, projectId, workspaceId }, 'reset'),
+                    method: 'post',
+                  });
+                },
+              })}
             >
               {t('Reset')}
             </button>

@@ -84,7 +84,7 @@ export const ExportRequestsModal = ({ workspace, onHide }: { workspace: Workspac
     modalRef.current?.show();
   }, []);
   const getSelectedRequestIds = (node: Node): string[] => {
-    const docIsRequest = isRequest(node.doc) || isWebSocketRequest(node.doc) || isGrpcRequest(node.doc);
+    const docIsRequest = isRequest(node.doc) || isWebSocketRequest(node.doc) || isGrpcRequest(node.doc) || isMcpRequest(node.doc);
     if (docIsRequest && node.selectedRequests === node.totalRequests) {
       return [node.doc._id];
     }

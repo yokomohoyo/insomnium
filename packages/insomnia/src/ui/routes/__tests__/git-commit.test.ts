@@ -63,4 +63,10 @@ describe('Commit Changes', () => {
     expect(await commit([['message', 'add request'], ['paths', REQUEST]])).toEqual({});
     expect(await commits()).toEqual(['add request', 'one']);
   });
+
+  it("commits the workspace's own change too, which can't be unticked", async () => {
+    await models.workspace.update((await models.workspace.getById('wrk_1'))!, { name: 'Renamed' });
+    expect(await commit([['message', 'add request'], ['paths', REQUEST]])).toEqual({});
+    expect(await GitVCS.status(WORKSPACE)).toBe('unmodified');
+  });
 });

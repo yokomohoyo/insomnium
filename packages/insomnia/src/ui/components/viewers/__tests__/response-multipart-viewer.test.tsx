@@ -46,7 +46,6 @@ describe('<ResponseMultipartViewer /> Save as File', () => {
     window.dialog = { showSaveDialog: jest.fn(async () => ({ canceled: false, filePath })) } as unknown as Window['dialog'];
     const { findAllByRole, findByText } = render(
       <ResponseMultipartViewer
-        download={jest.fn()}
         responseId="res_1"
         bodyBuffer={bodyBuffer}
         contentType={`multipart/form-data; boundary=${boundary}`}
@@ -91,7 +90,6 @@ describe('<ResponseMultipartViewer /> Save as File', () => {
     const mixed = Buffer.from([`--${boundary}`, 'Content-Type: application/json', '', '{}', `--${boundary}`, 'Content-Type: text/plain', '', 'x', `--${boundary}--`, ''].join('\r\n'));
     const viewer = (contentType: string) => (
       <ResponseMultipartViewer
-        download={jest.fn()}
         responseId="res_1"
         bodyBuffer={mixed}
         contentType={contentType}

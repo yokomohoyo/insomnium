@@ -6,7 +6,6 @@ import { JSONPath } from 'jsonpath-plus';
 import os from 'os';
 import { CookieJar } from 'tough-cookie';
 import * as uuid from 'uuid';
-import type { SelectedValue } from 'xpath';
 
 import { findInJson } from '../../../common/json-path';
 import { isRawNumber } from '../../../common/precise-json';
@@ -1028,41 +1027,8 @@ const localTemplatePlugins: { templateTag: PluginTemplateTag }[] = [
               return results[0];
             }
           } else {
-            const DOMParser = (await import('@xmldom/xmldom')).DOMParser;
-            const dom = new DOMParser().parseFromString(body);
-            let selectedValues: SelectedValue[] = [];
-            if (sanitizedFilter === undefined) {
-              throw new Error('Must pass an XPath query.');
-            }
-            try {
-              selectedValues = (await import('xpath')).select(sanitizedFilter, dom);
-            } catch (err) {
-              throw new Error(`Invalid XPath query: ${sanitizedFilter}`);
-            }
-            let results: { outer: string; inner: string | null }[] = [];
-
-            // Functions return plain strings
-            if (typeof selectedValues === 'string') {
-              results = [{ outer: selectedValues, inner: selectedValues }];
-            }
-
-            results = (selectedValues as Node[])
-              .filter(sv => sv.nodeType === Node.ATTRIBUTE_NODE
-                || sv.nodeType === Node.ELEMENT_NODE
-                || sv.nodeType === Node.TEXT_NODE)
-              .map(selectedValue => {
-                const outer = selectedValue.toString().trim();
-                if (selectedValue.nodeType === Node.ATTRIBUTE_NODE) {
-                  return { outer, inner: selectedValue.nodeValue };
-                }
-                if (selectedValue.nodeType === Node.ELEMENT_NODE) {
-                  return { outer, inner: selectedValue.childNodes.toString() };
-                }
-                if (selectedValue.nodeType === Node.TEXT_NODE) {
-                  return { outer, inner: selectedValue.toString().trim() };
-                }
-                return { outer, inner: null };
-              });
+            const { queryXPath } = await import('../../../utils/xpath/query');
+            const results = queryXPath(body, sanitizedFilter);
 
             if (results.length === 0) {
               throw new Error(`Returned no results: ${sanitizedFilter}`);

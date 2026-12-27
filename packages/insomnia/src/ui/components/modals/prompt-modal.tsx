@@ -1,5 +1,5 @@
 import classnames from 'classnames';
-import React, { forwardRef, type ReactNode, useImperativeHandle, useRef, useState } from 'react';
+import React, { forwardRef, type ReactNode, useCallback, useImperativeHandle, useRef, useState } from 'react';
 
 import { t } from '../../../common/i18n';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
@@ -47,6 +47,10 @@ export interface PromptModalHandle {
 export const PromptModal = forwardRef<PromptModalHandle, ModalProps>((_, ref) => {
   const modalRef = useRef<ModalHandle>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // one prompt at a time: those asked for while one is open wait their turn
+  const open = useRef(false);
+  const waiting = useRef<PromptModalOptions[]>([]);
+  const [asked, setAsked] = useState(0);
 
   const [state, setState] = useState<State>({
     title: t('Not Set'),
@@ -66,9 +70,36 @@ export const PromptModal = forwardRef<PromptModalHandle, ModalProps>((_, ref) =>
     loading: false,
   });
 
+  const ask = useCallback((options: PromptModalOptions) => {
+    open.current = true;
+    setState({
+      ...options,
+      loading: false,
+    });
+    setAsked(asked => asked + 1);
+    modalRef.current?.show();
+  }, []);
+
+  const handleHide = () => {
+    if (!open.current) {
+      return;
+    }
+    // (one it asks for waits behind those already waiting)
+    state.onHide?.();
+    open.current = false;
+    const next = waiting.current.shift();
+    if (next) {
+      ask(next);
+    }
+  };
+
   const handleSubmit = async (event: React.SyntheticEvent<HTMLFormElement | HTMLButtonElement>) => {
     event.preventDefault();
     if (inputRef.current) {
+      // the button does what Enter does
+      if (!inputRef.current.reportValidity()) {
+        return;
+      }
       const result = inputRef.current.type === 'checkbox' ? inputRef.current.checked.toString() : inputRef.current.value;
       // a name, which every text prompt asks for, can't be blank
       if (inputRef.current.type === 'text' && !result.trim()) {
@@ -87,13 +118,13 @@ export const PromptModal = forwardRef<PromptModalHandle, ModalProps>((_, ref) =>
       modalRef.current?.hide();
     },
     show: options => {
-      setState({
-        ...options,
-        loading: false,
-      });
-      modalRef.current?.show();
+      if (open.current) {
+        waiting.current.push(options);
+      } else {
+        ask(options);
+      }
     },
-  }), []);
+  }), [ask]);
 
   const {
     submitName,
@@ -107,6 +138,8 @@ export const PromptModal = forwardRef<PromptModalHandle, ModalProps>((_, ref) =>
   } = state;
   const input = (
     <input
+      // (a new one for each prompt, with its default)
+      key={asked}
       ref={inputRef}
       onChange={event => {
         event.target.setCustomValidity(state.validate ? state.validate(event.target.value) : '');
@@ -178,7 +211,7 @@ export const PromptModal = forwardRef<PromptModalHandle, ModalProps>((_, ref) =>
   return (
     <Modal
       ref={modalRef}
-      onHide={state.onHide}
+      onHide={handleHide}
     >
       <ModalHeader>{title}</ModalHeader>
       <ModalBody className="wide">

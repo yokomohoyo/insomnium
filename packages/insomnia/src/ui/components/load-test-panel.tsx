@@ -1,10 +1,10 @@
-import fs from 'fs';
 import React, { type FC, useEffect, useRef, useState } from 'react';
 
 import { loadCsvReport, loadHtmlReport, loadJsonReport } from '../../network/load-report';
 import { checkThresholds, type LoadSummary, type LoadThresholds } from '../../network/load-stats';
 import { MAX_VIRTUAL_USERS, runLoadTest } from '../../network/load-test';
 import type { RunnableRequest } from '../../network/runner';
+import { saveReport } from '../save-report';
 import { LoadTimelineChart } from './load-timeline-chart';
 import { PhaseBar, size } from './run-stats-table';
 
@@ -85,14 +85,10 @@ export const LoadTestPanel: FC<{
       return;
     }
     const report = REPORTS[kind];
-    const { canceled, filePath } = await window.dialog.showSaveDialog({
+    await saveReport({
       title: `Save the load test's ${report.label}`,
-      buttonLabel: 'Save',
       defaultPath: `${name.replace(/[\\/:*?"<>|]/g, '-')}-load.${report.extension}`,
-    });
-    if (!canceled && filePath) {
-      await fs.promises.writeFile(filePath, report.write(summary, name, heldTo));
-    }
+    }, () => report.write(summary, name, heldTo));
   };
 
   const checks = summary && finished ? checkThresholds(summary, heldTo) : [];

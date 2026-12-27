@@ -1,5 +1,5 @@
 import React from 'react';
-import { type LoaderFunction, Outlet, useLoaderData } from 'react-router-dom';
+import { type LoaderFunction, Outlet, redirect, useLoaderData } from 'react-router-dom';
 
 import type { SortOrder } from '../../common/constants';
 import { database } from '../../common/database';
@@ -20,7 +20,9 @@ import type { GrpcRequest } from '../../models/grpc-request';
 import type { GrpcRequestMeta } from '../../models/grpc-request-meta';
 import { sortProjects } from '../../models/helpers/project';
 import type { McpRequest } from '../../models/mcp-request';
+import { DEFAULT_ORGANIZATION_ID } from '../../models/organization';
 import type { Project } from '../../models/project';
+import { DEFAULT_PROJECT_ID } from '../../models/project';
 import type { Request } from '../../models/request';
 import { isRequestGroup, type RequestGroup } from '../../models/request-group';
 import type { RequestGroupMeta } from '../../models/request-group-meta';
@@ -31,6 +33,7 @@ import type {
 import type { Workspace } from '../../models/workspace';
 import type { WorkspaceMeta } from '../../models/workspace-meta';
 import { guard } from '../../utils/guard';
+import { projectPath } from './paths';
 
 type Collection = Child[];
 
@@ -72,7 +75,13 @@ export const workspaceLoader: LoaderFunction = async ({
   guard(projectId, 'Project ID is required');
 
   let activeWorkspace = await models.workspace.getById(workspaceId);
-  guard(activeWorkspace, 'Workspace not found');
+  if (!activeWorkspace) {
+    // deleted in another window, or by an MCP client: back to its project
+    const project = await models.project.getById(projectId);
+    throw redirect(project
+      ? projectPath({ organizationId: params.organizationId, projectId })
+      : projectPath({ organizationId: DEFAULT_ORGANIZATION_ID, projectId: DEFAULT_PROJECT_ID }));
+  }
 
   // I don't know what to say man, this is just how it is
   await models.environment.getOrCreateForParentId(workspaceId);

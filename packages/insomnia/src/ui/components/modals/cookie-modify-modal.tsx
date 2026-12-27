@@ -1,13 +1,13 @@
 import clone from 'clone';
-import { isValid } from 'date-fns';
+import { format, isValid } from 'date-fns';
 import React, { useEffect, useRef, useState } from 'react';
 import { OverlayContainer } from 'react-aria';
-import { useFetcher, useParams, useRouteLoaderData  } from 'react-router-dom';
+import { useRevalidator, useRouteLoaderData } from 'react-router-dom';
 import { Cookie as ToughCookie } from 'tough-cookie';
 
 import { cookieToString } from '../../../common/cookies';
-import type { Cookie, CookieJar } from '../../../models/cookie-jar';
-import { workspacePath } from '../../routes/paths';
+import type { Cookie } from '../../../models/cookie-jar';
+import { changeCookies } from '../../../network/set-cookie-util';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
@@ -23,18 +23,10 @@ export const CookieModifyModal = ((props: ModalProps & CookieModifyModalOptions)
   const modalRef = useRef<ModalHandle>(null);
   const [cookie, setCookie] = useState<Cookie | null>(props.cookie);
   const { activeCookieJar } = useRouteLoaderData(':workspaceId') as WorkspaceLoaderData;
-  const { organizationId, projectId, workspaceId } = useParams<{ organizationId: string; projectId: string; workspaceId: string }>();
-  const updateCookieJarFetcher = useFetcher<CookieJar>();
+  const { revalidate } = useRevalidator();
   useEffect(() => {
     modalRef.current?.show();
   }, []);
-  const updateCookieJar = async (cookieJarId: string, patch: CookieJar) => {
-    updateCookieJarFetcher.submit(JSON.stringify({ patch, cookieJarId }), {
-      encType: 'application/json',
-      method: 'post',
-      action: workspacePath({ organizationId, projectId, workspaceId }, 'cookieJar/update'),
-    });
-  };
   const handleCookieUpdate = async (nextCookie: any) => {
     if (!cookie) {
       return;
@@ -48,20 +40,22 @@ export const CookieModifyModal = ((props: ModalProps & CookieModifyModalOptions)
     newcookie.expires = dateFormat;
     setCookie(newcookie);
 
-    // Clone so we don't modify the original
-    const cookieJar = clone(activeCookieJar);
-    const index = activeCookieJar.cookies.findIndex(c => c.id === cookie.id);
-    if (index < 0) {
-      console.warn(`Could not find cookie with id=${cookie.id} to edit`);
-      return;
-    }
-    cookieJar.cookies = [...cookieJar.cookies.slice(0, index), newcookie, ...cookieJar.cookies.slice(index + 1)];
-    updateCookieJar(cookieJar._id, cookieJar);
+    // only this one, in the jar as it's stored now
+    await changeCookies(activeCookieJar._id, cookies => {
+      const index = cookies.findIndex(c => c.id === cookie.id);
+      if (index < 0) {
+        console.warn(`Could not find cookie with id=${cookie.id} to edit`);
+        return cookies;
+      }
+      return [...cookies.slice(0, index), newcookie, ...cookies.slice(index + 1)];
+    });
+    revalidate();
   };
 
   let localDateTime;
   if (cookie && cookie.expires && isValid(new Date(cookie.expires))) {
-    localDateTime = new Date(cookie.expires).toISOString().slice(0, 16);
+    // (the input's value is read as local time)
+    localDateTime = format(new Date(cookie.expires), "yyyy-MM-dd'T'HH:mm");
   }
   let rawDefaultValue;
   if (!cookie) {

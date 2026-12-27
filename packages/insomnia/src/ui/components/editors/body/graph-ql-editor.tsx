@@ -17,6 +17,7 @@ import { markdownToHTML } from '../../../../common/markdown-to-html';
 import { RENDER_PURPOSE_SEND } from '../../../../common/render';
 import type { ResponsePatch } from '../../../../main/network/libcurl-promise';
 import * as models from '../../../../models';
+import { removeFiles } from '../../../../models/helpers/response-history';
 import type { Request } from '../../../../models/request';
 import { fetchRequestData, responseTransform, sendCurlAndWriteTimeline, tryToInterpolateRequest, tryToTransformRequestWithPlugins } from '../../../../network/network';
 import { guard } from '../../../../utils/guard';
@@ -44,7 +45,7 @@ function getGraphQLContent(body: GraphQLBody, query?: string, operationName?: st
     content.variables = optionalProps.variables;
   }
 
-  if (query) {
+  if (query !== undefined) {
     content.query = query;
   }
 
@@ -79,6 +80,7 @@ const fetchGraphQLSchemaForRequest = async ({
     return;
   }
 
+  let files: { bodyPath?: string; timelinePath?: string } = {};
   try {
 
     const bodyJson = JSON.stringify({
@@ -113,6 +115,7 @@ const fetchGraphQLSchemaForRequest = async ({
       caCert,
       settings,
     );
+    files = res;
     const response = await responseTransform(res, activeEnvironmentId, renderedRequest, renderResult.context);
     const statusCode = response.statusCode || 0;
     if (!response) {
@@ -146,6 +149,9 @@ const fetchGraphQLSchemaForRequest = async ({
   } catch (err) {
     console.error('[graphql] Failed to fetch schema', err);
     return { schemaFetchError: { message: err.message } };
+  } finally {
+    // it's no response of the request's: nothing else would remove them
+    removeFiles(files.bodyPath || '', files.timelinePath || '');
   }
 };
 
@@ -303,7 +309,9 @@ export const GraphQLEditor: FC<Props> = ({
         variablesSyntaxError: '',
       }));
     } catch (err) {
-      setState(state => ({ ...state, variablesSyntaxError: err.message }));
+      // kept as typed: half written, or not JSON until it's rendered ({"id": {{ id }}})
+      onChange(getGraphQLContent(state.body, undefined, operationName, variablesInput));
+      setState(state => ({ ...state, body: { ...state.body, variables: variablesInput }, variablesSyntaxError: err.message }));
     }
   };
   const changeQuery = (query: string) => {
@@ -336,7 +344,8 @@ export const GraphQLEditor: FC<Props> = ({
         operations,
       }));
     } catch (error) {
-      console.warn('failed to parse', error);
+      // kept as typed: half written, or with tags in it
+      onChange(getGraphQLContent(query ? state.body : { ...state.body, operationName: undefined }, query));
       setState(state => ({
         ...state,
         documentAST: null,

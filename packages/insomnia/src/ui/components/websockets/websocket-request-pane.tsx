@@ -99,13 +99,18 @@ interface FormProps {
   workspaceId: string;
 }
 
+// with Socket.IO on, the message is an event's arguments; with MQTT on, it's published to a topic
+const protocolsOf = (request: WebSocketRequest) => {
+  const socketIo = request.socketIo?.enabled ? request.socketIo : undefined;
+  return { socketIo, mqtt: !socketIo && request.mqtt?.enabled ? { ...emptyMqtt(), ...request.mqtt } : undefined };
+};
+
 export const WebSocketRequestForm: FC<FormProps> = ({
-  request: shown,
+  request,
   previewMode,
   environmentId,
   workspaceId,
 }) => {
-  const request = shown;
   const editorRef = useRef<CodeEditorHandle>(null);
   // connecting goes through the route's connect action, as the URL bar's
   // button does, so the new response shows (it waits for it)
@@ -126,10 +131,7 @@ export const WebSocketRequestForm: FC<FormProps> = ({
   }, [request._id]);
   const getMessage = () => editorRef.current?.getValue() ?? message ?? '';
 
-  // with Socket.IO on, the message is an event's arguments
-  const socketIo = request.socketIo?.enabled ? request.socketIo : undefined;
-  // with MQTT on, it's published to a topic
-  const mqtt = !socketIo && request.mqtt?.enabled ? { ...emptyMqtt(), ...request.mqtt } : undefined;
+  const { socketIo, mqtt } = protocolsOf(request);
   // a hex or base64 message is sent as a binary frame
   const binary = binaryEncodingOf(previewMode);
 
@@ -138,10 +140,35 @@ export const WebSocketRequestForm: FC<FormProps> = ({
     try {
       // what was typed last, saved first
       await settleEdits();
-      const request = await models.webSocketRequest.getById(shown._id);
-      if (!request) {
-        return;
+      const latest = await models.webSocketRequest.getById(request._id);
+      if (latest) {
+        await openAndSend(latest, payload);
       }
+    } catch (err) {
+      if (err.type === 'render') {
+        showModal(RequestRenderErrorModal, {
+          request,
+          error: err,
+        });
+      } else if (err instanceof WebSocketSettingsError) {
+        showAlert({ title: err.protocol, message: err.message });
+      } else {
+        showAlert({
+          title: 'Unexpected Request Failure',
+          message: (
+            <div>
+              <p>The request failed due to an unhandled error:</p>
+              <code className="wide selectable">
+                <pre className="force-pre-wrap">{err.message}</pre>
+              </code>
+            </div>
+          ),
+        });
+      }
+    }
+  };
+  const openAndSend = async (request: WebSocketRequest, payload: string) => {
+      const { socketIo, mqtt } = protocolsOf(request);
       const renderedMessage = await tryToInterpolateRequestOrShowRenderErrorModal({ request, environmentId, payload });
       const readyState = await window.main.webSocket.readyState.getCurrent({ requestId: request._id });
       if (socketIo) {
@@ -179,28 +206,6 @@ export const WebSocketRequestForm: FC<FormProps> = ({
         return;
       }
       await window.main.webSocket.event.send({ requestId: request._id, payload: renderedMessage, binary });
-    } catch (err) {
-      if (err.type === 'render') {
-        showModal(RequestRenderErrorModal, {
-          request,
-          error: err,
-        });
-      } else if (err instanceof WebSocketSettingsError) {
-        showAlert({ title: err.protocol, message: err.message });
-      } else {
-        showAlert({
-          title: 'Unexpected Request Failure',
-          message: (
-            <div>
-              <p>The request failed due to an unhandled error:</p>
-              <code className="wide selectable">
-                <pre className="force-pre-wrap">{err.message}</pre>
-              </code>
-            </div>
-          ),
-        });
-      }
-    }
   };
 
   // messages saved with the request, to put back in the editor and send again

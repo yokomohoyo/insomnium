@@ -139,8 +139,8 @@ export const RequestUrlBar = forwardRef<RequestUrlBarHandle, Props>(({
     }
   };
 
-  useInterval(sendOrConnect, currentInterval ? currentInterval : null);
-  useTimeoutWhen(sendOrConnect, currentTimeout, !!currentTimeout);
+  useInterval(() => sendOrConnect(), currentInterval ? currentInterval : null);
+  useTimeoutWhen(() => sendOrConnect(), currentTimeout, !!currentTimeout);
   const patchRequest = useRequestSetter();
 
   useDocBodyKeyboardShortcuts({
@@ -236,7 +236,7 @@ export const RequestUrlBar = forwardRef<RequestUrlBarHandle, Props>(({
                 title={t('Basic')}
               >
                 <DropdownItem aria-label="send-now">
-                  <ItemContent icon="arrow-circle-o-right" label={t('Send Now')} hint={hotKeyRegistry.request_send} onClick={sendOrConnect} />
+                  <ItemContent icon="arrow-circle-o-right" label={t('Send Now')} hint={hotKeyRegistry.request_send} onClick={() => sendOrConnect()} />
                 </DropdownItem>
                 <DropdownItem aria-label={t('Show CURL code, etc')}>
                   <ItemContent
