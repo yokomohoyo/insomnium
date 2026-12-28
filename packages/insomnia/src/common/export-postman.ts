@@ -3,6 +3,7 @@
 // Postman as easily as it comes from there. gRPC and WebSocket requests have
 // no Postman v2.1 form and are left out, as are sub environments, which are
 // Postman environments rather than part of a collection.
+import { plainVariableNames } from '../templating/faker-functions';
 import { withFolderHeaders } from './export-openapi';
 
 const SCHEMA = 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json';
@@ -26,7 +27,7 @@ interface KeyValue {
 
 // Insomnium's {{ _.name }} and {{ name }} are Postman's {{name}}, and its
 // faker tag is a Postman dynamic variable; other tags have no Postman form
-export const toPostmanTemplate = (text: unknown): string => typeof text !== 'string' ? String(text ?? '') : text
+export const toPostmanTemplate = (text: unknown): string => typeof text !== 'string' ? String(text ?? '') : plainVariableNames(text)
   .replace(/{{\s*(?:_\.)?([\w.$-]+)\s*}}/g, '{{$1}}')
   .replace(/{%\s*faker\s+'([\w]+)'\s*%}/g, '{{$$$1}}');
 
@@ -196,8 +197,16 @@ export function toPostmanCollection(resources: Resource[], name: string) {
   const baseEnvironmentOf = (workspaceId: string) => resources.find(resource => resource._type === 'environment' && resource.parentId === workspaceId);
   const only = workspaces.length === 1 ? workspaces[0] : undefined;
   // (Postman has them for the whole file only: of several collections with one
-  // of the same name, the first's)
-  const data: Record<string, unknown> = Object.assign({}, ...[...workspaces].reverse().map(workspace => baseEnvironmentOf(workspace._id)?.data));
+  // of the same name, the first's. Its folders have none either: theirs are
+  // here too, where nothing before them has the name.)
+  const foldersOf = (parentId: string): Resource[] => {
+    const folders = sorted(parentId).filter(({ _type }) => _type === 'request_group');
+    return [...folders, ...folders.flatMap(({ _id }) => foldersOf(_id))];
+  };
+  const data: Record<string, unknown> = Object.assign({}, ...[
+    ...workspaces.map(workspace => baseEnvironmentOf(workspace._id)?.data),
+    ...workspaces.flatMap(workspace => foldersOf(workspace._id)).map(folder => folder.environment),
+  ].reverse());
   const variable = Object.entries(data).map(([key, value]) => ({ key, value: typeof value === 'string' ? toPostmanTemplate(value) : JSON.stringify(value) }));
   return {
     info: {

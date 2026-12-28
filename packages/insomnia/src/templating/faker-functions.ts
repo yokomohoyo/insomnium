@@ -156,15 +156,34 @@ const DYNAMIC_VARIABLE = /{{\s*\$(\w+)\s*}}/g;
 // descriptions and scripts are kept as written: a script's {{ }} is code
 const KEPT_AS_WRITTEN = ['description', 'preRequestScript', 'afterResponseScript'];
 
-export const translateDynamicVariables = <T>(value: T): T => {
+const inStrings = <T>(value: T, translate: (text: string) => string): T => {
   if (typeof value === 'string') {
-    return value.replace(DYNAMIC_VARIABLE, (match, name) => isFakerFunction(name) ? `{% faker '${name}' %}` : match) as T;
+    return translate(value) as T;
   }
   if (Array.isArray(value)) {
-    return value.map(translateDynamicVariables) as T;
+    return value.map(item => inStrings(item, translate)) as T;
   }
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, KEPT_AS_WRITTEN.includes(key) ? item : translateDynamicVariables(item)])) as T;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, KEPT_AS_WRITTEN.includes(key) ? item : inStrings(item, translate)])) as T;
   }
   return value;
 };
+
+export const translateDynamicVariables = <T>(value: T): T =>
+  inStrings(value, text => text.replace(DYNAMIC_VARIABLE, (match, name) => isFakerFunction(name) ? `{% faker '${name}' %}` : match));
+
+// A variable by its name, whatever is in it: base-url in a template on its own
+// is base less url
+export const variableTag = (name: string) =>
+  /^[A-Za-z_][\w$]*$/.test(name) ? `{{ _.${name} }}` : `{{ _['${name.replace(/['\\]/g, '\\$&')}'] }}`;
+
+// Other apps' {{base-url}}, {{api.key}} and {{my key}} are variables of that
+// name. A plain name stays as it is; so does a $name we don't know, and what's
+// already an expression of ours.
+export const quoteVariableNames = <T>(value: T): T =>
+  inStrings(value, text => text.replace(/{{\s*([^{}\n]*[^{}\s])\s*}}/g, (match, name) =>
+    /^[A-Za-z_][\w$]*$|^\$|^_[.[]|[|()'"]/.test(name) ? match : variableTag(name)));
+
+// {{ _['base-url'] }} as {{base-url}}, for the apps that have it so
+export const plainVariableNames = (text: string) =>
+  text.replace(/{{\s*_\['((?:[^'\\]|\\.)*)'\]\s*}}/g, (_match, name) => `{{${name.replace(/\\(.)/g, '$1')}}}`);

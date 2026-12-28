@@ -196,4 +196,17 @@ describe('names that would not compile', () => {
     await client.op2faStatus({ id: 'p', queryId: 'q' });
     expect(sent[0].url).toBe('https://a/u/p?id=q');
   });
+
+  it('has the properties a schema gives beside its allOf or oneOf', () => {
+    const code = typescriptClient({
+      openapi: '3.0.3', info: { title: 'T', version: '1' }, paths: {},
+      components: { schemas: {
+        Pet: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
+        Dog: { allOf: [{ $ref: '#/components/schemas/Pet' }], required: ['bark'], properties: { bark: { type: 'boolean' } } },
+      } },
+    });
+    expect(typeErrors(code)).toEqual([]);
+    expect(typeErrors(`${code}\nexport const dog: Dog = { id: 'a', bark: true };`)).toEqual([]);
+    expect(typeErrors(`${code}\nexport const dog: Dog = { id: 'a' };`)).not.toEqual([]);
+  });
 });

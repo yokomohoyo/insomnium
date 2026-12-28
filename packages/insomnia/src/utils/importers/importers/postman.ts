@@ -1,4 +1,4 @@
-import { translateDynamicVariables } from '../../../templating/faker-functions';
+import { quoteVariableNames, translateDynamicVariables } from '../../../templating/faker-functions';
 import type { Converter, ImportRequest, Parameter } from '../entities';
 import { type InheritedScript, scriptAsText, withInheritedScripts } from '../scripts';
 import type {
@@ -995,7 +995,7 @@ export const convert: Converter = rawData => {
       collection.info.schema === POSTMAN_SCHEMA_V2_0 ||
       collection.info.schema === POSTMAN_SCHEMA_V2_1
     ) {
-      return translateDynamicVariables(new ImportPostman(collection).importCollection());
+      return quoteVariableNames(translateDynamicVariables(new ImportPostman(collection).importCollection()));
     }
   } catch (error) {
     // Nothing

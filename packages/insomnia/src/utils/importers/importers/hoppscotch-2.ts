@@ -1,3 +1,4 @@
+import { variableTag } from '../../../templating/faker-functions';
 import type {
   Authentication,
   Body,
@@ -102,7 +103,7 @@ const composeUid = (prefix: string): string => {
 
 const replaceHoppscotchTokens = (input: string | undefined): string => {
   return typeof input === 'string'
-    ? input.replace(/<<(.+?)>>/g, '{{ _.$1 }}')
+    ? input.replace(/<<(.+?)>>/g, (_match, name) => variableTag(name.trim()))
     : '';
 };
 
@@ -180,13 +181,11 @@ const importHoppscotchBody = (body: HoppscotchRequestBody): Body => {
         const params = body.body
           .split('\n')
           ?.map((line) => {
-            const matches = /(^\w+?):[ "]*(.+?)[ "]*$/.exec(line);
-
-            if (!matches?.[1] || !matches?.[2]) return null;
-
-            return {
-              name: replaceHoppscotchTokens(matches?.[1]),
-              value: replaceHoppscotchTokens(matches?.[2]),
+            // (one with a # in front is off)
+            const matches = /^[ "]*([^:#\s"][^:]*?)[ "]*:[ "]*(.*?)[ "]*\r?$/.exec(line);
+            return matches && {
+              name: replaceHoppscotchTokens(matches[1]),
+              value: replaceHoppscotchTokens(matches[2]),
             };
           })
           .filter(Boolean) as Parameter[];

@@ -9,6 +9,8 @@
 // WebSocket requests, which have no OpenAPI form.
 import YAML from 'yaml';
 
+import { plainVariableNames } from '../templating/faker-functions';
+
 interface Resource {
   _id: string;
   _type: string;
@@ -35,9 +37,9 @@ export const toOpenApiPath = (path: string) => path
 
 // a variable's value from an environment, its own variables resolved too
 const resolve = (text: string, data: Record<string, any>) => {
-  let resolved = text;
+  let resolved = plainVariableNames(text);
   for (let depth = 0; depth < 5 && HAS_VARIABLE.test(resolved); depth++) {
-    resolved = resolved.replace(VARIABLE, (match, name) => typeof data[name] === 'string' || typeof data[name] === 'number' ? String(data[name]) : match);
+    resolved = resolved.replace(VARIABLE, (match, name) => typeof data[name] === 'string' || typeof data[name] === 'number' ? plainVariableNames(String(data[name])) : match);
   }
   return resolved;
 };
@@ -197,7 +199,8 @@ const operationIdOf = (name: string) => {
   return words.map((word, index) => index ? word[0].toUpperCase() + word.slice(1) : word[0].toLowerCase() + word.slice(1)).join('') || 'operation';
 };
 
-export function toOpenApi(resources: Resource[], name: string) {
+export function toOpenApi(given: Resource[], name: string) {
+  const resources = given.map(resource => typeof resource.url === 'string' ? { ...resource, url: plainVariableNames(resource.url) } : resource);
   const children = new Map<string | null, Resource[]>();
   for (const resource of resources) {
     children.set(resource.parentId, [...(children.get(resource.parentId) || []), resource]);
@@ -219,21 +222,23 @@ export function toOpenApi(resources: Resource[], name: string) {
   };
   workspaces.forEach(workspace => walk(workspace._id, [], workspace));
 
-  // a workspace's environments: the base, then each sub environment over it
-  const environmentsOf = (workspace: Resource) => {
+  // a workspace's environments: the base, then each sub environment over it,
+  // and the folders' variables over those
+  const environmentsOf = (workspace: Resource, folders: Resource[]) => {
+    const inFolders = Object.assign({}, ...folders.map(folder => folder.environment));
     const base = resources.find(resource => resource._type === 'environment' && resource.parentId === workspace._id);
     if (!base) {
-      return [];
+      return Object.keys(inFolders).length ? [{ name: 'Base Environment', data: inFolders }] : [];
     }
     const subs = resources.filter(resource => resource._type === 'environment' && resource.parentId === base._id);
     return [
-      { name: base.name || 'Base Environment', data: base.data || {} },
-      ...subs.map(sub => ({ name: sub.name || 'Environment', data: { ...base.data, ...sub.data } })),
+      { name: base.name || 'Base Environment', data: { ...base.data, ...inFolders } },
+      ...subs.map(sub => ({ name: sub.name || 'Environment', data: { ...base.data, ...sub.data, ...inFolders } })),
     ];
   };
-  const serversOf = (server: string, workspace: Resource) => {
+  const serversOf = (server: string, workspace: Resource, folders: Resource[]) => {
     const servers = new Map<string, { url: string; description?: string }>();
-    for (const environment of environmentsOf(workspace)) {
+    for (const environment of environmentsOf(workspace, folders)) {
       const url = resolve(server, environment.data);
       if (url && !isTemplated(url)) {
         const absolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `http://${url}`;
@@ -337,7 +342,7 @@ export function toOpenApi(resources: Resource[], name: string) {
         summary: request.name || `${method.toUpperCase()} ${path}`,
         ...(request.description ? { description: request.description } : {}),
         operationId,
-        ...(server !== mainServer ? { servers: serversOf(server, workspace) } : {}),
+        ...(server !== mainServer ? { servers: serversOf(server, workspace, folders) } : {}),
         ...(parameters.length ? { parameters } : {}),
         ...(requestBody ? { requestBody } : {}),
         responses: toResponses(sorted(request._id).filter(child => child._type === 'response_example')),
@@ -354,7 +359,7 @@ export function toOpenApi(resources: Resource[], name: string) {
       ...(only?.description ? { description: only.description } : {}),
       version: '1.0.0',
     },
-    ...(mainServer !== undefined && mainWorkspace ? { servers: serversOf(mainServer, mainWorkspace) } : {}),
+    ...(mainServer !== undefined && mainWorkspace ? { servers: serversOf(mainServer, mainWorkspace, requests.find(({ request, workspace }) => workspace === mainWorkspace && splitUrl(request.url).server === mainServer)?.folders || []) } : {}),
     ...(tags.size ? { tags: [...tags].map(([tag, description]) => ({ name: tag, ...(description ? { description } : {}) })) } : {}),
     paths,
     ...(Object.keys(securitySchemes).length ? { components: { securitySchemes } } : {}),

@@ -72,12 +72,13 @@ export function typescriptClient(spec: Doc): string {
       return named || tsType(resolve(schema), depth + 1);
     }
     const nullable = schema.nullable === true ? ' | null' : '';
-    if (Array.isArray(schema.allOf) && schema.allOf.length) {
-      return `(${schema.allOf.map((part: unknown) => tsType(part, depth + 1)).join(' & ')})${nullable}`;
-    }
-    const alternatives = schema.oneOf || schema.anyOf;
-    if (Array.isArray(alternatives) && alternatives.length) {
-      return `(${alternatives.map((part: unknown) => tsType(part, depth + 1)).join(' | ')})${nullable}`;
+    // allOf, oneOf and properties can stand together: it's all of them
+    const listOf = (parts: unknown, separator: string) => Array.isArray(parts) && parts.length ? [`(${parts.map(part => tsType(part, depth + 1)).join(separator)})`] : [];
+    const { allOf, oneOf, anyOf, nullable: _nullable, ...own } = schema;
+    const combined = [...listOf(allOf, ' & '), ...listOf(oneOf || anyOf, ' | ')];
+    if (combined.length) {
+      const all = isObject(own.properties) && Object.keys(own.properties).length ? [...combined, tsType({ ...own, type: 'object' }, depth + 1)] : combined;
+      return (all.length > 1 ? `(${all.join(' & ')})` : all[0]) + nullable;
     }
     if (Array.isArray(schema.enum) && schema.enum.length) {
       return `${schema.enum.map((value: unknown) => JSON.stringify(value)).join(' | ')}${nullable}`;

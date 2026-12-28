@@ -297,9 +297,22 @@ export class FolderSync {
         await db.upsert(doc as BaseModel, true);
         continue;
       }
-      const merged = { ...existing, ...doc };
+      // The file has all of a document but these: what else it lacks was taken
+      // out of it, and is the model's default again
+      const { _id, type, parentId, name, created, metaSortKey } = existing;
+      const merged = await models.initModel(type, { _id, type, parentId, name, created, metaSortKey }, doc) as SyncDoc;
       if (comparable(merged) !== comparable(existing) || existing.parentId !== doc.parentId) {
         await db.upsert(merged as BaseModel, true);
+      }
+    }
+    // an example taken out of its request's file
+    const listed = new Set(resolved.docs.map(doc => doc._id));
+    for (const rel of taken.keys()) {
+      for (const id of this.held.get(rel) || []) {
+        const example = current.get(id);
+        if (example?.type === models.responseExample.type && !listed.has(id)) {
+          await db.remove(example as BaseModel, [...SYNCED_TYPES]);
+        }
       }
     }
     // the files taken in are the sync's now: written over, or renamed, to their documents' own
@@ -322,7 +335,7 @@ export class FolderSync {
         if (doc && !inFolder.has(id) && this.isRemovable(doc)) {
           const stillThere = await db.get(doc.type, doc._id);
           if (stillThere) {
-            await db.remove(stillThere, true);
+            await db.remove(stillThere, [...SYNCED_TYPES]);
           }
         }
       }
@@ -351,7 +364,7 @@ export class FolderSync {
       if (known.has(doc._id) && !inFolder.has(doc._id) && this.isRemovable(doc)) {
         const stillThere = await db.get(doc.type, doc._id);
         if (stillThere) {
-          await db.remove(stillThere, true);
+          await db.remove(stillThere, [...SYNCED_TYPES]);
         }
       }
     }

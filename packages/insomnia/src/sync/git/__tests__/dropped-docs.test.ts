@@ -159,4 +159,40 @@ describe('docs removed upstream', () => {
     await GitVCS.checkout('feature');
     expect(await db.get(models.request.type, 'req_4')).not.toBeNull();
   });
+
+  // the file as the last commit has it, changed upstream
+  const pullChanging = async (filepath: string, text: string, choices = {}) => {
+    const incoming = await git.resolveRef({ ...opts(), ref: 'refs/heads/incoming' }).catch(async () => {
+      const [base] = await GitVCS.log({ depth: 1 });
+      const replace = async (oid: string, dir = ''): Promise<string> => git.writeTree({ ...opts(), tree: await Promise.all((await git.readTree({ ...opts(), oid })).tree.map(async entry => {
+        const full = dir ? `${dir}/${entry.path}` : entry.path;
+        if (entry.type === 'tree') {
+          return { ...entry, oid: await replace(entry.oid, full) };
+        }
+        return full === filepath ? { ...entry, oid: await git.writeBlob({ ...opts(), blob: Buffer.from(text) }) } : entry;
+      })) });
+      const oid = await git.writeCommit({ ...opts(), commit: { message: 'incoming\n', tree: await replace(base.oid), parent: [base.oid], author, committer: author } });
+      await git.writeRef({ ...opts(), ref: 'refs/heads/incoming', value: oid });
+      return oid;
+    });
+    await git.writeRef({ ...opts(), ref: 'refs/remotes/origin/main', value: incoming, force: true });
+    jest.spyOn(git, 'fetch').mockResolvedValue({ defaultBranch: 'main', fetchHead: incoming, fetchHeadDescription: 'incoming' });
+    return (rebase: boolean) => GitVCS.pull(null, choices, rebase);
+  };
+
+  it.each([false, true])('bring their folder back when a changed one in it is kept (rebasing: %s)', async rebase => {
+    const text = '_id: req_1\ntype: Request\nparentId: fld_1\nname: theirs\n';
+    const pull = await pullChanging(IN_FOLDER, text, { [IN_FOLDER]: 'theirs', 'req_1.yml': 'theirs' });
+    await db.remove((await models.requestGroup.getById('fld_1'))!);
+    await GitVCS.remove(FOLDER);
+    await GitVCS.remove(IN_FOLDER);
+    await GitVCS.commit('folder gone');
+
+    // (in a rebase, theirs is what it goes onto)
+    await pull(rebase);
+
+    expect((await models.request.getById('req_1'))?.name).toBe('theirs');
+    expect(await models.requestGroup.getById('fld_1')).not.toBeNull();
+    expect((await db.withDescendants((await models.workspace.getById('wrk_1'))!)).map(({ _id }) => _id)).toContain('req_1');
+  });
 });

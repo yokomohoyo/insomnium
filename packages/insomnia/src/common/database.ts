@@ -509,6 +509,11 @@ export const database = {
       });
     }
 
+    // (after the hooks: a removed response's body file goes with it)
+    if (!config.inMemoryOnly) {
+      await _pruneRemovedBySync();
+    }
+
     for (const model of models.all()) {
       // @ts-expect-error -- TSCONVERSION optional type on response
       if (typeof model.hookDatabaseInit === 'function') {
@@ -548,8 +553,9 @@ export const database = {
 
   // fromSync: it's gone from the files (another branch checked out, a file
   // moved), and may be back. What only this computer has of it (secrets,
-  // responses, tokens) is kept a while then, for when it is.
-  remove: async function<T extends BaseModel>(doc: T, fromSync = false) {
+  // responses, tokens) is kept a while then, for when it is. The types the
+  // files hold, for a sync that doesn't have all that Git Sync does.
+  remove: async function<T extends BaseModel>(doc: T, fromSync: boolean | string[] = false) {
     if (!store) {
       return _send<void>('remove', ...arguments);
     }
@@ -557,11 +563,11 @@ export const database = {
     const flushId = await database.bufferChanges();
 
     const s = store;
-    const docs = fromSync ? await _syncedPart(doc) : await withTokenResponses(await database.withDescendants(doc));
+    const docs = fromSync ? await _syncedPart(doc, Array.isArray(fromSync) ? fromSync : undefined) : await withTokenResponses(await database.withDescendants(doc));
     // One transaction so a chunked multi-DELETE tree can't be left half-deleted.
     s.transaction(() => s.removeByIds(docs.map(d => d._id)));
 
-    docs.map(d => notifyOfChange('remove', d, fromSync));
+    docs.map(d => notifyOfChange('remove', d, !!fromSync));
     await database.flushChanges(flushId);
   },
 
@@ -879,7 +885,6 @@ export async function _fixDBShape() {
   for (const gitRepository of await database.find<GitRepository>(models.gitRepository.type)) {
     await _fixOldGitURIs(gitRepository);
   }
-  await _pruneRemovedBySync();
 }
 
 // The documents a sync removed that left something behind, by when
@@ -888,13 +893,14 @@ const KEPT_AFTER_SYNC_MS = 30 * 24 * 60 * 60 * 1000;
 
 // The document and those under it that sync has. The rest stay, unseen, noted
 // for _pruneRemovedBySync.
-async function _syncedPart(doc: BaseModel) {
+async function _syncedPart(doc: BaseModel, types?: string[]) {
+  const isSynced = (each: BaseModel) => models.canSync(each) && (!types || types.includes(each.type));
   const synced: BaseModel[] = [];
   const kept = new Set<string>();
   const left = new Set<string>();
   // (parents come before their children)
   for (const each of await database.withDescendants(doc)) {
-    if (each._id !== doc._id && (kept.has(each.parentId) || !models.canSync(each))) {
+    if (each._id !== doc._id && (kept.has(each.parentId) || !isSynced(each))) {
       kept.add(each._id);
       if (!kept.has(each.parentId)) {
         left.add(each.parentId);

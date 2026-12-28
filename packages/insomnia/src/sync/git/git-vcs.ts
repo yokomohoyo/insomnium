@@ -601,8 +601,9 @@ export class GitVCS {
       });
     } catch (err) {
       // a clash a merge of the files' lines can't settle: merge what was
-      // fetched a document's fields at a time
-      if (!(err instanceof git.Errors.MergeConflictError)) {
+      // fetched a document's fields at a time. Nor does it merge at all where
+      // both sides merged the same branch (two bases): mergeByField does.
+      if (!(err instanceof git.Errors.MergeConflictError || err instanceof git.Errors.MergeNotSupportedError)) {
         throw err;
       }
       return this.mergeByField(`refs/remotes/origin/${branch}`, choices);
@@ -683,7 +684,8 @@ export class GitVCS {
     }
     const files = await filesAt(this._baseOpts, ours);
     const conflicts: DocConflict[] = [];
-    for (const [file, before, after] of await this._changedBetween(base, incoming)) {
+    const changed = await this._changedBetween(base, incoming);
+    for (const [file, before, after] of changed) {
       const here = files.get(file);
       if (here?.oid === after?.oid) {
         continue;
@@ -708,6 +710,7 @@ export class GitVCS {
     if (conflicts.length) {
       throw new GitConflictsError(conflicts);
     }
+    await this._restoreParents(files, changed.map(([file]) => file), [incoming, ours, base]);
     return this._removingDroppedDocs(async () => {
       const tree = await writeFiles(this._baseOpts, files);
       const name = theirs.replace(/^refs\/(remotes|heads)\//, '');
@@ -715,6 +718,40 @@ export class GitVCS {
       await git.checkout({ ...this._baseOpts, ref: branchRef(branch), remote: 'origin' });
       return { oid, tree, mergeCommit: true };
     });
+  }
+
+  /**
+   * A document kept while the folder it's in was deleted (one side changed a
+   * request, the other deleted its folder) would be in the repository and
+   * nowhere in the app. The folder comes back with it, and the ones that's in,
+   * from the first of the commits that has it.
+   */
+  async _restoreParents(files: Map<string, TreeFile>, changed: string[], commits: string[]) {
+    const idOf = (file: string) => path.posix.basename(file, '.yml');
+    const here = new Set([...files.keys()].map(idOf));
+    let sides: Map<string, TreeFile>[] | undefined;
+    const kept = changed.filter(file => files.has(file) && file.startsWith(`${this.dataDirName}/`) && file.endsWith('.yml'));
+    for (let file = kept.pop(); file; file = kept.pop()) {
+      let parentId: unknown;
+      try {
+        parentId = YAML.parse(await readText(this._baseOpts, files.get(file)?.oid) || '')?.parentId;
+      } catch {
+        // not a document: nothing is known of its parent
+      }
+      if (typeof parentId !== 'string' || here.has(parentId)) {
+        continue;
+      }
+      sides ??= await Promise.all(commits.map(commit => filesAt(this._baseOpts, commit)));
+      for (const side of sides) {
+        const parent = [...side].find(([other]) => other.startsWith(`${this.dataDirName}/`) && idOf(other) === parentId);
+        if (parent) {
+          files.set(...parent);
+          here.add(parentId);
+          kept.push(parent[0]);
+          break;
+        }
+      }
+    }
   }
 
   /**
@@ -1102,7 +1139,8 @@ export class GitVCS {
     const conflicts = new Map<string, DocConflict>();
     const committer = await this._commitTimes();
     for (const { oid, commit } of commits) {
-      for (const [file, before, after] of await this._changedBetween(commit.parent[0], oid)) {
+      const changed = await this._changedBetween(commit.parent[0], oid);
+      for (const [file, before, after] of changed) {
         const there = files.get(file);
         if (there?.oid === after?.oid) {
           continue;
@@ -1130,6 +1168,9 @@ export class GitVCS {
         } else {
           files.delete(file);
         }
+      }
+      if (!conflicts.size) {
+        await this._restoreParents(files, changed.map(([file]) => file), [oid, commit.parent[0], base]);
       }
       // a signature was over the commit as it was, so it doesn't come along
       const { gpgsig, ...unsigned } = commit;
