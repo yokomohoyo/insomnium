@@ -31,3 +31,17 @@ it("gives the request's token for the environment it's rendered in", async () =>
   expect(await tag('production')).toBe('production-token');
   await expect(tag('local')).rejects.toThrow('No OAuth 2.0 access tokens found');
 });
+
+it("gives it for auth that's the request's folder's", async () => {
+  await models.project.all();
+  await models.workspace.create({ _id: 'wrk_1', parentId: 'proj_1' });
+  const base = await models.environment.getOrCreateForParentId('wrk_1');
+  const authentication = { type: 'oauth2', grantType: 'client_credentials', accessTokenUrl: 'https://{{ _.host }}/token', clientId: 'app' } as any;
+  const folder = await models.requestGroup.create({ parentId: 'wrk_1', authentication: [authentication] });
+  const request = await models.request.create({ parentId: folder._id });
+  const staging = await models.environment.create({ parentId: base._id, name: 'staging', data: { host: 'staging.example.com' } });
+  for (const host of ['staging', 'production']) {
+    await saveToken(request._id, { ...authentication, accessTokenUrl: `https://${host}.example.com/token` }, { accessToken: `${host}-token` });
+  }
+  expect(await render("{% request 'oauth2', '', 0 %}", await getRenderContext({ request, environmentId: staging._id }))).toBe('staging-token');
+});

@@ -761,8 +761,10 @@ const localTemplatePlugins: { templateTag: PluginTemplateTag }[] = [
           console.log(`[prompt] Used cached value under ${storageKey}`);
         }
 
-        // Only prompt when we're actually sending
-        if (context.renderPurpose !== 'send') {
+        // Only prompt when we're actually sending, and there's a window to ask
+        // in: without one the default comes back, which isn't the user's answer
+        // to keep for their next send
+        if (context.renderPurpose !== 'send' || context.asksUser === false) {
           if (cachedValue !== null) {
             return cachedValue;
           } else {

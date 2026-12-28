@@ -158,4 +158,13 @@ describe('fuzzing a request', () => {
   it('only fuzzes an HTTP request', async () => {
     await expect(runFuzz('req_missing', { pointIds: [], payloads: [] })).rejects.toThrow();
   });
+
+  it("lists and fuzzes a request with a tag that needs a response it doesn't have", async () => {
+    const { _id: other } = await request({ name: 'Sign in' });
+    const { _id } = await request({ headers: [{ name: 'X-Token', value: `{% response 'body', '${other}', 'b64::JC50b2tlbg==::46b', 'never', 60 %}` }] });
+
+    const { points } = await listFuzzPoints(_id);
+    expect(points.map(({ id }) => id)).toEqual(['query:p0', 'path:1', 'path:2', 'header:0']);
+    expect(await models.response.all()).toEqual([]);
+  });
 });

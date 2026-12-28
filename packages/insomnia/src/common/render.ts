@@ -512,7 +512,7 @@ export async function getRenderedGrpcRequestMessage(
   return renderedBody;
 }
 
-type RenderRequestOptions = BaseRenderContextOptions & RenderRequest<Request> & { literal?: boolean };
+type RenderRequestOptions = BaseRenderContextOptions & RenderRequest<Request> & { literal?: boolean; errorMode?: string };
 export interface RequestAndContext {
   request: RenderedRequest;
   context: Record<string, any>;
@@ -525,6 +525,7 @@ export async function getRenderedRequestAndContext(
     iterationData,
     purpose,
     literal,
+    errorMode,
   }: RenderRequestOptions,
 ): Promise<RequestAndContext> {
   const ancestors = await getRenderContextAncestors(request);
@@ -561,6 +562,7 @@ export async function getRenderedRequestAndContext(
     renderContext,
     // a literal request: every path, from the top
     literal ? /^/ : request.settingDisableRenderRequestBody ? /^body.*/ : null,
+    errorMode,
   );
   const renderedRequest = renderResult._request;
   const renderedCookieJar = renderResult._cookieJar;

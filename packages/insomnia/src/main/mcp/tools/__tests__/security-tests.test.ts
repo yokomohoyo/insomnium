@@ -56,6 +56,18 @@ describe('run_security_tests', () => {
     expect((await call({ requestId })).isError).toBe(true);
   });
 
+  it('sends nothing when the request changed while the user was asked', async () => {
+    confirm.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await models.request.update((await models.request.getById(requestId))!, { url: 'http://localhost/pay' });
+      return true;
+    });
+    for (const result of [await call({ requestId }), await handlers.run_security_checks({ parentId: workspaceId }, { signal })]) {
+      expect(JSON.stringify(result)).toContain('changed while the user was asked');
+    }
+    expect(await models.response.all()).toEqual([]);
+  });
+
   it('runs the tests once allowed, and reports each with what was found', async () => {
     confirm.mockResolvedValue(true);
 

@@ -34,9 +34,15 @@ const isTemplate = (segment: string) => segment.startsWith(':') || /{{|{%/.test(
 // The path a saved URL is for: what follows its host, or the variable in
 // front that holds the base URL
 export const mockPathOf = (url: string) => {
-  let rest = url.trim()
+  const given = url.trim();
+  let rest = given
     .replace(/^({{[^}]*}}|{%[^%]*%})+/, '')
     .replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '');
+  // a host with no http:// in front, which a send puts there, or what follows
+  // a variable that's only part of the host ({{ host }}:3000, {{ sub }}.example.com)
+  if (rest === given ? !/^[/?#]/.test(rest) : /^[:.]/.test(rest)) {
+    rest = rest.replace(/^[^/?#]*/, '');
+  }
   rest = rest.split('#')[0].split('?')[0];
   return `/${rest.replace(/^\/+/, '')}`;
 };

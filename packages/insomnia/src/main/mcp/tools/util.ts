@@ -1,4 +1,5 @@
-import { filesOfRequest } from '../../../common/request-files';
+import { database } from '../../../common/database';
+import { filesOfBody, filesOfRequest } from '../../../common/request-files';
 import { ignoredRules, withoutIgnored } from '../../../common/security-rules';
 import type { BaseModel } from '../../../models';
 import * as models from '../../../models';
@@ -286,15 +287,35 @@ export const compact = (value: unknown, isError = false) => result(JSON.stringif
 // An error on one line: {"error":"..."}
 export const fail = (message: string) => compact({ error: message }, true);
 
-// The error for an id that names nothing: "not found", or "<what> not found"
 // A client can read what it has sent, so the files a request sends are the
-// user's to choose: it can keep one that's there, not name another
+// user's to choose: it can keep one that's there, not name another. Nor use one
+// for something else: a service account's key is read to sign with, and as the
+// body it would go out.
 export function assertNoNewFiles(next: object, stored: object = {}) {
-  const had = new Set(filesOfRequest(stored));
-  const added = filesOfRequest(next).filter(file => !had.has(file) && file !== REDACTED);
+  const bodyOf = (doc: object) => filesOfBody('body' in doc ? doc.body : undefined);
+  const keysOf = (doc: object) => filesOfRequest({ authentication: 'authentication' in doc ? doc.authentication : undefined });
+  const addedOf = (files: string[], had: string[]) => files.filter(file => !had.includes(file) && file !== REDACTED);
+  const added = [...addedOf(bodyOf(next), bodyOf(stored)), ...addedOf(keysOf(next), keysOf(stored))];
   if (added.length) {
     throw new Error(`an MCP client can't choose a file of this computer to send (${added.join(', ')}): choose it in the app`);
   }
 }
 
+// What decides what these requests send, and where: when each of them, their
+// folders and the environments last changed, and which environment is active.
+// Taken before the user is asked about a run and again once they've answered: a
+// client could change them meanwhile, and another request would run.
+export async function sendStateOf(requestIds: string[], workspaceId?: string): Promise<string> {
+  const stamp = ({ _id, modified }: BaseModel) => `${_id}:${modified}`;
+  const requests = await Promise.all(requestIds.map(async id => {
+    const request = await models.request.getById(id);
+    return (await database.withAncestors<BaseModel>(request, [models.request.type, models.requestGroup.type, models.workspace.type])).map(stamp);
+  }));
+  const environments = (await database.find<BaseModel>(models.environment.type)).map(stamp).sort();
+  const meta = workspaceId ? await models.workspaceMeta.getByParentId(workspaceId) : null;
+  return JSON.stringify([requests, environments, meta?.activeEnvironmentId ?? null, meta?.activeGlobalEnvironmentId ?? null]);
+}
+export const CHANGED_WHILE_ASKED = 'what would be sent changed while the user was asked, so nothing was sent: ask again';
+
+// The error for an id that names nothing: "not found", or "<what> not found"
 export const notFound = (what?: string) => fail(what ? `${what} not found` : 'not found');

@@ -14,7 +14,7 @@ describe('init()', () => {
 
   it('initializes correctly', async () => {
     const result = plugin.init();
-    expect(Object.keys(result)).toEqual(['app', '__private']);
+    expect(Object.keys(result)).toEqual(['app', 'asksUser', '__private']);
     expect(Object.keys(result.app).sort()).toEqual([
       'alert',
       'clipboard',

@@ -16,7 +16,13 @@ describe('mock routes', () => {
     ['https://api.example.com/pets/:id?expand=1', '/pets/:id'],
     ['{{ base_url }}/pets/{{ id }}', '/pets/{{ id }}'],
     ["{% env 'BASE' %}/pets", '/pets'],
-    ['api.example.com/pets', '/api.example.com/pets'],
+    // sent with http:// in front
+    ['api.example.com/pets', '/pets'],
+    ['localhost:3000/pets', '/pets'],
+    ['{{ host }}:3000/pets', '/pets'],
+    ['{{ tenant }}.example.com/pets', '/pets'],
+    ['{{ base }}pets', '/pets'],
+    ['/pets', '/pets'],
     ['http://localhost:3000', '/'],
   ])('%s is for %s', (url, path) => {
     expect(mockPathOf(url)).toBe(path);

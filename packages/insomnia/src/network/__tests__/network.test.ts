@@ -981,6 +981,12 @@ describe('_getAwsAuthHeaders', () => {
 });
 
 describe('_parseHeaders', () => {
+  it("adds a response's trailers to it, rather than taking them for another response", () => {
+    const parsed = _parseHeaders(Buffer.from('HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTrailer: X-Sum\r\n\r\nX-Sum: abc\r\n\r\n'));
+    expect(parsed.map(({ code }) => code)).toEqual([100, 200]);
+    expect(parsed[1].headers).toEqual([{ name: 'Trailer', value: 'X-Sum' }, { name: 'X-Sum', value: 'abc' }]);
+  });
+
   it('reads a header with no value, or no space before it', () => {
     const [{ headers }] = _parseHeaders(Buffer.from('HTTP/1.1 302 Found\r\nX-Empty:\r\nX-Space: \r\nLocation:https://a.example.com/\r\nX-Colon: b: c\r\n\r\n'));
     expect(headers).toEqual([

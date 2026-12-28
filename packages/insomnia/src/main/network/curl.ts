@@ -99,10 +99,21 @@ const openCurlConnection = async (
     OpenedBy.delete(options.requestId);
   }
   Opening.add(options.requestId);
+  broadcastConnecting(options.requestId);
   try {
     await startCurlConnection(options);
   } finally {
     Opening.delete(options.requestId);
+    broadcastConnecting(options.requestId);
+  }
+};
+
+// asked for, and not answered yet: the window offers to stop it
+const Answered = new Set<string>();
+const isConnecting = (requestId: string) => Opening.has(requestId) || (CurlConnections.has(requestId) && !Answered.has(requestId));
+const broadcastConnecting = (requestId: string) => {
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send(`curl.${requestId}.connecting`, isConnecting(requestId));
   }
 };
 const startCurlConnection = async (options: OpenCurlRequestOptions): Promise<void> => {
@@ -136,7 +147,8 @@ const startCurlConnection = async (options: OpenCurlRequestOptions): Promise<voi
     const filteredClientCertificates = clientCertificates.filter(c => !c.disabled && urlMatchesCertHost(setDefaultProtocol(c.host, 'https:'), options.url));
     const { req, requestBody, headerStrings } = buildEventStreamCurlRequest(options);
     const { curl, debugTimeline, refusedAddress } = createConfiguredCurlInstance({
-      req,
+      // (libcurl would show the certificate to wherever a redirect leads)
+      req: filteredClientCertificates.length ? { ...req, settingFollowRedirects: 'off' } : req,
       finalUrl: options.url,
       settings,
       caCert: caCertificate,
@@ -224,6 +236,8 @@ const startCurlConnection = async (options: OpenCurlRequestOptions): Promise<voi
     // 8.17+ doesn't call for a paused transfer, so a stream stalled there.
     let responded: Promise<void> | undefined;
     const respond = () => responded ??= (async () => {
+      Answered.add(options.requestId);
+      broadcastConnecting(options.requestId);
       for (const window of BrowserWindow.getAllWindows()) {
         window.webContents.send(readyStateChannel, true);
       }
@@ -304,6 +318,8 @@ const createErrorResponse = (responseId: string, requestId: string, environmentI
 const deleteRequestMaps = async (requestId: string, message: string, event?: CurlCloseEvent | CurlErrorEvent) => {
   logs.close(requestId, message, event);
   CurlConnections.delete(requestId);
+  Answered.delete(requestId);
+  broadcastConnecting(requestId);
 };
 
 const getCurlReadyState = async (
@@ -369,6 +385,7 @@ export interface CurlBridgeAPI {
   closeOwn: () => void;
   readyState: {
     getCurrent: typeof getCurlReadyState;
+    isConnecting: (options: { requestId: string }) => Promise<boolean>;
   };
   event: {
     findMany: typeof findMany;
@@ -390,6 +407,7 @@ export const registerCurlHandlers = () => {
   ipcMain.on('curl.closeAll', closeAllCurlConnections);
   ipcMain.on('curl.closeOwn', event => closeCurlConnectionsOf(event.sender.id));
   ipcMain.handle('curl.readyState', (_, options: Parameters<typeof getCurlReadyState>[0]) => getCurlReadyState(options));
+  ipcMain.handle('curl.connecting', (_, { requestId }: { requestId: string }) => isConnecting(requestId));
   ipcMain.handle('curl.event.findMany', (_, options: Parameters<typeof findMany>[0]) => findMany(options));
   ipcMain.handle('curl.event.findSince', (_, options: Parameters<typeof findSince>[0]) => findSince(options));
 };

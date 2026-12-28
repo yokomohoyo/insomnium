@@ -1,5 +1,7 @@
 import { AUTH_OAUTH_2 } from '../common/constants';
 import { database as db } from '../common/database';
+import { withFolderSettings } from '../common/folder-inheritance';
+import type { BaseModel } from '../models';
 import * as models from '../models/index';
 import { getAuthStrategies } from '../models/request';
 import { findToken } from '../network/o-auth-2/token-source';
@@ -22,6 +24,8 @@ export interface HelperContext {
   meta: any;
   renderPurpose: any;
   util: any;
+  // false where a prompt has no window to ask in, and gives its default back
+  asksUser?: boolean;
 }
 export default class BaseExtension {
   _ext: PluginTemplateTag | null = null;
@@ -156,7 +160,9 @@ export default class BaseExtension {
             getByRequestId: async (requestId: string) => {
               // the one for this environment, not the last one another got
               const request = await models.request.getById(requestId);
-              const auth = getAuthStrategies(request?.authentication).find(({ type }) => type === AUTH_OAUTH_2);
+              // (its own, or its folder's, as it's sent)
+              const ancestors = request ? await db.withAncestors<BaseModel>(request, [models.requestGroup.type]) : [];
+              const auth = getAuthStrategies(request && withFolderSettings(request, ancestors).authentication).find(({ type }) => type === AUTH_OAUTH_2);
               if (!auth) {
                 return models.oAuth2Token.getByParentId(requestId);
               }

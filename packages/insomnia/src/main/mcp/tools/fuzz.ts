@@ -6,7 +6,7 @@ import { isSafeToRepeat } from '../../../common/security-tests';
 import * as models from '../../../models';
 import { isRequest } from '../../../models/request';
 import { FUZZ_MAX_ATTEMPTS, type FuzzAttemptResult, listFuzzPoints, runFuzz } from '../../../network/fuzz-run';
-import { assertSafeRequestUrl, fail, findWorkspaceForRequest, foreignEnvironment, json, maskValues, notFound, redactUrl } from './util';
+import { assertSafeRequestUrl, CHANGED_WHILE_ASKED, fail, findWorkspaceForRequest, foreignEnvironment, json, maskValues, notFound, redactUrl, sendStateOf } from './util';
 
 // What the user is asked before a fuzz: it sends the request once for each
 // attempt, each with a value swapped for a payload made to break things, and
@@ -113,6 +113,7 @@ export function registerFuzzTools(server: McpServer, confirm: ConfirmFuzz, { lis
       let chosen;
       let url;
       let secrets: string[] = [];
+      const asked = await sendStateOf([requestId], workspace?._id);
       try {
         const listed = await list(requestId, environmentId);
         url = listed.url;
@@ -141,6 +142,11 @@ export function registerFuzzTools(server: McpServer, confirm: ConfirmFuzz, { lis
       if (allowed !== true) {
         return fail('the user declined to fuzz the request');
       }
+      if (await sendStateOf([requestId], workspace?._id) !== asked) {
+        return fail(CHANGED_WHILE_ASKED);
+      }
+      // and it stays with the host it starts with: each attempt is rendered anew
+      let host: string | undefined;
       try {
         const summary = await run(requestId, {
           ...(environmentId === undefined ? {} : { environmentId }),
@@ -149,7 +155,14 @@ export function registerFuzzTools(server: McpServer, confirm: ConfirmFuzz, { lis
           mode: mode as FuzzMode | undefined,
           delay: delayMs,
           signal,
-          checkUrl: assertSafeRequestUrl,
+          checkUrl: sent => {
+            assertSafeRequestUrl(sent);
+            const { origin } = new URL(sent);
+            host ??= origin;
+            if (origin !== host) {
+              throw new Error(`The request now goes to ${origin}, not ${host} as the user allowed`);
+            }
+          },
         });
         const told = (attempt: FuzzAttemptResult) => ({ ...brief(attempt), position: maskValues(attempt.position, secrets) });
         const quiet = summary.attempts.filter(({ notable }) => !notable);

@@ -7,8 +7,10 @@
 // history, no cookie in the jar.
 import fs from 'node:fs';
 
+import clone from 'clone';
+
 import { type FuzzExchange, type FuzzFlag, type FuzzMode, type FuzzPayload, fuzzPlan, type FuzzPoint, fuzzPoints, judgeAttempt, withPayloads } from '../common/fuzz';
-import { RENDER_PURPOSE_GENERAL, RENDER_PURPOSE_SEND } from '../common/render';
+import { getRenderedRequestAndContext, KEEP_ON_ERROR, RENDER_PURPOSE_GENERAL, RENDER_PURPOSE_SEND } from '../common/render';
 import { isRequest } from '../models/request';
 import { getBoundedBodyBuffer } from '../models/response';
 import { runPreRequestScript } from '../scripting/request-scripts';
@@ -77,8 +79,12 @@ const load = async (requestId: string, environmentId?: string | null) => {
 // The places a request's values are, in the request as it would be sent now
 export async function listFuzzPoints(requestId: string, environmentId?: string | null): Promise<{ points: FuzzPoint[]; method: string; url: string }> {
   const { request, envId } = await load(requestId, environmentId);
-  // (listing sends nothing: a response tag set to resend would, for a send)
-  const { request: rendered } = await tryToInterpolateRequest(request, envId, RENDER_PURPOSE_GENERAL);
+  // Listing sends nothing, as a response tag set to resend would for a send. A
+  // tag that only works in one (its request has no response yet) stays as it's
+  // written: which positions there are doesn't depend on its value.
+  const { request: rendered } = await getRenderedRequestAndContext({ request, environmentId: envId, purpose: RENDER_PURPOSE_GENERAL, errorMode: KEEP_ON_ERROR });
+  // (its slashes aren't the path's)
+  rendered.url = rendered.url.replace(/{%.*?%}|{{.*?}}/g, tag => tag.replace(/[/?#&]/g, ' '));
   return { points: fuzzPoints(rendered), method: rendered.method, url: rendered.url };
 }
 
@@ -87,9 +93,12 @@ export async function runFuzz(requestId: string, { environmentId, pointIds, payl
 
   // one exchange: the request as it is, or with payloads in their positions.
   // Null when a position isn't in the request this time round.
+  let sentFirst: Parameters<typeof fuzzPoints>[0] | undefined;
   const exchange = async (variables: Record<string, unknown>, change?: { pointId: string; payload: FuzzPayload }[]): Promise<FuzzExchange | null> => {
     const scripted = await runPreRequestScript(request, { environmentId: envId || null, iterationData: variables });
     const renderResult = await tryToInterpolateRequest(scripted.request, envId, RENDER_PURPOSE_SEND, undefined, { ...variables, ...scripted.variables });
+    // (as it is: sending adds the auth's headers)
+    sentFirst ??= clone(renderResult.request);
     if (change) {
       const changed = withPayloads(renderResult.request, change);
       if (!changed) {
@@ -135,9 +144,8 @@ export async function runFuzz(requestId: string, { environmentId, pointIds, payl
     if (!baseline) {
       throw new Error('The request could not be sent');
     }
-    // the positions as the request has them now, the ones asked for
-    const { request: rendered } = await tryToInterpolateRequest(request, envId, RENDER_PURPOSE_GENERAL);
-    const points = fuzzPoints(rendered).filter(({ id }) => pointIds.includes(id));
+    // the positions as the request sent has them, the ones asked for
+    const points = fuzzPoints(sentFirst!).filter(({ id }) => pointIds.includes(id));
     const planned = fuzzPlan(points, payloads, mode, FUZZ_MAX_ATTEMPTS);
 
     const attempts: FuzzAttemptResult[] = [];

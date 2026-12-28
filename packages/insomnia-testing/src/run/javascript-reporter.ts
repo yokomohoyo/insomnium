@@ -77,20 +77,28 @@ const clean = (runnable: Runnable): TestResult => {
  */
 const cleanCycles = (obj: Error) => {
   const cache: JSON[] = [];
-  return JSON.parse(
-    JSON.stringify(obj, (_, value) => {
-      if (typeof value === 'object' && value !== null) {
-        if (cache.indexOf(value) !== -1) {
-          // Instead of going in a circle, we'll print [object Object]
-          return '' + value;
+  try {
+    return JSON.parse(
+      JSON.stringify(obj, (_, value) => {
+        if (typeof value === 'bigint') {
+          return `${value}n`;
+        }
+        if (typeof value === 'object' && value !== null) {
+          if (cache.indexOf(value) !== -1) {
+            // Instead of going in a circle, we'll print [object Object]
+            return Object.prototype.toString.call(value);
+          }
+
+          cache.push(value);
         }
 
-        cache.push(value);
-      }
-
-      return value;
-    }),
-  );
+        return value;
+      }),
+    );
+  } catch {
+    // a getter or toJSON that throws: a run that threw here would never end
+    return { message: typeof obj.message === 'string' ? obj.message : 'The error could not be shown' };
+  }
 };
 
 /**

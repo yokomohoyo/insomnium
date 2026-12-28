@@ -207,4 +207,14 @@ describe('changing a request that has secrets', () => {
     expect(await call('create_environment', { workspaceId: 'wrk_nope', name: 'E' })).toEqual({ body: { error: 'workspace not found' }, isError: true });
     expect(await models.environment.getByParentId('wrk_nope')).toBeFalsy();
   });
+
+  it("can't make the file of a service account's key the body", async () => {
+    const workspace = await models.workspace.create({ name: 'Keys' });
+    const { _id } = await models.request.create({ parentId: workspace._id, url: 'http://localhost/', authentication: [{ type: 'gcp-id-token', saFilePath: '/keys/sa.json' }] as any });
+    const update = (patch: object) => handlers.update_request({ requestId: _id, patch });
+    expect((await update({ body: { mimeType: 'application/octet-stream', fileName: '/keys/sa.json' } })).isError).toBe(true);
+    expect((await models.request.getById(_id))?.body).toEqual({});
+    // where it was, it can stay
+    expect((await update({ authentication: [{ type: 'gcp-id-token', saFilePath: '/keys/sa.json', audience: 'a' }] })).isError).toBeFalsy();
+  });
 });

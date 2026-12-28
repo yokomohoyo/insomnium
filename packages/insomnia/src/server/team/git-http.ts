@@ -116,6 +116,8 @@ export function gitHandler(store: TeamStore, dataDir: string) {
       if (!res.writableFinished && !(pushing && req.complete)) {
         killGit(cgi);
       }
+      // (nobody to wait for: a push's git finishes)
+      cgi.stdout.resume();
     });
     // a chunked push has no length to check first
     let refused = false;
@@ -141,7 +143,12 @@ export function gitHandler(store: TeamStore, dataDir: string) {
     let started = false;
     cgi.stdout.on('data', (chunk: Buffer) => {
       if (started) {
-        res.write(chunk);
+        // git makes a pack faster than a slow client reads it: it waits, rather
+        // than the pack in this server's memory
+        if (!res.write(chunk) && !res.destroyed) {
+          cgi.stdout.pause();
+          res.once('drain', () => cgi.stdout.resume());
+        }
         return;
       }
       head = Buffer.concat([head, chunk]);
