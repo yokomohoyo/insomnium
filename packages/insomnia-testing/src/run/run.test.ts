@@ -101,7 +101,7 @@ describe('run', () => {
     for (const value of ['10n', '(() => { const a = Object.create(null); a.a = a; return a; })()', "{ toJSON() { throw new Error('no'); } }"]) {
       const results = await runTests(throwing(value), { sendRequest: getMockedSendRequest() });
       expect(results.stats.failures).toBe(1);
-      expect(results.failures[0].err.message).toBe('failed');
+      expect(results.failures[0].err).toMatchObject({ message: 'failed' });
     }
   });
 });
