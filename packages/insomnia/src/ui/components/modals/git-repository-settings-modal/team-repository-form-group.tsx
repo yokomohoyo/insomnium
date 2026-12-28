@@ -1,4 +1,4 @@
-import React, { type FunctionComponent, useCallback, useEffect, useState } from 'react';
+import React, { type FunctionComponent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { docsGitSync } from '../../../../common/documentation';
 import { t } from '../../../../common/i18n';
@@ -53,16 +53,23 @@ export const TeamRepositoryFormGroup: FunctionComponent<Props> = ({ mode, onSubm
 
   const server = servers.find(item => keyOf(item) === selected);
 
+  // an answer that comes after another server was chosen isn't that one's list
+  const latestLoad = useRef(0);
   const loadCollections = useCallback(async (target: TeamServerKey, pick?: string) => {
+    const thisLoad = ++latestLoad.current;
     setCollections(null);
     setError('');
     try {
       const list = await window.main.team.collections({ url: target.url, username: target.username });
-      setCollections(list);
-      setSlug(pick || '');
+      if (thisLoad === latestLoad.current) {
+        setCollections(list);
+        setSlug(pick || '');
+      }
     } catch (err) {
-      setCollections([]);
-      setError(message(err));
+      if (thisLoad === latestLoad.current) {
+        setCollections([]);
+        setError(message(err));
+      }
     }
   }, []);
 
@@ -71,6 +78,7 @@ export const TeamRepositoryFormGroup: FunctionComponent<Props> = ({ mode, onSubm
       loadCollections(server);
       setAuthor(current => current.name ? current : { ...current, name: server.username });
     } else {
+      latestLoad.current++;
       setCollections(null);
     }
   }, [server, loadCollections]);
@@ -121,6 +129,11 @@ export const TeamRepositoryFormGroup: FunctionComponent<Props> = ({ mode, onSubm
       onSubmit={event => {
         event.preventDefault();
         if (!server || !chosen) {
+          setError(t('Choose a collection'));
+          return;
+        }
+        // the token goes to its own server only
+        if (new URL(chosen.cloneUrl).origin !== new URL(server.url).origin) {
           setError(t('Choose a collection'));
           return;
         }

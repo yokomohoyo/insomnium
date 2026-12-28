@@ -74,6 +74,10 @@ const Explorer: FC<{ kind: Kind; server: McpServerSummary; environmentId: string
         drafts.delete(draftKey(chosen));
         patchRequest(requestId, { toolArguments: { ...activeRequest.toolArguments, [`${kind}:${chosen}`]: text } });
         const rendered = text.trim() ? await tryToInterpolateRequestOrShowRenderErrorModal({ request: activeRequest, environmentId, payload: text }) : '{}';
+        if (typeof rendered !== 'string') {
+          // it didn't render, which has been shown
+          return;
+        }
         args = JSON.parse(rendered);
         if (!args || typeof args !== 'object' || Array.isArray(args)) {
           throw new Error('The arguments have to be a JSON object');

@@ -9,8 +9,9 @@ jest.mock('react-router-dom', () => ({
   useParams: () => ({ organizationId: 'org_1', projectId: 'proj_1', workspaceId: 'wrk_1' }),
   useFetcher: () => ({ submit: jest.fn() }),
 }));
+let mockRenders = true;
 jest.mock('../../../../utils/try-interpolate', () => ({
-  tryToInterpolateRequestOrShowRenderErrorModal: async ({ payload }: { payload: string }) => payload,
+  tryToInterpolateRequestOrShowRenderErrorModal: async ({ payload }: { payload: string }) => mockRenders ? payload : undefined,
 }));
 
 // The editor, arriving only when the test says so, as the real one's chunk can
@@ -85,6 +86,17 @@ describe('<WebSocketRequestForm /> when its editor loads after the message is re
     fireEvent.change(getByLabelText('Saved messages'), { target: { value: '0' } });
     await editorArrives();
     expect((getByLabelText('Message') as HTMLTextAreaElement).value).toBe('hello');
+  });
+
+  it("sends nothing when the message can't be rendered", async () => {
+    mockRenders = false;
+    const { container } = await open();
+    await act(async () => {
+      fireEvent.submit(container.querySelector('form')!);
+    });
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+    expect(send).not.toHaveBeenCalled();
+    mockRenders = true;
   });
 
   it('shows what was saved last', async () => {

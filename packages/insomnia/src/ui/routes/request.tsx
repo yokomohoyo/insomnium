@@ -260,6 +260,9 @@ export const createRequestAction: ActionFunction = async ({ request, params }) =
   return redirect(requestPath({ organizationId, projectId, workspaceId }, activeRequestId));
 };
 
+// a body of the same type with another charset is an edit of it, not another kind of body
+const withoutParameters = (mimeType?: string | null) => typeof mimeType === 'string' ? mimeType.split(';')[0].trim().toLowerCase() : mimeType;
+
 // ARCHY NOTE: ACTUAL REQUEST UPDATE IS HERE after
 export const updateRequestAction: ActionFunction = async ({ request, params }) => {
   const { requestId } = params;
@@ -269,7 +272,7 @@ export const updateRequestAction: ActionFunction = async ({ request, params }) =
   const patch = await request.json();
 
   // TODO: if gRPC, we should also copy the protofile to the destination workspace - INS-267
-  const isMimeTypeChanged = isRequest(req) && patch.body && patch.body.mimeType !== req.body.mimeType;
+  const isMimeTypeChanged = isRequest(req) && patch.body && withoutParameters(patch.body.mimeType) !== withoutParameters(req.body.mimeType);
   if (isMimeTypeChanged) {
     // (the headers change under their editor, so this one isn't an editor's own edit)
     await requestOperations.update(req, { ...patch, ...updateMimeType(req, patch.body?.mimeType) });

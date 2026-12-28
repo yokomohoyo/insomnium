@@ -14,14 +14,15 @@ jest.mock('react-router-dom', () => ({
   useParams: () => ({ requestId: 'req_1' }),
   useRouteLoaderData: () => ({ activeRequestMeta: {} }),
 }));
-jest.mock('../../../../models', () => ({ requestMeta: {} }));
+const mockPatchMeta = jest.fn();
+jest.mock('../../../hooks/use-request', () => ({ useRequestMetaPatcher: () => mockPatchMeta }));
 jest.mock('../../codemirror/code-editor', () => ({ CodeEditor: () => null }));
 jest.mock('../../modals', () => ({
   showError: jest.fn(),
 }));
 jest.mock('../websocket-preview-dropdown', () => ({
-  WebSocketPreviewModeDropdown: ({ download }: { download: () => void }) => (
-    <button onClick={download}>Save message</button>
+  WebSocketPreviewModeDropdown: ({ download, setPreviewMode }: { download: () => void; setPreviewMode: (mode: string) => void }) => (
+    <><button onClick={download}>Save message</button><button onClick={() => setPreviewMode('raw')}>Raw</button></>
   ),
 }));
 
@@ -45,6 +46,12 @@ describe('<MessageEventView /> Save Response Body', () => {
     const { getByText } = render(<MessageEventView event={event} />);
     fireEvent.click(getByText('Save message'));
   };
+
+  it('shows a message logged with nothing in it, and changes how it is shown', () => {
+    const { getByText } = render(<MessageEventView event={{ _id: 'e', type: 'message' } as unknown as WebSocketMessageEvent} />);
+    fireEvent.click(getByText('Raw'));
+    expect(mockPatchMeta).toHaveBeenCalledWith('req_1', { previewMode: 'raw' });
+  });
 
   it('saves the message', async () => {
     const target = path.join(tmpDir, 'message.json');

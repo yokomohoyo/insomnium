@@ -248,10 +248,12 @@ export const Debug: FC = () => {
 
   const { settings } = useRouteLoaderData('root') as RootLoaderData;
 
-  const grpcState = grpcStates.find(s => s.requestId === requestId);
+  // (the page stays for another collection, whose requests have none yet)
+  const newGrpcState = { requestId, ...INITIAL_GRPC_REQUEST_STATE };
+  const grpcState = grpcStates.find(s => s.requestId === requestId) || newGrpcState;
   const setGrpcState = (change: (state: GrpcRequestState) => GrpcRequestState) =>
-    setGrpcStates(state =>
-      state.map(s => (s.requestId === requestId ? change(s) : s)),
+    setGrpcStates(states =>
+      (states.some(s => s.requestId === requestId) ? states : [...states, newGrpcState]).map(s => (s.requestId === requestId ? change(s) : s)),
     );
   const reloadRequests = (requestIds: string[]) => {
     setGrpcStates(state =>
@@ -462,8 +464,11 @@ export const Debug: FC = () => {
   const navigate = useNavigate();
   // a duplicate, opened (see duplicateRequestAction)
   const duplicatedId = requestFetcher.data?.duplicatedId;
+  // once: navigate is another function in another collection, and would come back here
+  const opened = useRef<string>();
   useEffect(() => {
-    if (duplicatedId) {
+    if (duplicatedId && opened.current !== duplicatedId) {
+      opened.current = duplicatedId;
       navigate(requestPath({ organizationId, projectId, workspaceId }, duplicatedId));
     }
   }, [duplicatedId, navigate, organizationId, projectId, workspaceId]);

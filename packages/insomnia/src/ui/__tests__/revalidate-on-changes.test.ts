@@ -89,15 +89,15 @@ const window = async () => {
           return data({ error: 'no' }, { status: 400 });
         },
       },
-      {
-        path: 'new',
+      ...['new', 'run-all-tests'].map(path => ({
+        path,
         action: async () => {
           await new Promise<void>(resolve => {
             state.finishAction = resolve;
           });
           return redirect('/item');
         },
-      },
+      })),
       {
         // slow the first time (a revalidation runs it again, for the fetcher)
         path: 'slow',
@@ -402,6 +402,19 @@ describe('a save while the window refreshes', () => {
     expect(await change({ activeEnvironmentId: 'env_b' })).toBe(1);
     expect(router.state.loaderData[':workspaceId'].activeWorkspaceMeta.activeEnvironmentId).toBe('env_b');
     expect(await change({ activeGlobalEnvironmentId: 'env_g' })).toBe(1);
+    stop();
+  });
+
+  it('opens the result of a test run whose write arrives before it finishes', async () => {
+    const { router, state } = await window();
+    const db = fakeDatabase();
+    const stop = revalidateOnDatabaseChanges(router, db);
+    router.fetch('run', 'root', '/run-all-tests', { formMethod: 'post', formData: new FormData() });
+    await until(() => state.finishAction);
+    db.emit('UnitTest');
+    state.finishAction!();
+    await settled(router);
+    expect(router.state.location.pathname).toBe('/item');
     stop();
   });
 });

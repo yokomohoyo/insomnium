@@ -24,6 +24,7 @@ export const DescribeRequestModal = ({ onHide, onCreate, endpoint, model, variab
   variables: string[];
 }) => {
   const modalRef = useRef<ModalHandle>(null);
+  const closed = useRef(false);
   const [description, setDescription] = useState('');
   const [isWriting, setWriting] = useState(false);
   const [error, setError] = useState('');
@@ -37,6 +38,10 @@ export const DescribeRequestModal = ({ onHide, onCreate, endpoint, model, variab
     setError('');
     try {
       const reply = await window.main.ai.chat({ messages: requestPrompt(description, variables) });
+      if (closed.current) {
+        // cancelled while it was being written
+        return;
+      }
       onCreate(parseRequestReply(reply));
       modalRef.current?.hide();
     } catch (err) {
@@ -47,7 +52,13 @@ export const DescribeRequestModal = ({ onHide, onCreate, endpoint, model, variab
 
   return (
     <OverlayContainer onClick={e => e.stopPropagation()}>
-      <Modal ref={modalRef} onHide={onHide}>
+      <Modal
+        ref={modalRef}
+        onHide={() => {
+        closed.current = true;
+        onHide?.();
+      }}
+      >
         <ModalHeader>New Request from a Description</ModalHeader>
         <ModalBody className="pad">
           <div className="form-control form-control--outlined">

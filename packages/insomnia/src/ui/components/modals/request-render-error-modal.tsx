@@ -37,10 +37,11 @@ export const RequestRenderErrorModal = forwardRef<RequestRenderErrorModalHandle,
     },
   }), []);
 
-  const fullPath = `Request.${error?.path}`;
-  const result = JSONPath({ json: request, path: `$.${error?.path}` });
+  // (a message or arguments, which aren't a field of the request, have no path)
+  const fullPath = error?.path ? `Request.${error.path}` : 'the message or arguments';
+  const result = error?.path ? JSONPath({ json: request, path: `$.${error.path}` }) : null;
   const template = result && result.length ? result[0] : null;
-  const locationLabel = template?.includes('\n') ? `line ${error?.location.line} of` : null;
+  const locationLabel = typeof template === 'string' && template.includes('\n') ? `line ${error?.location.line} of` : null;
 
   return (
     <Modal ref={modalRef}>

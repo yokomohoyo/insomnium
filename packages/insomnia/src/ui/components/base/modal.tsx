@@ -6,6 +6,11 @@ import { createKeybindingsHandler } from '../keydown-binder';
 // appear over top of an existing one.
 let globalZIndex = 1000;
 
+// The open modals, by how high each is: Escape closes the top one only, once a
+// key press, which gets to more than one listener
+const openModals = new Map<object, number>();
+const usedEscapes = new WeakSet<Event>();
+
 // what Tab can reach in a modal
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -139,8 +144,23 @@ export const Modal = forwardRef<ModalHandle, ModalProps>(({
     return () => closeElements.forEach(element => element.removeEventListener('click', hide));
   }, [hide, open]);
 
+  const [thisModal] = useState(() => ({}));
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    openModals.set(thisModal, zIndex);
+    return () => {
+      openModals.delete(thisModal);
+    };
+  }, [open, thisModal, zIndex]);
+
   const handleKeydown = createKeybindingsHandler({
-    'Escape': () => {
+    'Escape': event => {
+      if (!open || usedEscapes.has(event) || openModals.get(thisModal) !== Math.max(...openModals.values())) {
+        return;
+      }
+      usedEscapes.add(event);
       hide();
     },
   });

@@ -7,8 +7,8 @@ import { writeToFile } from '../../../common/write-to-file';
 import type { CurlEvent, CurlMessageEvent } from '../../../main/network/curl';
 import type { WebSocketEvent, WebSocketMessageEvent } from '../../../main/network/websocket';
 import { hexDump, loggedBytes } from '../../../main/network/websocket-frames';
-import { requestMeta } from '../../../models';
 import { jsonPrettify } from '../../../utils/prettify/json';
+import { useRequestMetaPatcher } from '../../hooks/use-request';
 import type { RequestLoaderData } from '../../routes/request';
 import { CodeEditor } from '../codemirror/code-editor';
 import { showError } from '../modals';
@@ -42,7 +42,7 @@ export const MessageEventView: FC<Props<CurlMessageEvent | WebSocketMessageEvent
   const { requestId } = useParams() as { requestId: string };
   // a binary frame's bytes (base64 in the log, or Buffer's JSON in an older one)
   const bytes = loggedBytes(event as WebSocketMessageEvent);
-  const raw = bytes ? bytes.toString() : event.data.toString();
+  const raw = bytes ? bytes.toString() : (event.data ?? '').toString();
 
   const handleDownloadResponseBody = useCallback(async () => {
     const { canceled, filePath: outputPath } = await window.dialog.showSaveDialog({
@@ -68,8 +68,10 @@ export const MessageEventView: FC<Props<CurlMessageEvent | WebSocketMessageEvent
     window.clipboard.writeText(bytes ? bytes.toString('base64') : raw);
   }, [bytes, raw]);
 
-  const setPreviewMode = async (previewMode: PreviewMode) => {
-    return requestMeta.updateOrCreateByParentId(requestId, { previewMode });
+  // (through the route, so what's shown changes with it)
+  const patchRequestMeta = useRequestMetaPatcher();
+  const setPreviewMode = (previewMode: PreviewMode) => {
+    patchRequestMeta(requestId, { previewMode });
   };
 
   // TODO(johnwchadwick): Maybe shouldn't try if it's too large.

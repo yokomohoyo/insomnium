@@ -42,7 +42,7 @@ export const BodyEditor: FC<Props> = ({
   const handleRawChange = useCallback((rawValue: string) => {
     const body = typeof request.body.mimeType !== 'string'
       ? { text: rawValue }
-      : { mimeType: request.body.mimeType.split(';')[0], text: rawValue };
+      : { mimeType: request.body.mimeType, text: rawValue };
     patchRequest(requestId, { body });
   }, [patchRequest, request.body.mimeType, requestId]);
 

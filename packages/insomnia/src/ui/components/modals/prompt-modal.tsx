@@ -49,6 +49,7 @@ export const PromptModal = forwardRef<PromptModalHandle, ModalProps>((_, ref) =>
   const inputRef = useRef<HTMLInputElement>(null);
   // one prompt at a time: those asked for while one is open wait their turn
   const open = useRef(false);
+  const current = useRef<PromptModalOptions>();
   const waiting = useRef<PromptModalOptions[]>([]);
   const [asked, setAsked] = useState(0);
 
@@ -72,6 +73,7 @@ export const PromptModal = forwardRef<PromptModalHandle, ModalProps>((_, ref) =>
 
   const ask = useCallback((options: PromptModalOptions) => {
     open.current = true;
+    current.current = options;
     setState({
       ...options,
       loading: false,
@@ -85,7 +87,8 @@ export const PromptModal = forwardRef<PromptModalHandle, ModalProps>((_, ref) =>
       return;
     }
     // (one it asks for waits behind those already waiting)
-    state.onHide?.();
+    // (the one asked, which may not be rendered yet)
+    current.current?.onHide?.();
     open.current = false;
     const next = waiting.current.shift();
     if (next) {

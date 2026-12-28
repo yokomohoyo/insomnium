@@ -76,3 +76,8 @@ it('sends a cookie whose domain was typed with a dot or capitals', () => {
     expect(jarFromCookies([{ key: 'a', value: 'b', domain, path: '/' } as Cookie]).getCookieStringSync('http://example.com/')).toBe('a=b');
   }
 });
+
+it('sends a cookie whose expiry was stored as null', () => {
+  const jar = jarFromCookies([{ key: 'sid', value: 'v', domain: 'a.test', path: '/', expires: null } as unknown as Cookie]);
+  expect(jar.getCookieStringSync('http://a.test/')).toBe('sid=v');
+});

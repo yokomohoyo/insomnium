@@ -63,4 +63,22 @@ describe('<Modal />', () => {
     await act(() => new Promise(resolve => setTimeout(resolve)));
     expect(document.activeElement).toBe(behind);
   });
+
+  it('closes the top one only for Escape', () => {
+    const [under, top] = [createRef<ModalHandle>(), createRef<ModalHandle>()];
+    const closed: string[] = [];
+    const view = render(<>
+      <Modal ref={under} onHide={() => closed.push('under')}><ModalHeader>Under</ModalHeader></Modal>
+      <Modal ref={top} onHide={() => closed.push('top')}><ModalHeader>Top</ModalHeader></Modal>
+    </>);
+    act(() => under.current?.show());
+    act(() => top.current?.show());
+
+    fireEvent.keyDown(view.getByRole('dialog', { name: 'Top' }), { key: 'Escape', code: 'Escape' });
+    expect(closed).toEqual(['top']);
+    fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape' });
+    expect(closed).toEqual(['top', 'under']);
+    fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape' });
+    expect(closed).toEqual(['top', 'under']);
+  });
 });

@@ -1,6 +1,6 @@
 import classnames from 'classnames';
 import clone from 'clone';
-import React, { type FC, useCallback, useEffect, useState } from 'react';
+import React, { type FC, useCallback, useEffect, useRef, useState } from 'react';
 import { useMount } from 'react-use';
 
 import { database as db } from '../../../common/database';
@@ -61,6 +61,7 @@ const sortRequests = (_models: (Request | RequestGroup)[], parentId: string) => 
   return sortedModels;
 };
 export const TagEditor: FC<Props> = props => {
+  const latestUpdate = useRef(0);
   const [state, setState] = useState<State>({
     activeTagData: null,
     activeTagDefinition: null,
@@ -192,7 +193,7 @@ export const TagEditor: FC<Props> = props => {
     noCallback = false,
   ) {
     const start = Date.now();
-    setState(state => ({ ...state, rendering: true }));
+    const thisUpdate = ++latestUpdate.current;
     let preview = '';
     let error = '';
     let activeTagData: NunjucksParsedTag | null = tagData;
@@ -210,33 +211,45 @@ export const TagEditor: FC<Props> = props => {
         rawValue: templateUtils.unTokenizeTag(state.activeTagData),
       };
     }
-    let template;
+    let template: string | undefined;
     if (activeTagData) {
       try {
         template =
           typeof activeTagData.rawValue === 'string'
             ? activeTagData.rawValue
             : templateUtils.unTokenizeTag(activeTagData);
-        preview = await handleRender(template);
       } catch (err) {
         error = err.message;
       }
     }
 
+    // The tag as it's now, before its preview: that can take as long as a
+    // request does, and what's typed (or Done) meanwhile goes on from this one
     setState(state => ({
       ...state,
       tagDefinitions,
       activeTagData,
       error,
       activeTagDefinition: tagDefinition,
+      rendering: true,
     }));
     // Call the callback if we need to
     if (!noCallback) {
       props.onChange(template);
     }
+    if (template !== undefined) {
+      try {
+        preview = await handleRender(template);
+      } catch (err) {
+        error = err.message;
+      }
+    }
     // Make rendering take at least this long so we can see a spinner
     await delay(300 - (Date.now() - start));
-    setState(state => ({ ...state, rendering: false, preview }));
+    // (one overtaken by a later edit's isn't this tag's)
+    if (latestUpdate.current === thisUpdate) {
+      setState(state => ({ ...state, rendering: false, preview, error }));
+    }
   }
 
   function resolveRequestGroupPrefix(requestGroupId: string, allRequestGroups: any[]) {
