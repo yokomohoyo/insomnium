@@ -2,7 +2,7 @@ import '../css/styles.css';
 
 import type { IconProp } from '@fortawesome/fontawesome-svg-core';
 import type { IpcRendererEvent } from 'electron';
-import React, { Fragment, useEffect, useState } from 'react';
+import React, { Fragment, useEffect, useRef, useState } from 'react';
 import {
   Breadcrumbs,
   Button,
@@ -115,9 +115,13 @@ const Root = () => {
   const [isDecoderOpen, setDecoderOpen] = useState(false);
   const patchSettings = useSettingsPatcher();
 
+  // (with the query it was opened with: the sort order, a filter)
+  const search = useRef(location.search);
+  search.current = location.search;
   useEffect(() => {
       navigate({
         pathname: location.pathname,
+        search: search.current,
         hash: 'revalidate=true',
       });
   }, [location.pathname, navigate]);

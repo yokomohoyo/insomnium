@@ -301,7 +301,7 @@ export const GraphQLEditor: FC<Props> = ({
     try {
       const variables = JSON.parse(variablesInput || '{}');
 
-      const content = getGraphQLContent(state.body, undefined, operationName, variables);
+      const content = getGraphQLContent(state.body, undefined, undefined, variables);
       onChange(content);
       setState(state => ({
         ...state,
@@ -310,7 +310,7 @@ export const GraphQLEditor: FC<Props> = ({
       }));
     } catch (err) {
       // kept as typed: half written, or not JSON until it's rendered ({"id": {{ id }}})
-      onChange(getGraphQLContent(state.body, undefined, operationName, variablesInput));
+      onChange(getGraphQLContent(state.body, undefined, undefined, variablesInput));
       setState(state => ({ ...state, body: { ...state.body, variables: variablesInput }, variablesSyntaxError: err.message }));
     }
   };
@@ -318,23 +318,14 @@ export const GraphQLEditor: FC<Props> = ({
     try {
       const documentAST = parse(query);
       const operations = documentAST.definitions.filter(isOperationDefinition)?.map(def => def.name?.value || '');
-      // default to first operation when none selected
-      let operationName = state.body.operationName || operations[0] || '';
-      if (operations.length && state.body.operationName) {
-        const operationsChanged = state.operations.join() !== operations.join();
-        const operationNameWasChanged = !operations.includes(state.body.operationName);
-        if (operationsChanged && operationNameWasChanged) {
-          // preserve selection during name change or fallback to first operation
-          const oldPosition = state.operations.indexOf(state.body.operationName);
-          operationName = operations[oldPosition] || operations[0] || '';
-        }
-      }
+      // the one selected, by its place if it was renamed, or else the first: a
+      // server refuses a name that isn't in the query
+      const selected = state.body.operationName || '';
+      const operationName = operations.includes(selected)
+        ? selected
+        : operations[state.operations.indexOf(selected)] || operations[0] || '';
 
-      if (!operationName) {
-        delete state.body.operationName;
-      }
-
-      const content = getGraphQLContent(state.body, query, operationName);
+      const content = getGraphQLContent({ ...state.body, operationName: undefined }, query, operationName);
       onChange(content);
 
       setState(state => ({
@@ -349,7 +340,7 @@ export const GraphQLEditor: FC<Props> = ({
       setState(state => ({
         ...state,
         documentAST: null,
-        body: { ...state.body, query, operationName: query ? state.body.operationName : 'Operations' },
+        body: { ...state.body, query, operationName: query ? state.body.operationName : undefined },
         operations: query ? state.operations : [],
       }));
     }

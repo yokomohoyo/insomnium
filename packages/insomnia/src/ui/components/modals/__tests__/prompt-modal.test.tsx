@@ -54,4 +54,16 @@ describe('<PromptModal />', () => {
     answer('two');
     expect(answers).toEqual(['First: one', 'Second: two']);
   });
+
+  it('cancels one prompt for one Escape', () => {
+    const cancelled: string[] = [];
+    const ref = createRef<PromptModalHandle>();
+    const view = render(<PromptModal ref={ref} />);
+    act(() => ['One', 'Two', 'Three'].forEach(title => ref.current?.show({ title, onHide: () => void cancelled.push(title) })));
+    fireEvent.keyDown(document.getElementById('prompt-input')!, { key: 'Escape', code: 'Escape' });
+    expect(cancelled).toEqual(['One']);
+    expect(view.queryByText('Two')).not.toBeNull();
+    fireEvent.keyDown(document.getElementById('prompt-input')!, { key: 'Escape', code: 'Escape' });
+    expect(cancelled).toEqual(['One', 'Two']);
+  });
 });

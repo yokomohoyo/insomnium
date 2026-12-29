@@ -267,8 +267,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(({
 
   useDocBodyKeyboardShortcuts({
     beautifyRequestBody: () => {
-      if (mode?.includes('json') || mode?.includes('xml')) {
-        maybePrettifyAndSetValue(codeMirror.current?.getValue());
+      // (a response beside it isn't what's being written)
+      if (!readOnly && (mode?.includes('json') || mode?.includes('xml'))) {
+        maybePrettifyAndSetValue(codeMirror.current?.getValue(), true);
       }
     },
   });

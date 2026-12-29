@@ -38,7 +38,15 @@ export const jarFromCookies = (cookies: Cookie[] | CookieModel[]) => {
     const copy = JSON.stringify({
       cookies: (cookies as CookieModel[]).map(cookie => {
         const plain = cookie instanceof Cookie ? cookie.toJSON() : cookie;
-        return typeof plain?.domain === 'string' ? { ...plain, domain: canonicalCookieDomain(plain.domain) } : plain;
+        if (!plain) {
+          return plain;
+        }
+        return {
+          ...plain,
+          ...(typeof plain.domain === 'string' ? { domain: canonicalCookieDomain(plain.domain) } : {}),
+          // (as the cookie editor stored a session cookie's once)
+          ...(plain.expires === null ? { expires: 'Infinity' } : {}),
+        };
       }),
     });
     jar = CookieJar.fromJSON(copy);

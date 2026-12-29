@@ -18,11 +18,13 @@ export const useRequestSetter = () => {
   const { organizationId, projectId, workspaceId } = useParams<{ organizationId: string; projectId: string; workspaceId: string }>();
   const fetcher = useFetcher();
   return (requestId: string, patch: Partial<GrpcRequest> | Partial<Request> | Partial<WebSocketRequest> | Partial<McpRequest>) => {
-    trackSave(fetcher.submit(JSON.stringify(patch), {
+    const saved = fetcher.submit(JSON.stringify(patch), {
       action: requestPath({ organizationId, projectId, workspaceId }, requestId, 'update'),
       method: 'post',
       encType: 'application/json',
-    }));
+    });
+    trackSave(saved);
+    return saved;
   };
 };
 

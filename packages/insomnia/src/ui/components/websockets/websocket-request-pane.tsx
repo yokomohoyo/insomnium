@@ -170,6 +170,10 @@ export const WebSocketRequestForm: FC<FormProps> = ({
   const openAndSend = async (request: WebSocketRequest, payload: string) => {
       const { socketIo, mqtt } = protocolsOf(request);
       const renderedMessage = await tryToInterpolateRequestOrShowRenderErrorModal({ request, environmentId, payload });
+      if (typeof renderedMessage !== 'string') {
+        // it didn't render, which has been shown
+        return;
+      }
       const readyState = await window.main.webSocket.readyState.getCurrent({ requestId: request._id });
       if (socketIo) {
         if (!readyState) {
@@ -184,7 +188,11 @@ export const WebSocketRequestForm: FC<FormProps> = ({
           showAlert({ title: 'MQTT', message: 'Connect first (the button by the URL), then publish.' });
           return;
         }
-        const topic = (await tryToInterpolateRequestOrShowRenderErrorModal({ request, environmentId, payload: mqtt.topic })).trim();
+        const renderedTopic = await tryToInterpolateRequestOrShowRenderErrorModal({ request, environmentId, payload: mqtt.topic });
+        if (typeof renderedTopic !== 'string') {
+          return;
+        }
+        const topic = renderedTopic.trim();
         if (!topic) {
           showAlert({ title: 'MQTT', message: 'Choose the topic to publish to, by the message.' });
           return;
@@ -358,8 +366,9 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
     let isMounted = true;
     const fn = async () => {
       const payload = await models.webSocketPayload.getByParentId(requestId);
-      if (isMounted && payload) {
-        setPreviewMode(payload.mode);
+      if (isMounted) {
+        // (one with no message, or saved without its type, isn't the last one's)
+        setPreviewMode(payload?.mode || CONTENT_TYPE_JSON);
       }
     };
     fn();

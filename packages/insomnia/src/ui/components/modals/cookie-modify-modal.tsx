@@ -32,12 +32,8 @@ export const CookieModifyModal = ((props: ModalProps & CookieModifyModalOptions)
       return;
     }
     const newcookie = clone(nextCookie);
-    // transform to Date object or fallback to null
-    let dateFormat = null;
-    if (newcookie.expires && isValid(new Date(newcookie.expires))) {
-      dateFormat = new Date(newcookie.expires);
-    }
-    newcookie.expires = dateFormat;
+    // a date, or a session cookie's: null is neither, and fails where it's read
+    newcookie.expires = newcookie.expires && isValid(new Date(newcookie.expires)) ? new Date(newcookie.expires) : 'Infinity';
     setCookie(newcookie);
 
     // only this one, in the jar as it's stored now

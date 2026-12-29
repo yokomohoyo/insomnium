@@ -137,7 +137,7 @@ const RealtimeActiveResponsePane: FC<{ response: WebSocketResponse | Response }>
     // Filter out events that don't match the search query
     if (searchQuery) {
       if (event.type === 'message') {
-        return event.data.toString().toLowerCase().includes(searchQuery.toLowerCase());
+        return (event.data ?? '').toString().toLowerCase().includes(searchQuery.toLowerCase());
       }
       if (event.type === 'error') {
         return event.message.toLowerCase().includes(searchQuery.toLowerCase());
@@ -157,6 +157,7 @@ const RealtimeActiveResponsePane: FC<{ response: WebSocketResponse | Response }>
     setSelectedEvent(null);
     setSearchQuery('');
     setClearEventsBefore(null);
+    setEventType(undefined);
   }, [response._id]);
 
   // how much of the timeline's file has been read: only what's new is, as it grows
@@ -234,7 +235,7 @@ const RealtimeActiveResponsePane: FC<{ response: WebSocketResponse | Response }>
                       gap: 'var(--padding-sm)',
                     }}
                   >
-                    <select aria-label="Event type" disabled={protocol === 'curl'} onChange={e => setEventType(e.currentTarget.value as CurlEvent['type'])}>
+                    <select aria-label="Event type" disabled={protocol === 'curl'} value={eventType || ''} onChange={e => setEventType(e.currentTarget.value as CurlEvent['type'] || undefined)}>
                       <option value="">All</option>
                       <option value="message">Message</option>
                       <option value="open">Open</option>

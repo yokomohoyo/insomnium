@@ -269,8 +269,10 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({
                     const request = await latestRequest();
                     const rendered = await tryToInterpolateRequestOrShowRenderErrorModal({ request, environmentId, payload: { url: request.url, metadata: request.metadata } });
                     const methods = await window.main.grpc.loadMethodsFromReflection(rendered);
-                    setGrpcState(state => ({ ...state, methods, methodsOf: '' }));
-                    patchRequest(requestId, { protoFileId: '', protoMethodName: '' });
+                    // (saved first: while the request still has its proto file,
+                    // that file's methods would be loaded over these)
+                    await patchRequest(requestId, { protoFileId: '', protoMethodName: '' });
+                    setGrpcState(state => ({ ...state, methods, methodsOf: '', method: undefined }));
                   } catch (error) {
                     showModal(ErrorModal, { error });
                   }

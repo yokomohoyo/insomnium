@@ -25,8 +25,8 @@ const CookieRow: FC<{
   cookie: Cookie;
   index: number;
   deleteCookie: (cookie: Cookie) => void;
-}> = ({ cookie, index, deleteCookie }) => {
-  const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
+  editCookie: (cookie: Cookie) => void;
+}> = ({ cookie, index, deleteCookie, editCookie }) => {
   const c = ToughCookie.fromJSON(cookie);
   const cookieString = c ? cookieToString(c) : '';
   return <tr className="selectable" key={index}>
@@ -39,7 +39,7 @@ const CookieRow: FC<{
     <td onClick={() => { }} className="text-right no-wrap">
       <button
         className="btn btn--super-compact btn--outlined"
-        onClick={() => setIsCookieModalOpen(true)}
+        onClick={() => editCookie(cookie)}
         title="Edit cookie properties"
       >
         Edit
@@ -52,12 +52,6 @@ const CookieRow: FC<{
       >
         <i className="fa fa-trash-o" />
       </PromptButton>
-      {isCookieModalOpen && (
-        <CookieModifyModal
-          cookie={cookie}
-          onHide={() => setIsCookieModalOpen(false)}
-        />
-      )}
     </td>
   </tr>;
 
@@ -70,6 +64,8 @@ export const CookieList: FC<CookieListProps> = ({
   newCookieDomainName,
   handleCookieDelete,
 }) => {
+  // not in its row, which goes when an edit takes the cookie out of the filter
+  const [editing, setEditing] = useState<Cookie | null>(null);
   const addCookie = useCallback(() => handleCookieAdd({
     id: uuidv4(),
     key: 'foo',
@@ -144,6 +140,7 @@ export const CookieList: FC<CookieListProps> = ({
             // eslint-disable-next-line react/no-array-index-key -- rows are addressed by position, and the tbody remounts when the count changes
             key={i}
             deleteCookie={handleCookieDelete}
+            editCookie={setEditing}
           />
         ))}
       </tbody>
@@ -156,5 +153,6 @@ export const CookieList: FC<CookieListProps> = ({
         </button>
       </p>
     </div>}
+    {editing && <CookieModifyModal key={editing.id} cookie={editing} onHide={() => setEditing(null)} />}
   </div>;
 };

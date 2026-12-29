@@ -1,4 +1,4 @@
-import React, { type FC, type ReactNode, useCallback } from 'react';
+import React, { type FC, type ReactNode, useCallback, useState } from 'react';
 import { useParams, useRouteLoaderData } from 'react-router-dom';
 
 import {
@@ -123,6 +123,9 @@ export const AuthStrategiesEditor: FC<StrategiesEditorProps> = ({ authentication
   const [authentication, onChange] = useLatestList<RequestAuthentication | undefined | null>(
     given, next => save(next as RequestAuthenticationStrategy[]), list => JSON.stringify(list) ?? '');
   const strategies = getAuthStrategies(authentication);
+  // one removed puts another of its type in its place, whose editors would
+  // go on showing (and saving) what the removed one had
+  const [removed, setRemoved] = useState(0);
 
   if (strategies.length === 0) {
     return <EmptyState inheritedFrom={inheritedFrom} />;
@@ -133,7 +136,7 @@ export const AuthStrategiesEditor: FC<StrategiesEditorProps> = ({ authentication
       {strategies.map((strategy, index) => (
         <AuthStrategyProvider
           // eslint-disable-next-line react/no-array-index-key -- a strategy has no id: its position is what patches address
-          key={`${strategy.type || 'none'}-${index}`}
+          key={`${strategy.type || 'none'}-${index}-${removed}`}
           strategy={strategy}
           strategyIndex={index}
           patch={p => onChange(latest => patchAuthStrategy(latest, index, p))}
@@ -156,7 +159,10 @@ export const AuthStrategiesEditor: FC<StrategiesEditorProps> = ({ authentication
               )}
               <button
                 className="btn btn--clicky"
-                onClick={() => onChange(latest => removeAuthStrategy(latest, index))}
+                onClick={() => {
+                  onChange(latest => removeAuthStrategy(latest, index));
+                  setRemoved(removed + 1);
+                }}
                 disabled={disabled}
                 title="Remove this auth strategy"
               >

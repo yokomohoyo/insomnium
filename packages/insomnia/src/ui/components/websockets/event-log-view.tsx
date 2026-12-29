@@ -121,7 +121,8 @@ const getMessage = (event: WebSocketEvent | CurlEvent): string => {
         return `Binary, ${bytes.length} bytes: ${first}${bytes.length > 16 ? ' …' : ''}`;
       }
       // the start of it: a row shows no more, and a whole one of 1 MB is slow to lay out
-      return event.data.toString().slice(0, MAX_ROW_TEXT);
+      // (one with nothing in it was logged by older versions)
+      return (event.data ?? '').toString().slice(0, MAX_ROW_TEXT);
     }
     case 'open': {
       return 'Connected successfully';

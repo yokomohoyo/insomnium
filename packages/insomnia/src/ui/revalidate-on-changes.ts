@@ -45,8 +45,9 @@ const isShown = (router: Router, doc: BaseModel) =>
 
 // Actions that can take as long as a server does, and redirect nowhere: a window
 // shows what others change meanwhile. Waiting for them hid it, for good when a
-// connection was never answered.
-const LONG_ACTION = /\/(send|connect|run|run-all-tests)$/;
+// connection was never answered. (Running tests takes long too, but opens the
+// result: a revalidation meanwhile would drop that.)
+const LONG_ACTION = /\/(send|connect)$/;
 const isLong = (fetcher: { formAction?: string }) => LONG_ACTION.test((fetcher.formAction || '').split('?')[0]);
 
 // A window's navigation, or a fetcher's action (submitting, then loading what

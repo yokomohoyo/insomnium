@@ -24,7 +24,7 @@ import { SvgIcon } from '../components/svg-icon';
 import { Button } from '../components/themed-button';
 import { UnitTestEditable } from '../components/unit-test-editable';
 import { useOutsideChanges } from '../hooks/use-outside-changes';
-import { settleEdits } from '../pending-edits';
+import { settleEdits, trackSave } from '../pending-edits';
 import { testSuitePath, unitTestPath } from './paths';
 
 const HeaderButton = styled(Button)({
@@ -118,13 +118,13 @@ const UnitTestItemView = ({
         <UnitTestEditable
           onSubmit={name =>
             name &&
-            updateUnitTestFetcher.submit(
+            trackSave(updateUnitTestFetcher.submit(
               { name },
               {
                 action: unitTestPath({ organizationId, projectId, workspaceId }, unitTestSuite._id, unitTest._id, 'update'),
                 method: 'post',
               }
-            )
+            ))
           }
           value={`${updateUnitTestFetcher.formData?.get('name') ?? ''}` || unitTest.name}
         />
@@ -159,13 +159,14 @@ const UnitTestItemView = ({
         }}
         lintOptions={lintOptions}
         onChange={code =>
-          updateUnitTestFetcher.submit(
+          // (a run waits for it: settleEdits)
+          trackSave(updateUnitTestFetcher.submit(
             { code },
             {
               action: unitTestPath({ organizationId, projectId, workspaceId }, unitTestSuite._id, unitTest._id, 'update'),
               method: 'post',
             }
-          )
+          ))
         }
         mode="javascript"
         placeholder=""
