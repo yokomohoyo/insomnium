@@ -95,4 +95,13 @@ describe('run', () => {
 
     expect(err).not.toBeNull();
   });
+
+  it("ends for a test whose error can't be written as JSON", async () => {
+    const throwing = (value: string) => exampleTestWithRequest.replace('const resp', `throw Object.assign(new Error('failed'), { value: ${value} });\n    const resp`);
+    for (const value of ['10n', '(() => { const a = Object.create(null); a.a = a; return a; })()', "{ toJSON() { throw new Error('no'); } }"]) {
+      const results = await runTests(throwing(value), { sendRequest: getMockedSendRequest() });
+      expect(results.stats.failures).toBe(1);
+      expect(results.failures[0].err).toMatchObject({ message: 'failed' });
+    }
+  });
 });

@@ -99,4 +99,20 @@ describe('axiosRequest used for git-sync', () => {
       }
     });
   });
+
+  it("checks the server's certificate, or doesn't, inside a proxy's tunnel as the settings say", async () => {
+    for (const [proxy, Agent] of [['http://proxy.test:8080', HttpsProxyAgent], ['socks5://proxy.test:1080', SocksProxyAgent]] as const) {
+      for (const validateSSL of [true, false]) {
+        const connect = jest.spyOn(Agent.prototype as any, 'connect').mockResolvedValue({} as never);
+        (axios as unknown as jest.Mock).mockImplementation(async (config: any) => {
+          await config.httpsAgent.connect({}, { host: 'git.test', port: 443, secureEndpoint: true });
+          return { config, data: {}, headers: {}, request: {}, status: 200, statusText: 'OK' };
+        });
+        (models.settings.getOrCreate as unknown as jest.Mock).mockImplementation(() => ({ proxyEnabled: true, httpProxy: proxy, httpsProxy: proxy, noProxy: '', validateSSL }));
+        await axiosRequest({ url: 'https://git.test/a.git' });
+        expect(connect.mock.calls[0][1]).toMatchObject({ host: 'git.test', rejectUnauthorized: validateSSL });
+        connect.mockRestore();
+      }
+    }
+  });
 });

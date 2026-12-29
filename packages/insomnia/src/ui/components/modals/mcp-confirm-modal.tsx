@@ -1,4 +1,4 @@
-import React, { type FC, useEffect, useRef, useState } from 'react';
+import React, { type FC, Fragment, useEffect, useRef, useState } from 'react';
 
 import type { InAppQuestion } from '../../../main/mcp/ask-in-app';
 import { Modal, type ModalHandle } from '../base/modal';
@@ -11,12 +11,18 @@ import { ModalHeader } from '../base/modal-header';
 // command. The main process asks, this shows the question, and only a click
 // on the yes button is a yes: closing it any other way is a no, as is the
 // client giving up on its request. One question at a time, in the order asked.
+// how long a question is on show before it can be answered yes: a second click
+// or Enter meant for the one before isn't an answer to it
+const READ_FIRST_MS = 500;
+
 export const McpConfirmModal: FC = () => {
   const modalRef = useRef<ModalHandle>(null);
   const [questions, setQuestions] = useState<InAppQuestion[]>([]);
   const question = questions[0];
   // the question on show, until it has been answered
   const asking = useRef<string>();
+  const answeredAt = useRef(0);
+  const [readyFor, setReadyFor] = useState<string>();
 
   useEffect(() => {
     const unsubscribeAsk = window.main.on('mcp.confirm', (_, asked: InAppQuestion) => {
@@ -43,12 +49,21 @@ export const McpConfirmModal: FC = () => {
     }
   }, [question]);
 
+  useEffect(() => {
+    if (!question) {
+      return;
+    }
+    const timer = setTimeout(() => setReadyFor(question.id), READ_FIRST_MS);
+    return () => clearTimeout(timer);
+  }, [question]);
+
   const answer = (allowed: boolean) => {
     const id = asking.current;
     if (!id) {
       return;
     }
     asking.current = undefined;
+    answeredAt.current = Date.now();
     window.main.answerMcpConfirm(id, allowed);
     setQuestions(waiting => waiting.filter(asked => asked.id !== id));
   };
@@ -56,6 +71,8 @@ export const McpConfirmModal: FC = () => {
   return (
     // (closed with Escape, the × or a click outside: a no)
     <Modal ref={modalRef} onHide={() => answer(false)}>
+      {/* (each question's own, so the focus is on its no) */}
+      <Fragment key={question?.id}>
       <ModalHeader>
         {question?.type === 'warning' ? <i className="fa fa-triangle-exclamation warning space-right" aria-hidden /> : null}
         {question?.title}
@@ -67,14 +84,15 @@ export const McpConfirmModal: FC = () => {
       <ModalFooter>
         <div>
           {/* the default: Enter on a dialog that has just opened declines */}
-          <button className="btn" autoFocus onClick={() => answer(false)}>
+          <button className="btn" autoFocus onClick={() => Date.now() - answeredAt.current > READ_FIRST_MS && answer(false)}>
             {question?.no}
           </button>
-          <button className="btn" onClick={() => answer(true)}>
+          <button className="btn" disabled={readyFor !== question?.id} onClick={() => answer(true)}>
             {question?.yes}
           </button>
         </div>
       </ModalFooter>
+      </Fragment>
     </Modal>
   );
 };

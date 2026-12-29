@@ -423,9 +423,9 @@ export const createConfiguredCurlInstance = ({
   }
 
   // Set maximum amount of redirects allowed
-  // NOTE: Setting this to -1 breaks some versions of libcurl
-  if (settings.maxRedirects > 0) {
-    curl.setOpt(Curl.option.MAXREDIRS, settings.maxRedirects);
+  // (-1 for no limit: libcurl's own default is 30)
+  if (typeof settings.maxRedirects === 'number' && settings.maxRedirects !== 0) {
+    curl.setOpt(Curl.option.MAXREDIRS, Math.max(settings.maxRedirects, -1));
   }
 
   if (!settings.proxyEnabled) {
@@ -469,7 +469,8 @@ export const createConfiguredCurlInstance = ({
     'global': settings.followRedirects,
   }[req.settingFollowRedirects] ?? true;
 
-  curl.setOpt(Curl.option.FOLLOWLOCATION, followRedirects);
+  // (none allowed: the redirect is the response, not an error)
+  curl.setOpt(Curl.option.FOLLOWLOCATION, followRedirects && settings.maxRedirects !== 0);
 
   // Don't rebuild dot sequences in path
   if (!req.settingRebuildPath) {
@@ -480,8 +481,9 @@ export const createConfiguredCurlInstance = ({
     const { cookieJar, cookies } = req;
     curl.setOpt(Curl.option.COOKIEFILE, '');
 
-    for (const { name, value } of cookies) {
-      curl.setOpt(Curl.option.COOKIE, `${name}=${value}`);
+    // (one option for them all: each time it's set replaces the last)
+    if (cookies.length) {
+      curl.setOpt(Curl.option.COOKIE, cookies.map(({ name, value }) => `${name}=${value}`).join('; '));
     }
     // set-cookies from previous redirects
     if (cookieJar.cookies.length) {
@@ -550,8 +552,17 @@ export interface HeaderResult {
 }
 export function _parseHeaders(buffer: Buffer): HeaderResult[] {
   // split on two new lines
-  const redirects = buffer.toString('utf8').split(/\r?\n\r?\n|\r\r/g);
-  return redirects.filter(r => !!r.trim()).map(redirect => {
+  const blocks = buffer.toString('utf8').split(/\r?\n\r?\n|\r\r/g).filter(block => !!block.trim());
+  // a block without a status line is the trailers of the response before it
+  const responses = blocks.reduce<string[]>((all, block) => {
+    if (all.length && !/^\s*HTTP\//i.test(block)) {
+      all[all.length - 1] += `\n${block}`;
+    } else {
+      all.push(block);
+    }
+    return all;
+  }, []);
+  return responses.map(redirect => {
     // split on one new line
     const [first, ...rest] = redirect.split(/\r?\n|\r/g);
     // the space after the colon, and the value, may be left out

@@ -26,6 +26,10 @@ export const axiosRequest = async (config: AxiosRequestConfig): Promise<AxiosRes
   const proxy = config.url ? await proxyFor(config.url, settings) : null;
   if (proxy) {
     const agent = proxy.startsWith('socks') ? new SocksProxyAgent(proxy) : new HttpsProxyAgent(proxy);
+    // the options given to the agent are for the proxy: the server's, inside the
+    // tunnel, are what each connection is made with
+    const connect = agent.connect.bind(agent) as (...args: any[]) => Promise<any>;
+    agent.connect = (request: unknown, options: object) => connect(request, { ...options, rejectUnauthorized: settings.validateSSL });
     finalConfig.httpAgent = agent;
     finalConfig.httpsAgent = agent;
   }

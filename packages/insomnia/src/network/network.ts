@@ -106,6 +106,9 @@ export const tryToTransformRequestWithPlugins = async (renderResult: RequestAndC
     throw new Error(`Failed to transform request with plugins: ${request._id}: ${err instanceof Error ? err.message : String(err)}`);
   }
 };
+// what libcurl is given as a custom method, and keeps through every redirect
+const repeatsItsMethod = (method: string) => !['GET', 'HEAD', 'POST'].includes(method.toUpperCase());
+
 // null for one that isn't a URL: the redirect is shown rather than followed
 const resolveUrl = (url: string, base: string) => {
   try {
@@ -157,8 +160,10 @@ export async function sendCurlAndWriteTimeline(
   // key's, nor a client certificate: with either, redirects are followed here,
   // one at a time, rather than by libcurl.
   const originBound = authHeaders.filter(({ name }) => !['authorization', 'cookie'].includes(name.toLowerCase()));
-  const follows = !hasRequestPolicy() && ({ off: false, on: true, global: settings.followRedirects }[renderedRequest.settingFollowRedirects] ?? true);
-  const hopByHop = follows && (originBound.length > 0 || certificates.length > 0);
+  const follows = !hasRequestPolicy() && settings.maxRedirects !== 0 && ({ off: false, on: true, global: settings.followRedirects }[renderedRequest.settingFollowRedirects] ?? true);
+  // And one whose method libcurl is told (setCurlMethod): it would use it again
+  // after a 303, which asks for a GET: a second DELETE, of what it points to.
+  const hopByHop = follows && (originBound.length > 0 || certificates.length > 0 || repeatsItsMethod(renderedRequest.method));
   const requestOptions = {
     requestId,
     // under a policy a redirect could leave what it allows, and it only sees this url
@@ -179,11 +184,12 @@ export async function sendCurlAndWriteTimeline(
   // the redirects followed here: each one's headers, before the last response's
   const redirects: HeaderResult[] = [];
   let hopOptions = requestOptions;
+  // (with no limit set, one all the same: each has its own timeout, so a loop never ends)
   for (let hop = 0; hopByHop && !('error' in output); hop++) {
     const last = output.headerResults[output.headerResults.length - 1];
     const location = last && [301, 302, 303, 307, 308].includes(last.code) ? last.headers.find(({ name }) => name.toLowerCase() === 'location')?.value : undefined;
     const next = location ? resolveUrl(location, hopOptions.finalUrl) : null;
-    if (!next || !['http:', 'https:'].includes(next.protocol) || (settings.maxRedirects > 0 ? hop >= settings.maxRedirects : hop >= 50)) {
+    if (!next || !['http:', 'https:'].includes(next.protocol) || hop >= (settings.maxRedirects >= 0 ? settings.maxRedirects : 1000)) {
       break;
     }
     checkRequestPolicy(next.toString());
@@ -193,7 +199,8 @@ export async function sendCurlAndWriteTimeline(
     const sameOrigin = next.origin === new URL(hopOptions.finalUrl).origin;
     const { req } = hopOptions;
     // as libcurl and browsers do: 303, and 301 and 302 after a POST, go on as a GET without the body
-    const asGet = last.code === 303 || ([301, 302].includes(last.code) && req.method === 'POST');
+    const method = req.method.toUpperCase();
+    const asGet = (last.code === 303 && method !== 'HEAD') || ([301, 302].includes(last.code) && method === 'POST');
     timeline.push(...output.debugTimeline);
     timeline.push({ value: `Following the redirect to ${next}${sameOrigin ? '' : ', without the credentials and client certificate for the origin it left'}`, name: 'Text', timestamp: Date.now() });
     redirects.push(...output.headerResults);
@@ -289,8 +296,9 @@ export async function renderEventStreamConnection(request: Request, environmentI
   const headers = [...renderedRequest.headers, ...authHeaders];
   assertSafeHeaders(headers);
   // libcurl follows a stream's redirects itself, keeping headers other than
-  // Authorization and Cookie for every host: with auth's (an API key's), none
-  const keptForEveryHost = authHeaders.some(({ name }) => !['authorization', 'cookie'].includes(name.toLowerCase()));
+  // Authorization and Cookie for every host: with auth's (an API key's), none.
+  // Nor with a method it would use again after a 303.
+  const keptForEveryHost = repeatsItsMethod(renderedRequest.method) || authHeaders.some(({ name }) => !['authorization', 'cookie'].includes(name.toLowerCase()));
   return {
     url: finalUrl,
     socketPath,

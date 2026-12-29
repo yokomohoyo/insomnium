@@ -79,7 +79,9 @@ export async function runInSandbox<T>(code: string, input: object, { timeoutMs =
   const { module, shouldInterruptAfterDeadline } = loaded;
   const runtime = module.newRuntime();
   runtime.setMemoryLimit(MEMORY_BYTES);
-  runtime.setMaxStackSize(1024 * 1024);
+  // less than the WebAssembly module's own stack: past that a script that
+  // recurses without end breaks the engine, for every script after it
+  runtime.setMaxStackSize(256 * 1024);
   runtime.setInterruptHandler(shouldInterruptAfterDeadline(deadline));
   const vm = runtime.newContext();
   const logs: ScriptLog[] = [];
@@ -164,8 +166,22 @@ export async function runInSandbox<T>(code: string, input: object, { timeoutMs =
     const json = vm.getString(output.value);
     output.value.dispose();
     return { output: JSON.parse(json) as T, logs };
+  } catch (err) {
+    // the engine itself, not the script: it ran out of the stack it runs on
+    // (deeply nested data), which leaves it in no state to run another
+    if (err?.name !== 'RangeError' && err?.name !== 'RuntimeError') {
+      throw err;
+    }
+    engine = null;
+    return { logs, error: `The script engine failed: ${err.message}` };
   } finally {
-    vm.dispose();
-    runtime.dispose();
+    try {
+      vm.dispose();
+      runtime.dispose();
+    } catch (err) {
+      // the engine is broken: what the script did stands, the next one gets another
+      console.warn('[script] The script engine failed, and is loaded again', err);
+      engine = null;
+    }
   }
 }

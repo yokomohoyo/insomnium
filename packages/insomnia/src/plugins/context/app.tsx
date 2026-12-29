@@ -70,9 +70,11 @@ export interface PrivateProperties {
 export function init(renderPurpose: RenderPurpose = RENDER_PURPOSE_GENERAL): {
   app: AppContext;
   __private: PrivateProperties;
+  // whether prompt() asks the user, or gives the default back
+  asksUser: boolean;
 } {
   // (an MCP client's send and the headless server have no window to ask in)
-  const canShowDialogs = process.type !== 'browser' && (
+  const canShowDialogs = process.type !== 'browser' && typeof window !== 'undefined' && (
     renderPurpose === RENDER_PURPOSE_SEND ||
     renderPurpose === RENDER_PURPOSE_NO_RENDER
   );
@@ -94,10 +96,7 @@ export function init(renderPurpose: RenderPurpose = RENDER_PURPOSE_GENERAL): {
         body,
         options = {},
       ) {
-        if (
-          renderPurpose !== RENDER_PURPOSE_SEND &&
-          renderPurpose !== RENDER_PURPOSE_NO_RENDER
-        ) {
+        if (!canShowDialogs) {
           return;
         }
 
@@ -212,6 +211,7 @@ export function init(renderPurpose: RenderPurpose = RENDER_PURPOSE_GENERAL): {
         return this.dialog(title, body);
       },
     },
+    asksUser: canShowDialogs,
     __private: {
       axios: process.type === 'renderer' ? window.main.axiosRequest : () => { },
       // Provide modules that can be used in the renderer process

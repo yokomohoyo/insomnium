@@ -51,6 +51,7 @@ const webSocket: WebSocketBridgeAPI = {
   closeOwn: () => ipcRenderer.send('webSocket.closeOwn'),
   readyState: {
     getCurrent: options => ipcRenderer.invoke('webSocket.readyState', options),
+    isConnecting: options => ipcRenderer.invoke('webSocket.connecting', options),
   },
   event: {
     findMany: options => ipcRenderer.invoke('webSocket.event.findMany', options),
@@ -65,6 +66,7 @@ const curl: CurlBridgeAPI = {
   closeOwn: () => ipcRenderer.send('curl.closeOwn'),
   readyState: {
     getCurrent: options => ipcRenderer.invoke('curl.readyState', options),
+    isConnecting: options => ipcRenderer.invoke('curl.connecting', options),
   },
   event: {
     findMany: options => ipcRenderer.invoke('curl.event.findMany', options),

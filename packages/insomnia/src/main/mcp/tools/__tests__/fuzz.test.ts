@@ -133,6 +133,22 @@ describe('the fuzz tools', () => {
       expect(run).not.toHaveBeenCalled();
     });
 
+    it('sends nothing when the request, or what fills it in, changed while the user was asked', async () => {
+      const changes = [
+        async () => models.request.update((await models.request.getById(requestId))!, { url: 'http://localhost/pay' }),
+        async () => models.environment.create({ parentId: workspaceId, name: 'Other' }),
+      ];
+      for (const change of changes) {
+        confirm.mockImplementation(async () => {
+          await new Promise(resolve => setTimeout(resolve, 5));
+          await change();
+          return true;
+        });
+        expect((await call('fuzz_request', { requestId, lists: ['sql'] })).body.error).toContain('changed while the user was asked');
+      }
+      expect(run).not.toHaveBeenCalled();
+    });
+
     it('says when the request changes data', async () => {
       confirm.mockResolvedValue(false);
       const post = await models.request.create({ parentId: workspaceId, name: 'Create', method: 'POST', url: 'http://localhost/orders' });

@@ -83,6 +83,9 @@ export type WebSocketEvent =
   | WebSocketCloseEvent;
 
 const WebSocketConnections = new Map<string, WebSocket>();
+// asked for, but its connection isn't there yet: which attempt it is, as one
+// closed meanwhile can be followed by another
+const Opening = new Map<string, symbol>();
 const MqttSessions = new Map<string, MqttSession>();
 const logs = new ConnectionLogs();
 
@@ -125,8 +128,13 @@ const cancelReconnect = (requestId: string) => {
 const isConnected = (requestId: string) =>
   WebSocketConnections.get(requestId)?.readyState === WebSocket.OPEN || !!Reconnects.get(requestId)?.timer;
 
+// asked for, and not answered yet: the request shows Disconnect for it too
+const isConnecting = (requestId: string) =>
+  Opening.has(requestId) || WebSocketConnections.get(requestId)?.readyState === WebSocket.CONNECTING;
+
 const broadcastReadyState = (requestId: string) => {
   for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.send(`webSocket.${requestId}.connecting`, isConnecting(requestId));
     window.webContents.send(`webSocket.${requestId}.readyState`, isConnected(requestId));
   }
 };
@@ -175,12 +183,29 @@ const openWebSocketConnection = async (
   // a reconnect: carry on in this response
   resume?: Resume,
 ): Promise<void> => {
-  const existingConnection = WebSocketConnections.get(options.requestId);
-
-  if (existingConnection) {
-    console.warn('Connection still open to ' + existingConnection.url);
+  if (WebSocketConnections.has(options.requestId) || Opening.has(options.requestId)) {
+    // not the URL: it can carry an API key query param
+    console.warn('Connection still open for ' + options.requestId);
     return;
   }
+  const attempt = Symbol(options.requestId);
+  Opening.set(options.requestId, attempt);
+  broadcastReadyState(options.requestId);
+  try {
+    await startWebSocketConnection(event, options, attempt, resume);
+  } finally {
+    if (Opening.get(options.requestId) === attempt) {
+      Opening.delete(options.requestId);
+    }
+    broadcastReadyState(options.requestId);
+  }
+};
+const startWebSocketConnection = async (
+  event: Electron.IpcMainInvokeEvent | null,
+  options: OpenWebSocketRequestOptions,
+  attempt: symbol,
+  resume?: Resume,
+): Promise<void> => {
   // connecting by hand starts afresh, instead of a reconnect that's waiting
   if (!resume) {
     cancelReconnect(options.requestId);
@@ -319,6 +344,13 @@ const openWebSocketConnection = async (
     if (proxy) {
       logs.text(options.requestId, `Using proxy ${describeProxy(proxy)}`);
     }
+    if (Opening.get(options.requestId) !== attempt) {
+      // closed, or its request deleted, while it was getting ready
+      if (!Opening.has(options.requestId)) {
+        deleteRequestMaps(request._id, 'Closing connection');
+      }
+      return;
+    }
     const agent = proxy ? (proxy.startsWith('socks') ? new SocksProxyAgent(proxy) : new HttpsProxyAgent(proxy)) : undefined;
     // for an MCP client, no connection to a cloud metadata address, however
     // named or redirected to (network/metadata-hosts.ts)
@@ -332,10 +364,12 @@ const openWebSocketConnection = async (
       key: pemCertificateKeys,
       pfx: pfxCertificates,
       rejectUnauthorized: settings.validateSSL,
-      followRedirects,
-      maxRedirects: settings.maxRedirects > 0 ? settings.maxRedirects : undefined,
+      followRedirects: followRedirects && settings.maxRedirects !== 0,
+      maxRedirects: settings.maxRedirects < 0 ? Number.MAX_SAFE_INTEGER : settings.maxRedirects,
+      // a server that takes the connection and never answers
+      ...(settings.timeout > 0 ? { handshakeTimeout: settings.timeout } : {}),
     });
-    onWebSocketRedirect(ws, url, { refuseMetadata, authHeaders });
+    onWebSocketRedirect(ws, url, { refuseMetadata, authHeaders, hasCertificate: filteredClientCertificates.length > 0 });
     WebSocketConnections.set(options.requestId, ws);
     if (mqtt) {
       MqttSessions.set(options.requestId, new MqttSession(mqtt, data => ws.send(data), (text, direction) => {
@@ -347,7 +381,9 @@ const openWebSocketConnection = async (
     // The server's HTTP answer as the response. Not for a reconnect, which
     // carries on in the one it has: its handlers go on without waiting, so
     // what they write to the timeline comes before what 'open' writes.
+    let recorded = false;
     const recordResponse = async ({ responseHeaders, statusCode, statusMessage, httpVersion }: ReturnType<typeof parseResponseAndBuildTimeline>) => {
+      recorded = true;
       const responsePatch: Partial<WebSocketResponse> = {
         _id: responseId,
         parentId: request._id,
@@ -505,7 +541,8 @@ const openWebSocketConnection = async (
 
       deleteRequestMaps(request._id, message, errorEvent);
       afterDrop(request._id);
-      if (error.code && !resume) {
+      // (no code when it's closed, or times out, before the server answers)
+      if ((error.code || !recorded) && !resume && await webSocketRequest.getById(request._id)) {
         createErrorResponse(responseId, request._id, responseEnvironmentId, timelinePath, message || 'Something went wrong');
       }
     });
@@ -642,8 +679,9 @@ const sendWebSocketEvent = async (
 const closeWebSocketConnection = (
   options: { requestId: string }
 ): void => {
-  // also stops a reconnect that's waiting
+  // also stops a reconnect that's waiting, and one that's getting ready
   cancelReconnect(options.requestId);
+  Opening.delete(options.requestId);
   const ws = WebSocketConnections.get(options.requestId);
   if (!ws) {
     broadcastReadyState(options.requestId);
@@ -658,16 +696,20 @@ const closeWebSocketConnection = (
 
 const closeAllWebSocketConnections = (): void => {
   [...Reconnects.keys()].forEach(cancelReconnect);
+  const opening = [...Opening.keys()];
+  Opening.clear();
+  opening.forEach(broadcastReadyState);
   WebSocketConnections.forEach((ws, requestId) => closeOnPurpose(requestId, ws));
 };
 
 // the ones a window connected, not another window's or an MCP client's
 export const closeWebSocketConnectionsOf = (senderId: number): void => {
-  for (const requestId of new Set([...Reconnects.keys(), ...WebSocketConnections.keys()])) {
+  for (const requestId of new Set([...Reconnects.keys(), ...Opening.keys(), ...WebSocketConnections.keys()])) {
     if (OpenedBy.get(requestId) !== senderId) {
       continue;
     }
     cancelReconnect(requestId);
+    Opening.delete(requestId);
     const ws = WebSocketConnections.get(requestId);
     if (ws) {
       closeOnPurpose(requestId, ws);
@@ -698,6 +740,7 @@ export interface WebSocketBridgeAPI {
   closeOwn: () => void;
   readyState: {
     getCurrent: typeof getWebSocketReadyState;
+    isConnecting: (options: { requestId: string }) => Promise<boolean>;
   };
   event: {
     findMany: typeof findMany;
@@ -725,6 +768,7 @@ export const registerWebSocketHandlers = () => {
   ipcMain.on('webSocket.closeAll', closeAllWebSocketConnections);
   ipcMain.on('webSocket.closeOwn', event => closeWebSocketConnectionsOf(event.sender.id));
   ipcMain.handle('webSocket.readyState', (_, options: Parameters<typeof getWebSocketReadyState>[0]) => getWebSocketReadyState(options));
+  ipcMain.handle('webSocket.connecting', (_, { requestId }: { requestId: string }) => isConnecting(requestId));
   ipcMain.handle('webSocket.event.findMany', (_, options: Parameters<typeof findMany>[0]) => findMany(options));
   ipcMain.handle('webSocket.event.findSince', (_, options: Parameters<typeof findSince>[0]) => findSince(options));
 };

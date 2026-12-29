@@ -181,4 +181,13 @@ describe('checks that Postman scripts use', () => {
     const { output } = await run("pm.request.url = 'https://b/x?a=1&b=2#frag';");
     expect(output.request).toMatchObject({ url: 'https://b/x', parameters: [{ name: 'a', value: '1' }, { name: 'b', value: '2' }] });
   });
+
+  it('ends a script that recurses without end, and runs the next one', async () => {
+    for (const code of ['const f = () => f(); f();', 'const a = []; a[0] = a; let o = {}; for (let i = 0; i < 1e5; i++) o = { o }; JSON.stringify(o);']) {
+      expect((await run(code)).error).toBeDefined();
+    }
+    const after = await run("insomnia.environment.set('ok', 1);");
+    expect(after.error).toBeUndefined();
+    expect(after.output.environment).toMatchObject({ ok: 1 });
+  });
 });

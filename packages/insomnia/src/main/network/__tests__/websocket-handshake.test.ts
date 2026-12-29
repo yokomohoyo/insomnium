@@ -26,13 +26,14 @@ jest.mock('electron', () => {
 const mockStored: { cookies: Cookie[] }[] = [];
 const mockCertificates: object[] = [];
 const mockResponses: { error?: string }[] = [];
+const mockSettings = { maxHistoryResponses: 20, followRedirects: true, validateSSL: true, maxRedirects: 10, timeout: 0 };
 const mockRequest = { _id: 'req_1', url: '{{ _.host }}/', settingSendCookies: true, settingStoreCookies: true, settingFollowRedirects: 'global' };
 jest.mock('../../../models', () => ({
   webSocketRequest: { getById: async () => mockRequest },
   workspaceMeta: { getOrCreateByParentId: async () => ({ activeEnvironmentId: null }) },
   caCertificate: { findByParentId: async () => null },
   clientCertificate: { findByParentId: async () => mockCertificates },
-  settings: { getOrCreate: async () => ({ maxHistoryResponses: 20, followRedirects: true, validateSSL: true, maxRedirects: 10 }) },
+  settings: { getOrCreate: async () => mockSettings },
   webSocketResponse: {
     create: async (patch: { error?: string }) => {
       mockResponses.push(patch);
@@ -152,6 +153,40 @@ describe('a WebSocket handshake', () => {
     await until(() => arrived);
     webSockets.close('req_1');
     await until(() => left);
+    await new Promise(resolve => silent.close(resolve));
+  });
+
+  const target = (url: string) => ({ requestId: 'req_1', workspaceId: 'wrk_1', url, headers: [], authentication: {}, cookieJar: { cookies: [] } as unknown as CookieJar });
+
+  it('makes one connection when asked twice at once, and none when closed while it gets ready', async () => {
+    const url = `ws://127.0.0.1:${port}/`;
+    await Promise.all([webSockets.open(target(url)), webSockets.open(target(url))]);
+    await until(() => sent.length && mockStored.length);
+    expect(sockets.clients.size).toBe(1);
+    webSockets.close('req_1');
+    await until(() => !sockets.clients.size);
+
+    sent.length = 0;
+    const opening = webSockets.open(target(url));
+    webSockets.close('req_1');
+    await opening;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(sent).toEqual([]);
+    // and it can connect again
+    await webSockets.open(target(url));
+    await until(() => sent.length);
+    webSockets.close('req_1');
+    await until(() => !sockets.clients.size);
+  });
+
+  it('gives up on a server that never answers, after the timeout', async () => {
+    const silent = http.createServer().on('upgrade', (_request, socket) => socket.on('error', () => {}).on('end', () => socket.end()).resume());
+    await new Promise<void>(resolve => silent.listen(0, '127.0.0.1', resolve));
+    mockSettings.timeout = 50;
+    await webSockets.open(target(`ws://127.0.0.1:${(silent.address() as AddressInfo).port}/`));
+    await until(() => mockResponses.length);
+    expect(mockResponses[0].error).toContain('timed out');
+    mockSettings.timeout = 0;
     await new Promise(resolve => silent.close(resolve));
   });
 });

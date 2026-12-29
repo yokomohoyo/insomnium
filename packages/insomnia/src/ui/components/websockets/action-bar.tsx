@@ -5,6 +5,7 @@ import styled from 'styled-components';
 import * as models from '../../../models';
 import type { WebSocketRequest } from '../../../models/websocket-request';
 import { renderWebSocketConnection, WebSocketSettingsError } from '../../../network/websocket-connect';
+import { useIsConnecting } from '../../hooks/use-ready-state';
 import { settleEdits } from '../../pending-edits';
 import { requestPath } from '../../routes/paths';
 import type { ConnectActionParams } from '../../routes/request';
@@ -70,6 +71,7 @@ export const ConnectionCircle = styled.span({
 
 export const WebSocketActionBar: FC<ActionBarProps> = ({ request, environmentId, defaultValue, onChange, readyState }) => {
   const isOpen = readyState;
+  const isConnecting = useIsConnecting({ requestId: request._id, protocol: 'webSocket' });
   const oneLineEditorRef = useRef<OneLineEditorHandle>(null);
   useLayoutEffect(() => {
     oneLineEditorRef.current?.focusEnd();
@@ -98,6 +100,10 @@ export const WebSocketActionBar: FC<ActionBarProps> = ({ request, environmentId,
       if (!latest) {
         return;
       }
+      // Enter while it's still connecting: to the URL as it is now
+      if (isConnecting) {
+        window.main.webSocket.close({ requestId: request._id });
+      }
       // Render any nunjucks tags in the url/headers/authentication settings/cookies
       connect(await renderWebSocketConnection(latest, environmentId, workspaceId));
     } catch (err) {
@@ -118,7 +124,6 @@ export const WebSocketActionBar: FC<ActionBarProps> = ({ request, environmentId,
     },
   });
 
-  const isConnectingOrClosed = !readyState;
   return (
     <>
       {!isOpen && <WebSocketIcon>WS</WebSocketIcon>}
@@ -149,7 +154,7 @@ export const WebSocketActionBar: FC<ActionBarProps> = ({ request, environmentId,
             type="text"
           />
         </StyledUrlBar>
-        {isConnectingOrClosed
+        {!isOpen && !isConnecting
           ? <Button type="submit">Connect</Button>
           : <DisconnectButton requestId={request._id} />}
       </Form>

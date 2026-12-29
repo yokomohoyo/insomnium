@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render } from '@testing-library/react';
 import React from 'react';
 
@@ -28,12 +28,36 @@ const question = (patch: Partial<InAppQuestion> = {}): InAppQuestion => ({
   no: "Don't Run",
   ...patch,
 });
+// a question can be answered yes once it's been there a moment
+const readIt = () => act(() => jest.advanceTimersByTime(600));
 const ask = (asked: InAppQuestion) => act(() => listeners['mcp.confirm']({}, asked));
 
 describe('<McpConfirmModal />', () => {
   beforeEach(() => {
+    jest.useFakeTimers({ now: Date.now() });
     mcpConfirmShown.mockReset();
     answerMcpConfirm.mockReset();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("doesn't take a second click, or Enter, for an answer to the next question", () => {
+    const { getByRole } = render(<McpConfirmModal />);
+    ask(question());
+    ask(question({ id: 'q2', title: 'Push with Git?', yes: 'Push', no: 'Cancel' }));
+    readIt();
+
+    fireEvent.click(getByRole('button', { name: 'Run the Tests' }));
+    expect(document.activeElement).toBe(getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(getByRole('button', { name: 'Push' }));
+    fireEvent.click(getByRole('button', { name: 'Cancel' }));
+    expect(answerMcpConfirm.mock.calls).toEqual([['q1', true]]);
+
+    readIt();
+    fireEvent.click(getByRole('button', { name: 'Cancel' }));
+    expect(answerMcpConfirm.mock.calls).toEqual([['q1', true], ['q2', false]]);
   });
 
   it('shows nothing until it is asked something', () => {
@@ -60,6 +84,7 @@ describe('<McpConfirmModal />', () => {
   it('answers yes only from its yes button', () => {
     const { getByRole, queryByRole } = render(<McpConfirmModal />);
     ask(question());
+    readIt();
 
     fireEvent.click(getByRole('button', { name: 'Run the Tests' }));
 
@@ -107,6 +132,7 @@ describe('<McpConfirmModal />', () => {
 
     expect(getByRole('dialog').textContent).toContain('Push with Git?');
     expect(mcpConfirmShown.mock.calls).toEqual([['q1'], ['q2']]);
+    readIt();
     fireEvent.click(getByRole('button', { name: 'Push' }));
     expect(answerMcpConfirm.mock.calls).toEqual([['q1', false], ['q2', true]]);
   });

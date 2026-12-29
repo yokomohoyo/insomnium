@@ -8,7 +8,7 @@ import { isRequest } from '../../../models/request';
 import { listRunnableRequests } from '../../../network/runner';
 import { runSecurityChecks, securityRunMaxRequests } from '../../../network/security-run';
 import { runRequestSecurityTests } from '../../../network/security-tests';
-import { assertSafeRequestUrl, fail, findWorkspaceForRequest, foreignEnvironment, json, notFound, withoutIgnoredSecurityRules } from './util';
+import { assertSafeRequestUrl, CHANGED_WHILE_ASKED, fail, findWorkspaceForRequest, foreignEnvironment, json, notFound, sendStateOf, withoutIgnoredSecurityRules } from './util';
 
 // What the user is asked before a run: the tests send the request again, up
 // to `requests` times, each changed to see what the API lets through, and a
@@ -55,6 +55,7 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
           return fail(foreign);
         }
       }
+      const asked = await sendStateOf([requestId], workspace?._id);
       const allowed = await confirm({
         request: request.name,
         method: request.method,
@@ -67,6 +68,9 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
       // only a plain yes sends anything
       if (allowed !== true) {
         return fail('the user declined to run the security tests');
+      }
+      if (await sendStateOf([requestId], workspace?._id) !== asked) {
+        return fail(CHANGED_WHILE_ASKED);
       }
       try {
         const { checks, findings, requests } = await runRequestSecurityTests(requestId, {
@@ -110,6 +114,8 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
           return fail(foreign);
         }
       }
+      const ids = requests.map(({ request }) => request._id);
+      const asked = await sendStateOf(ids, workspace?._id);
       const allowed = await confirm({
         request: parent.name,
         count: requests.length,
@@ -119,6 +125,9 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
       console.log(`[mcp] run_security_checks ${parentId}: the user ${allowed === true ? 'allowed' : 'declined'} the run`);
       if (allowed !== true) {
         return fail('the user declined to run the security checks');
+      }
+      if (await sendStateOf(ids, workspace?._id) !== asked) {
+        return fail(CHANGED_WHILE_ASKED);
       }
       const ignored = ignoredRules(workspace?.securityIgnoredRules);
       // a design document's requests are also compared with its spec

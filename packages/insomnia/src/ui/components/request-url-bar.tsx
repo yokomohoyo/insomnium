@@ -10,7 +10,7 @@ import * as models from '../../models';
 import { isEventStreamRequest } from '../../models/request';
 import { fetchRequestData, renderEventStreamConnection, tryToInterpolateRequest, tryToTransformRequestWithPlugins } from '../../network/network';
 import { runPreRequestScript } from '../../scripting/request-scripts';
-import { useReadyState, useShowConnectionWhenOpened } from '../hooks/use-ready-state';
+import { useIsConnecting, useReadyState, useShowConnectionWhenOpened } from '../hooks/use-ready-state';
 import { useRequestMetaPatcher, useRequestSetter  } from '../hooks/use-request';
 import { useTimeoutWhen } from '../hooks/useTimeoutWhen';
 import { settleEdits } from '../pending-edits';
@@ -90,6 +90,7 @@ export const RequestUrlBar = forwardRef<RequestUrlBarHandle, Props>(({
       });
   };
 
+  const isEventStreamConnecting = useIsConnecting({ requestId, protocol: 'curl' });
   const sendOrConnect = async (shouldPromptForPathAfterResponse?: boolean) => {
     models.stats.incrementExecutedRequests();
 
@@ -102,6 +103,10 @@ export const RequestUrlBar = forwardRef<RequestUrlBarHandle, Props>(({
       const { request,
         environment } = await fetchRequestData(requestId);
       if (isEventStreamRequest(request)) {
+        // Enter while it's still connecting: to the URL as it is now
+        if (isEventStreamConnecting) {
+          window.main.curl.close({ requestId });
+        }
         connect(await renderEventStreamConnection(request, environment._id));
         return;
       }
@@ -167,7 +172,7 @@ export const RequestUrlBar = forwardRef<RequestUrlBarHandle, Props>(({
   const { url, method } = activeRequest;
   const isEventStreamOpen = useReadyState({ requestId: activeRequest._id, protocol: 'curl' });
   useShowConnectionWhenOpened(isEventStreamOpen);
-  const isCancellable = currentInterval || currentTimeout || isEventStreamOpen;
+  const isCancellable = currentInterval || currentTimeout || isEventStreamOpen || isEventStreamConnecting;
 
   return (
     <div className="urlbar">
