@@ -103,7 +103,7 @@ async function getGitVCSPaths(vcs: GitVCS) {
 
 export async function getGitChanges(vcs: GitVCS, workspace: Workspace) {
   // Cache status names
-  const docs = await database.withDescendants(workspace);
+  const docs = [workspace, ...await database.findDescendants(workspace._id, models.all().filter(({ canSync }) => canSync).map(({ type }) => type))];
   const allPaths = await getGitVCSPaths(vcs);
   const statusNames: Record<string, string> = {};
   for (const doc of docs) {

@@ -426,4 +426,38 @@ describe('FolderSync', () => {
     expect(odd).toMatchObject({ name: '404', url: '', headers: [], parameters: [] });
     expect(read('Orders/404.yaml')).toContain(odd!._id);
   });
+
+  it("takes out of a request what's taken out of its file", async () => {
+    const request = (await models.request.getById(requestId))!;
+    await models.request.update(request, { description: 'old', preRequestScript: 'console.log(1)', headers: [{ name: 'X-A', value: '1' }], metaSortKey: 7 });
+    for (const name of ['One', 'Two']) {
+      await models.responseExample.create({ parentId: requestId, name });
+    }
+    await sync.reconcile();
+    const rel = 'Orders/List orders.yaml';
+    const [first] = await models.responseExample.findByParentId(requestId);
+    write(rel, `_id: ${requestId}\ntype: Request\nname: List orders\nurl: https://shop.example.com/v2\nexamples:\n  - _id: ${first._id}\n    name: ${first.name}\n`);
+
+    await sync.reconcile();
+
+    const now = (await models.request.getById(requestId))!;
+    expect(now).toMatchObject({ url: 'https://shop.example.com/v2', description: '', headers: [], metaSortKey: 7, created: request.created });
+    expect(now.preRequestScript).toBeUndefined();
+    expect((await models.responseExample.findByParentId(requestId)).map(({ name }) => name)).toEqual([first.name]);
+    expect(read(rel)).not.toContain('console.log(1)');
+  });
+
+  it("keeps a WebSocket request's message while its file is gone", async () => {
+    const socket = await models.webSocketRequest.create({ parentId: folderId, name: 'Feed' });
+    await models.webSocketPayload.create({ parentId: socket._id, value: 'hello' });
+    await sync.reconcile();
+    const text = read('Orders/Feed.yaml');
+    fs.rmSync(path.join(root, 'Orders/Feed.yaml'));
+    await sync.reconcile();
+    expect(await models.webSocketRequest.getById(socket._id)).toBeNull();
+    write('Orders/Feed.yaml', text);
+    await sync.reconcile();
+    expect(await models.webSocketRequest.getById(socket._id)).not.toBeNull();
+    expect((await models.webSocketPayload.getByParentId(socket._id))?.value).toBe('hello');
+  });
 });

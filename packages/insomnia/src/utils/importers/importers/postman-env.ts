@@ -1,4 +1,4 @@
-import { translateDynamicVariables } from '../../../templating/faker-functions';
+import { quoteVariableNames, translateDynamicVariables } from '../../../templating/faker-functions';
 import { type Converter, GLOBAL_ENVIRONMENT_IMPORT_ID } from '../entities';
 
 export const id = 'postman-environment';
@@ -33,7 +33,7 @@ export const convert: Converter<Data> = rawData => {
     // globals join the project's global environment (common/global-environments.ts)
     const globals = _postman_variable_scope === 'globals';
 
-    return translateDynamicVariables([
+    return quoteVariableNames(translateDynamicVariables([
       {
         _id: '__ENV_1__',
         _type: 'environment',
@@ -49,7 +49,7 @@ export const convert: Converter<Data> = rawData => {
           };
         }, {}),
       },
-    ]);
+    ]));
   } catch (error) {
     // Nothing
   }

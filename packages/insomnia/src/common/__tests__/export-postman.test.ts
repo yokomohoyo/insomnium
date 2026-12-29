@@ -130,4 +130,16 @@ describe("a folder's headers", () => {
     ], 'W') as any;
     expect(collection.item[0].item[0].request.header).toEqual([{ key: 'X-Tenant', value: 'acme' }, { key: 'X-Tenant', value: 'off', disabled: true }]);
   });
+
+  it("has its folders' variables, after the base environment's, by the names Postman gives them", () => {
+    const exported = toPostmanCollection([
+      { _id: 'wrk_1', _type: 'workspace', parentId: null, name: 'Shop' },
+      { _id: 'env_1', _type: 'environment', parentId: 'wrk_1', data: { token: 'base' } },
+      { _id: 'fld_2', _type: 'request_group', parentId: 'fld_1', name: 'Inner', environment: { 'base-url': 'https://inner', page: 2 } },
+      { _id: 'fld_1', _type: 'request_group', parentId: 'wrk_1', name: 'Outer', environment: { 'base-url': 'https://outer', token: 'folder' } },
+      { _id: 'req_1', _type: 'request', parentId: 'fld_1', name: 'A', url: "{{ _['base-url'] }}/a" },
+    ], 'Shop');
+    expect(Object.fromEntries(exported.variable!.map(({ key, value }) => [key, value]))).toEqual({ token: 'base', 'base-url': 'https://outer', page: '2' });
+    expect((exported.item as any)[0].item.find((item: any) => item.name === 'A').request.url.raw).toBe('{{base-url}}/a');
+  });
 });

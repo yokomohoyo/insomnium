@@ -629,3 +629,12 @@ describe('postman', () => {
     });
   });
 });
+
+it('quotes the names of variables that are not plain ones', () => {
+  const { url, headers } = (convert(JSON.stringify({
+    info: { name: 'Names', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
+    item: [{ name: 'a', request: { method: 'GET', url: '{{base-url}}/{{id}}/{{ api.key }}', header: [{ key: 'X', value: "{{my key}} {{it's}} {{$unknown}} {{ok_1}}" }] } }],
+  })) as any[]).find(({ _type }) => _type === 'request');
+  expect(url).toBe("{{ _['base-url'] }}/{{id}}/{{ _['api.key'] }}");
+  expect(headers[0].value).toBe("{{ _['my key'] }} {{it's}} {{$unknown}} {{ok_1}}");
+});

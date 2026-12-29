@@ -310,9 +310,12 @@ export class NeDBClient {
         models.responseExample.type,
       ];
     } else if (type !== null && id === null) {
-      const workspace = await db.get(models.workspace.type, this._workspaceId);
-      const children = await db.withDescendants(workspace);
-      docs = children.filter(d => d.type === type && !d.isPrivate);
+      // (only that type's documents are read: a collection can have thousands
+      // of responses, and each type is listed)
+      docs = type === models.workspace.type
+        ? await db.find(type, { _id: this._workspaceId })
+        : await db.findDescendants(this._workspaceId, [type]);
+      docs = docs.filter(d => !d.isPrivate);
     } else {
       throw this._errMissing(filePath);
     }

@@ -40,6 +40,14 @@ describe('a Hoppscotch collection', () => {
     });
   });
 
+  it('keeps form fields whatever their names, and variables too', () => {
+    const { url, body } = importOne({ endpoint: '<<base-url>>/a', body: { contentType: 'application/x-www-form-urlencoded', body: 'grant_type: password\nclient-id: abc\nuser[name]: bob\nat: 10:30\nempty: \n#off: 1\n\n' } });
+    expect(url).toBe("{{ _['base-url'] }}/a");
+    expect((body as any).params).toEqual([
+      { name: 'grant_type', value: 'password' }, { name: 'client-id', value: 'abc' }, { name: 'user[name]', value: 'bob' }, { name: 'at', value: '10:30' }, { name: 'empty', value: '' },
+    ]);
+  });
+
   it("reads the variables in an API key's name and value", () => {
     expect(importOne({ auth: { authType: 'api-key', key: '<<k>>', value: '<<v>>', addTo: 'Headers' } }).authentication)
       .toEqual({ type: 'apikey', key: '{{ _.k }}', value: '{{ _.v }}', addTo: 'header' });

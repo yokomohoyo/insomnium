@@ -16,7 +16,8 @@
         "params": [
           {
             "name": "file",
-            "fileName": "/home/user/test.txt"
+            "type": "file",
+              "fileName": "/home/user/test.txt"
           },
           {
             "name": "foo",

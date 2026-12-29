@@ -57,7 +57,7 @@ const importPostData = (postData?: PostData): Body => {
       mimeType: mimeType.split(';')[0].trim() || 'application/x-www-form-urlencoded',
       params: params.map(({ name, fileName, value = '' }) => ({
         name,
-        ...(fileName ? { fileName } : { value }),
+        ...(fileName ? { type: 'file', fileName } : { value }),
       })),
     };
   } else if (/^application\/x-www-form-urlencoded/i.test(mimeType) && text) {

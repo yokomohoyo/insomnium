@@ -181,4 +181,9 @@ describe('requests of other shapes', () => {
     });
     expect(['/1', '/2', '/3'].map(path => document.paths[path].get.security)).toEqual([[{ oauth2: ['read'] }], [{ oauth2: ['write'] }], [{ oauth2_2: ['read'] }]]);
   });
+
+  it("resolves its server with the request's folders' variables", () => {
+    const folder = { _id: 'fld', _type: 'request_group', parentId: 'wrk', name: 'F', environment: { 'base-url': 'https://folder.test' } };
+    expect(documentOf([{ parentId: 'fld', url: "{{ _['base-url'] }}/orders" }], [folder]).servers[0].url).toBe('https://folder.test');
+  });
 });
