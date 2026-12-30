@@ -14,11 +14,44 @@ export interface McpRequestControls {
   connect: (options: McpConnectOptions) => Promise<McpServerSummary>;
   call: (options: McpCallOptions) => Promise<unknown>;
   disconnect: (options: { requestId: string }) => Promise<void>;
-  isConnected: (options: { requestId: string }) => boolean;
+  // the request's connection now, if it has one: a new one each time it connects
+  connection: (options: { requestId: string }) => object | undefined;
   // a stdio request runs a command on this computer: the user says yes first,
   // while the MCP request (the signal) still waits for the answer
   confirmCommand: (request: { request: string; command: string; args: string[] }, signal?: AbortSignal) => Promise<boolean>;
+  // a client can use a connection once the user says yes to it
+  confirmUse: (use: McpUse, signal?: AbortSignal) => Promise<boolean>;
 }
+
+export interface McpUse {
+  request: string;
+  kind: McpCallOptions['kind'];
+  // the tool's or prompt's name, or the resource's URI
+  name: string;
+  args?: Record<string, unknown>;
+}
+
+// the connections the user has let clients use, until they close
+const allowed = new WeakSet<object>();
+// and those being asked about: calls that come meanwhile wait for the answer
+const asking = new WeakMap<object, Promise<boolean>>();
+
+const mayUse = (connection: object, ask: () => Promise<boolean>) => {
+  if (allowed.has(connection)) {
+    return Promise.resolve(true);
+  }
+  let answer = asking.get(connection);
+  if (!answer) {
+    answer = ask().then(yes => {
+      if (yes === true) {
+        allowed.add(connection);
+      }
+      return yes === true;
+    }).finally(() => asking.delete(connection));
+    asking.set(connection, answer);
+  }
+  return answer;
+};
 
 const errorText = (err: unknown) => err instanceof Error ? err.message : String(err);
 
@@ -65,14 +98,19 @@ export function registerMcpRequestTools(server: McpServer, mcp: McpRequestContro
         return json({ error: errorText(err) }, true);
       }
       if (request.transport === 'stdio') {
-        const allowed = await mcp.confirmCommand({ request: request.name, command: options.command || '', args: options.args || [] }, signal);
-        console.log(`[mcp] connect_mcp_server ${requestId}: the user ${allowed === true ? 'allowed' : 'declined'} its command`);
-        if (allowed !== true) {
+        const yes = await mcp.confirmCommand({ request: request.name, command: options.command || '', args: options.args || [] }, signal);
+        console.log(`[mcp] connect_mcp_server ${requestId}: the user ${yes === true ? 'allowed' : 'declined'} its command`);
+        if (yes !== true) {
           return json({ error: 'the user declined to run the command' }, true);
         }
       }
       try {
         const summary = await mcp.connect(options);
+        const connection = mcp.connection({ requestId });
+        if (connection && request.transport === 'stdio') {
+          // the user said yes to it just now
+          allowed.add(connection);
+        }
         return json({
           ok: true,
           name: summary.name,
@@ -91,7 +129,7 @@ export function registerMcpRequestTools(server: McpServer, mcp: McpRequestContro
 
   server.tool(
     'call_mcp_server',
-    "On a connected MCP request (connect_mcp_server), call one of its server's tools (kind tool, name and args), get a prompt (kind prompt, name and string args), or read a resource (kind resource, uri). Returns what the server answered.",
+    "On a connected MCP request (connect_mcp_server), call one of its server's tools (kind tool, name and args), get a prompt (kind prompt, name and string args), or read a resource (kind resource, uri). The app asks the user the first time a connection is used. Returns what the server answered.",
     {
       requestId: z.string(),
       kind: z.enum(['tool', 'prompt', 'resource']),
@@ -99,8 +137,9 @@ export function registerMcpRequestTools(server: McpServer, mcp: McpRequestContro
       uri: z.string().optional(),
       args: z.record(z.string(), z.unknown()).default({}),
     },
-    async ({ requestId, kind, name, uri, args }) => {
-      if (!mcp.isConnected({ requestId })) {
+    async ({ requestId, kind, name, uri, args }, { signal }) => {
+      const connection = mcp.connection({ requestId });
+      if (!connection) {
         return json({ error: 'not connected: connect_mcp_server first' }, true);
       }
       let options: McpCallOptions;
@@ -117,6 +156,19 @@ export function registerMcpRequestTools(server: McpServer, mcp: McpRequestContro
           ? { requestId, kind, name, args }
           : { requestId, kind, name, args: Object.fromEntries(Object.entries(args).map(([key, value]) => [key, String(value)])) };
       }
+      const request = await models.mcpRequest.getById(requestId);
+      const yes = await mayUse(connection, () => mcp.confirmUse({
+        request: request?.name || requestId,
+        kind,
+        name: options.kind === 'resource' ? options.uri : options.name,
+        ...(options.kind === 'resource' ? {} : { args: options.args }),
+      }, signal));
+      if (!yes) {
+        return json({ error: 'the user declined to let a client use this connection' }, true);
+      }
+      if (signal.aborted || mcp.connection({ requestId }) !== connection) {
+        return json({ error: 'the connection changed while the user was asked: try again' }, true);
+      }
       try {
         const result = await mcp.call(options) as { isError?: boolean };
         return json(result, result?.isError === true);
@@ -131,7 +183,7 @@ export function registerMcpRequestTools(server: McpServer, mcp: McpRequestContro
     'Disconnect an MCP request from its server (and stop the command a stdio one ran).',
     { requestId: z.string() },
     async ({ requestId }) => {
-      const wasConnected = mcp.isConnected({ requestId });
+      const wasConnected = !!mcp.connection({ requestId });
       await mcp.disconnect({ requestId });
       return json({ ok: true, wasConnected });
     },

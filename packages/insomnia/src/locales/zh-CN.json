@@ -414,7 +414,7 @@
   "MCP Request": "MCP 请求",
   "Message from a Link": "来自链接的消息",
   "A link opened Insomnium to show this. It isn't from Insomnium:": "某个链接打开了 Insomnium 以显示此内容。它并非来自 Insomnium：",
-  "While you have an MCP server connected in the app, clients can use its tools too, without asking you.": "当你在应用中连接了 MCP 服务器时，客户端也可以使用其工具，而不会询问你。",
+  "Clients can also use an MCP server connected in the app, once you allow it.": "经你允许后，客户端也可以使用在应用中连接的 MCP 服务器。",
   "Made": "创建时间",
   "Manage Environments": "管理环境",
   "Manual": "手动",
@@ -920,5 +920,10 @@
   "These tests weren't written in this app, and run as JavaScript with full access to your computer:": "这些测试不是在此应用中编写的，会以 JavaScript 运行，并拥有对您计算机的完全访问权限：",
   "Run them only if you trust where they came from.": "仅在您信任其来源时才运行。",
   "Run the Tests": "运行测试",
-  "on a network share": "位于网络共享上"
+  "on a network share": "位于网络共享上",
+  "Check Values Saved by Scripts": "检查脚本保存的值",
+  "Earlier versions saved text from a response as it was, so {{ }} or {% %} in it is filled in or run when the variable is used. Your scripts set these, and the templates in them aren't in a script:": "早期版本会原样保存响应中的文本，因此其中的 {{ }} 或 {% %} 会在使用该变量时被填充或执行。以下变量由你的脚本设置，而其中的模板不在任何脚本中：",
+  "Make them plain text, unless you wrote those templates yourself. Their values stay the same.": "除非这些模板是你自己写的，否则请将它们转换为纯文本。它们的值保持不变。",
+  "Make Them Text": "转换为文本",
+  "Leave Them": "保持不变"
 }

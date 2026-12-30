@@ -9,14 +9,15 @@ import { type McpRequestControls, registerMcpRequestTools } from '../mcp-request
 window.app = electron.app;
 
 // the app's MCP client (main/network/mcp-client.ts), without a server
-const connected = new Set<string>();
+const connected = new Map<string, object>();
 const connects: McpConnectOptions[] = [];
 const calls: McpCallOptions[] = [];
 const confirmCommand = jest.fn<McpRequestControls['confirmCommand']>();
+const confirmUse = jest.fn<McpRequestControls['confirmUse']>();
 const controls: McpRequestControls = {
   connect: async options => {
     connects.push(options);
-    connected.add(options.requestId);
+    connected.set(options.requestId, {});
     return {
       name: 'pets', version: '1.2.3', transport: options.transport === 'stdio' ? 'stdio' : 'streamable-http', instructions: 'Ask about pets',
       tools: [{ name: 'add', description: 'Adds two numbers', inputSchema: { type: 'object' } }], prompts: [], resources: [{ uri: 'pets://all', name: 'all' }],
@@ -29,8 +30,9 @@ const controls: McpRequestControls = {
   disconnect: async ({ requestId }) => {
     connected.delete(requestId);
   },
-  isConnected: ({ requestId }) => connected.has(requestId),
+  connection: ({ requestId }) => connected.get(requestId),
   confirmCommand,
+  confirmUse,
 };
 
 // the MCP request's, as the SDK passes it
@@ -57,6 +59,7 @@ describe('the MCP request tools', () => {
     connects.length = 0;
     calls.length = 0;
     confirmCommand.mockReset();
+    confirmUse.mockReset().mockResolvedValue(true);
     workspaceId = (await models.workspace.create({ name: 'Agents' }))._id;
     const base = await models.environment.getOrCreateForParentId(workspaceId);
     await models.environment.update(base, { data: { host: 'localhost:4010', token: 's3cret' } });
@@ -79,6 +82,10 @@ describe('the MCP request tools', () => {
     ]);
     expect((await call('call_mcp_server', { requestId: httpId, kind: 'resource', args: {} })).body).toEqual({ error: 'a resource needs its uri' });
 
+    // asked once for the connection
+    expect(confirmUse).toHaveBeenCalledTimes(1);
+    expect(confirmUse).toHaveBeenCalledWith({ request: 'Pets', kind: 'tool', name: 'add', args: { a: 1, b: 2 } }, signal);
+
     expect((await call('disconnect_mcp_server', { requestId: httpId })).body).toEqual({ ok: true, wasConnected: true });
     expect(await call('call_mcp_server', { requestId: httpId, kind: 'tool', name: 'add', args: {} })).toEqual({ body: { error: 'not connected: connect_mcp_server first' }, isError: true });
   });
@@ -92,6 +99,36 @@ describe('the MCP request tools', () => {
 
     confirmCommand.mockResolvedValue(true);
     expect((await call('connect_mcp_server', { requestId: stdioId })).body).toMatchObject({ ok: true, transport: 'stdio' });
+    // that yes is for using it too
+    expect((await call('call_mcp_server', { requestId: stdioId, kind: 'tool', name: 'add', args: {} })).isError).toBe(false);
+    expect(confirmUse).not.toHaveBeenCalled();
+  });
+
+  it('calls nothing on a no, and asks again for a new connection', async () => {
+    const add = { requestId: httpId, kind: 'tool', name: 'add', args: {} };
+    connected.set(httpId, {});
+    confirmUse.mockResolvedValue(false);
+    const declined = { body: { error: 'the user declined to let a client use this connection' }, isError: true };
+    // two at once are one question
+    expect(await Promise.all([call('call_mcp_server', add), call('call_mcp_server', add)])).toEqual([declined, declined]);
+    expect(confirmUse).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([]);
+
+    confirmUse.mockResolvedValue(true);
+    expect((await call('call_mcp_server', add)).isError).toBe(false);
+    connected.set(httpId, {});
+    await call('call_mcp_server', add);
+    expect(confirmUse).toHaveBeenCalledTimes(3);
+  });
+
+  it("doesn't call a server that was connected while the user was asked about another", async () => {
+    connected.set(httpId, {});
+    confirmUse.mockImplementation(async () => {
+      connected.set(httpId, {});
+      return true;
+    });
+    expect((await call('call_mcp_server', { requestId: httpId, kind: 'tool', name: 'add', args: {} })).body).toEqual({ error: 'the connection changed while the user was asked: try again' });
+    expect(calls).toEqual([]);
   });
 
   it("runs no stdio command with template tags in it, which would run before the user's asked", async () => {

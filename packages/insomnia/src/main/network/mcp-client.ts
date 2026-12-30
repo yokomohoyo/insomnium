@@ -207,6 +207,8 @@ export async function mcpDisconnect({ requestId }: { requestId: string }) {
   }
 }
 
+export const mcpConnection = ({ requestId }: { requestId: string }): object | undefined => connections.get(requestId);
+
 export const mcpIsConnected = ({ requestId }: { requestId: string }) => connections.has(requestId);
 
 export interface McpClientBridgeAPI {

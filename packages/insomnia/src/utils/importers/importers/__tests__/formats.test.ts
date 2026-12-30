@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
+import { unmarked } from '../../../../templating/literal';
 import { propertiesOf } from '../../openapi-shared';
 import { convert as curl } from '../curl';
 import { convert as har } from '../har';
@@ -54,6 +55,13 @@ describe('a curl command', () => {
     await fromCurl(`curl ${'--a-a '.repeat(60)}!`);
     expect(Date.now() - began).toBeLessThan(1000);
   });
+});
+
+it('what looks like a template in a HAR recording is text', async () => {
+  const entry = { request: { method: 'POST', url: 'https://x.example.com/{{ a }}?q={{ b }}', headers: [{ name: 'X-Id', value: '{% now %}' }], postData: { mimeType: 'text/plain', text: '{{ c }}' } } };
+  const [request] = await har(JSON.stringify({ log: { entries: [entry] } })) as any[];
+  expect(JSON.stringify(request)).not.toMatch(/\{[{%]/);
+  expect(unmarked(request)).toMatchObject({ url: 'https://x.example.com/{{ a }}', parameters: [{ name: 'q', value: '{{ b }}' }], headers: [{ name: 'X-Id', value: '{% now %}' }], body: { text: '{{ c }}' } });
 });
 
 it("a HAR form is sent as one, without its type's charset", async () => {

@@ -414,7 +414,7 @@
   "MCP Request": "MCP-Anfrage",
   "Message from a Link": "Nachricht aus einem Link",
   "A link opened Insomnium to show this. It isn't from Insomnium:": "Ein Link hat Insomnium geöffnet, um dies anzuzeigen. Es stammt nicht von Insomnium:",
-  "While you have an MCP server connected in the app, clients can use its tools too, without asking you.": "Solange Sie in der App mit einem MCP-Server verbunden sind, können Clients auch dessen Tools verwenden, ohne Sie zu fragen.",
+  "Clients can also use an MCP server connected in the app, once you allow it.": "Einen in der App verbundenen MCP-Server können Clients ebenfalls verwenden, sobald Sie es erlauben.",
   "Made": "Erstellt",
   "Manage Environments": "Umgebungen verwalten",
   "Manual": "Manuell",
@@ -920,5 +920,10 @@
   "These tests weren't written in this app, and run as JavaScript with full access to your computer:": "Diese Tests wurden nicht in dieser App geschrieben und laufen als JavaScript mit vollem Zugriff auf Ihren Computer:",
   "Run them only if you trust where they came from.": "Führen Sie sie nur aus, wenn Sie ihrer Herkunft vertrauen.",
   "Run the Tests": "Tests ausführen",
-  "on a network share": "auf einer Netzwerkfreigabe"
+  "on a network share": "auf einer Netzwerkfreigabe",
+  "Check Values Saved by Scripts": "Von Skripten gespeicherte Werte prüfen",
+  "Earlier versions saved text from a response as it was, so {{ }} or {% %} in it is filled in or run when the variable is used. Your scripts set these, and the templates in them aren't in a script:": "Frühere Versionen haben Text aus einer Antwort unverändert gespeichert, sodass {{ }} oder {% %} darin bei Verwendung der Variable ausgefüllt oder ausgeführt wird. Ihre Skripte setzen diese Variablen, und die Vorlagen darin stehen in keinem Skript:",
+  "Make them plain text, unless you wrote those templates yourself. Their values stay the same.": "Wandeln Sie sie in reinen Text um, es sei denn, Sie haben diese Vorlagen selbst geschrieben. Ihre Werte bleiben gleich.",
+  "Make Them Text": "In Text umwandeln",
+  "Leave Them": "So lassen"
 }

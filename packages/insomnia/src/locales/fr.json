@@ -414,7 +414,7 @@
   "MCP Request": "Requête MCP",
   "Message from a Link": "Message provenant d’un lien",
   "A link opened Insomnium to show this. It isn't from Insomnium:": "Un lien a ouvert Insomnium pour afficher ceci. Ce message ne vient pas d’Insomnium :",
-  "While you have an MCP server connected in the app, clients can use its tools too, without asking you.": "Tant qu’un serveur MCP est connecté dans l’application, les clients peuvent aussi utiliser ses outils, sans vous demander.",
+  "Clients can also use an MCP server connected in the app, once you allow it.": "Les clients peuvent aussi utiliser un serveur MCP connecté dans l’application, une fois que vous l’avez autorisé.",
   "Made": "Créé",
   "Manage Environments": "Gérer les environnements",
   "Manual": "Manuel",
@@ -920,5 +920,10 @@
   "These tests weren't written in this app, and run as JavaScript with full access to your computer:": "Ces tests n’ont pas été écrits dans cette application et s’exécutent en JavaScript avec un accès complet à votre ordinateur :",
   "Run them only if you trust where they came from.": "Ne les exécutez que si vous faites confiance à leur provenance.",
   "Run the Tests": "Exécuter les tests",
-  "on a network share": "sur un partage réseau"
+  "on a network share": "sur un partage réseau",
+  "Check Values Saved by Scripts": "Vérifier les valeurs enregistrées par les scripts",
+  "Earlier versions saved text from a response as it was, so {{ }} or {% %} in it is filled in or run when the variable is used. Your scripts set these, and the templates in them aren't in a script:": "Les versions précédentes enregistraient tel quel le texte d’une réponse : {{ }} ou {% %} y est donc rempli ou exécuté quand la variable est utilisée. Vos scripts définissent ces variables, et les modèles qu’elles contiennent ne figurent dans aucun script :",
+  "Make them plain text, unless you wrote those templates yourself. Their values stay the same.": "Convertissez-les en texte brut, sauf si vous avez écrit ces modèles vous-même. Leurs valeurs restent les mêmes.",
+  "Make Them Text": "Convertir en texte",
+  "Leave Them": "Les laisser"
 }

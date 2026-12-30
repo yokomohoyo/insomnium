@@ -15,7 +15,7 @@ Imported into a collection you already have, the requests and folders are added 
 | **Bruno** collection and environment exports (JSON) | Folders, requests, auth, headers, variables, environments and assertions, which become [assertions](testing.md#assertions). Bruno's scripts and tests use its own API, so they're kept as text in the request's description. `{{process.env.NAME}}` becomes the [`env` tag](template-tags.md#os-environment-variables-and-dotenv). |
 | **Hoppscotch** v2 collections | |
 | **OpenAPI 3.0** and **Swagger 2.0** | A request for each operation. Import into a [design document](design-documents.md) to keep the spec too. |
-| **HAR 1.2** | Requests from a browser's network log. |
+| **HAR 1.2** | Requests from a browser's network log, sent as they were recorded: a `{{ }}` or `{% %}` in one is text. |
 | **cURL** | A `curl` command. Pasting one into a request's URL bar offers to turn that request into it. |
 | **WSDL** | A request for each SOAP operation. |
 

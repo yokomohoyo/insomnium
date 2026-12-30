@@ -414,7 +414,7 @@
   "MCP Request": "Solicitud MCP",
   "Message from a Link": "Mensaje de un enlace",
   "A link opened Insomnium to show this. It isn't from Insomnium:": "Un enlace abrió Insomnium para mostrar esto. No es de Insomnium:",
-  "While you have an MCP server connected in the app, clients can use its tools too, without asking you.": "Mientras tengas un servidor MCP conectado en la aplicación, los clientes también pueden usar sus herramientas sin preguntarte.",
+  "Clients can also use an MCP server connected in the app, once you allow it.": "Los clientes también pueden usar un servidor MCP conectado en la aplicación, una vez que lo permitas.",
   "Made": "Creada",
   "Manage Environments": "Gestionar entornos",
   "Manual": "Manual",
@@ -920,5 +920,10 @@
   "These tests weren't written in this app, and run as JavaScript with full access to your computer:": "Estas pruebas no se escribieron en esta aplicación y se ejecutan como JavaScript con acceso completo a su equipo:",
   "Run them only if you trust where they came from.": "Ejecútelas solo si confía en su procedencia.",
   "Run the Tests": "Ejecutar las pruebas",
-  "on a network share": "en un recurso compartido de red"
+  "on a network share": "en un recurso compartido de red",
+  "Check Values Saved by Scripts": "Revisar los valores guardados por scripts",
+  "Earlier versions saved text from a response as it was, so {{ }} or {% %} in it is filled in or run when the variable is used. Your scripts set these, and the templates in them aren't in a script:": "Las versiones anteriores guardaban el texto de una respuesta tal cual, así que {{ }} o {% %} en él se rellena o se ejecuta al usar la variable. Tus scripts definen estas variables, y las plantillas que contienen no están en ningún script:",
+  "Make them plain text, unless you wrote those templates yourself. Their values stay the same.": "Conviértelos en texto sin formato, a menos que hayas escrito tú esas plantillas. Sus valores no cambian.",
+  "Make Them Text": "Convertir en texto",
+  "Leave Them": "Dejarlos"
 }
