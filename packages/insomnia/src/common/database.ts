@@ -16,7 +16,7 @@ import type { CredentialGuard, GuardState, KeyWrapper } from './credential-guard
 import { generateId } from './misc';
 import { createQueue } from './one-at-a-time';
 import { remapTemplateIds } from './remap-template-ids';
-import type { SqliteStore, StoreDocStamp, StoreQuery, StoreStamp, StoreWrite } from './sqlite-store';
+import type { SqliteStore, StoreDoc, StoreDocStamp, StoreQuery, StoreStamp, StoreWrite } from './sqlite-store';
 
 export interface Query {
   _id?: string | SpecificQuery;
@@ -232,7 +232,7 @@ export const database = {
     const docs: T[] = [];
 
     for (const rawDoc of rawDocs) {
-      docs.push(await models.initModel(type, rawDoc));
+      docs.push(await _initStored(rawDoc));
     }
 
     return docs;
@@ -256,7 +256,7 @@ export const database = {
     const docs: T[] = [];
 
     for (const rawDoc of rawDocs) {
-      docs.push(await models.initModel(rawDoc.type, rawDoc));
+      docs.push(await _initStored(rawDoc));
     }
 
     return docs;
@@ -284,7 +284,7 @@ export const database = {
       const docs: T[] = [];
 
       for (const rawDoc of rawDocs) {
-        docs.push(await models.initModel(type, rawDoc));
+        docs.push(await _initStored(rawDoc));
       }
 
       return docs;
@@ -690,11 +690,19 @@ export const database = {
     const docs: BaseModel[] = [doc];
 
     for (const rawDoc of rawDocs) {
-      docs.push(await models.initModel(rawDoc.type, rawDoc));
+      docs.push(await _initStored(rawDoc));
     }
 
     return docs;
   },
+};
+
+// A document as this computer's own database has it
+const _initStored = async <T extends BaseModel>(rawDoc: StoreDoc): Promise<T> => {
+  if (rawDoc.type === models.workspace.type) {
+    await models.workspace.extractClientCertificates(rawDoc as unknown as Workspace);
+  }
+  return models.initModel<T>(rawDoc.type, rawDoc);
 };
 
 // The answers to a request's OAuth 2 token requests are kept under an id that

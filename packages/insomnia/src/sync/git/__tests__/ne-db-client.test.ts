@@ -44,6 +44,22 @@ describe('NeDBClient', () => {
     });
   });
 
+  it("doesn't take client certificates from a repository", async () => {
+    const certificates = [{ host: '*', cert: '/tmp/a.pem', key: '/tmp/a.key' }];
+    const pulled = { _id: 'wrk_1', type: models.workspace.type, name: 'Shop', certificates };
+    await new NeDBClient('wrk_1', DEFAULT_PROJECT_ID).writeFile(path.join(GIT_INSOMNIA_DIR, models.workspace.type, 'wrk_1.yml'), YAML.stringify(pulled));
+    expect(await models.workspace.getById('wrk_1')).toMatchObject({ name: 'Shop' });
+
+    const cloned = MemClient.createClient();
+    const folder = path.join(GIT_CLONE_DIR, GIT_INSOMNIA_DIR_NAME, models.workspace.type);
+    await cloned.promises.mkdir(folder, { recursive: true });
+    await cloned.promises.writeFile(path.join(folder, 'wrk_2.yml'), YAML.stringify({ ...pulled, _id: 'wrk_2' }));
+    expect(await importClonedDocs(cloned, DEFAULT_PROJECT_ID)).toHaveProperty('workspace');
+    expect(await models.workspace.getById('wrk_2')).toMatchObject({ name: 'Shop' });
+
+    expect(await models.clientCertificate.all()).toEqual([]);
+  });
+
   describe('readdir()', () => {
     it('reads model IDs from model type folders', async () => {
       const neDbClient = new NeDBClient('wrk_1', DEFAULT_PROJECT_ID);

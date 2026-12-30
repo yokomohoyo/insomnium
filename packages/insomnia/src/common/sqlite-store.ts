@@ -19,7 +19,7 @@ type QueryCondition = string | number | boolean | null | undefined | OperatorQue
 
 export type StoreQuery = Record<string, QueryCondition>;
 
-interface StoreDoc {
+export interface StoreDoc {
   _id: string;
   type: string;
   parentId?: string | null;

@@ -62,9 +62,8 @@ describe('backupDataIfVersionChanged()', () => {
     await backupDataIfVersionChanged();
 
     const backupPath = path.join(dataPath, 'backups', '1.0.0');
-    expect(backupFiles('1.0.0')).toEqual(['.copied-before', 'insomnia.sqlite', 'insomnia.sqlite-wal']);
+    expect(backupFiles('1.0.0')).toEqual(['insomnia.sqlite', 'insomnia.sqlite-wal']);
     expect(fs.readFileSync(path.join(backupPath, 'insomnia.sqlite-wal'), 'utf8')).toBe('wal');
-    expect(fs.readFileSync(path.join(backupPath, '.copied-before'), 'utf8')).toBe(version);
     expect(fs.readFileSync(marker(), 'utf8')).toBe(version);
   });
 
@@ -74,12 +73,12 @@ describe('backupDataIfVersionChanged()', () => {
     fs.mkdirSync(path.join(dataPath, 'plugin-cache.db'));
 
     await backupDataIfVersionChanged();
-    expect(backupFiles('1.0.0')).toEqual(['.copied-before', 'insomnia.Request.db']);
+    expect(backupFiles('1.0.0')).toEqual(['insomnia.Request.db']);
 
     fs.writeFileSync(marker(), '2.0.0');
     fs.writeFileSync(path.join(dataPath, 'insomnia.sqlite'), 'sqlite');
     await backupDataIfVersionChanged();
-    expect(backupFiles('2.0.0')).toEqual(['.copied-before', 'insomnia.sqlite']);
+    expect(backupFiles('2.0.0')).toEqual(['insomnia.sqlite']);
     expect(fs.readFileSync(marker(), 'utf8')).toBe(version);
   });
 
@@ -94,7 +93,7 @@ describe('backupDataIfVersionChanged()', () => {
     expect(fs.readFileSync(path.join(dataPath, 'insomnia.sqlite'), 'utf8')).toBe('sqlite');
     expect(backups()).toEqual(['0.9.0', `before-${version}`]);
     expect(backedUp('0.9.0')).toBe('old');
-    expect(backupFiles(`before-${version}`)).toEqual(['.copied-before', 'insomnia.sqlite']);
+    expect(backupFiles(`before-${version}`)).toEqual(['insomnia.sqlite']);
   });
 
   it('makes a backup that still has the writes held in the SQLite write-ahead log', async () => {
@@ -291,6 +290,17 @@ describe('backupDataIfVersionChanged()', () => {
     await backupDataIfVersionChanged();
     expect(backedUp('1.0.0')).toBe('pre-upgrade');
     expect(fs.readFileSync(marker(), 'utf8')).toBe(version);
+  });
+
+  it('copies again on a second upgrade from the same version', async () => {
+    for (const data of ['first', 'later']) {
+      fs.writeFileSync(marker(), '1.0.0');
+      fs.writeFileSync(path.join(dataPath, 'insomnia.sqlite'), data);
+      await backupDataIfVersionChanged();
+    }
+
+    expect(backups()).toEqual(['1.0.0']);
+    expect(backedUp('1.0.0')).toBe('later');
   });
 
   it('copies again when an unfinished copy was taken before a different version', async () => {

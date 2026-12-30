@@ -161,13 +161,26 @@ jobs:
           downloaded=0
           while read -r tag; do
             [ "$downloaded" -ge "$KEEP" ] && break
-            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
-                 --pattern '*.deb' --dir _site/apt/pool/main/i/insomnium --clobber 2>/dev/null; then
-              downloaded=$((downloaded + 1))
-              echo "included $tag"
-            else
+            # A release without a .deb is passed over. One whose .deb can't be
+            # downloaded stops the run, rather than leaving that release out.
+            assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            if ! grep -q '\.deb$' <<< "$assets"; then
               echo "skipped $tag (no .deb asset)"
+              continue
             fi
+            for try in 1 2 3; do
+              if gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
+                   --pattern '*.deb' --dir _site/apt/pool/main/i/insomnium --clobber; then
+                break
+              fi
+              if [ "$try" -eq 3 ]; then
+                echo "::error::Couldn't download the .deb of $tag"
+                exit 1
+              fi
+              sleep 10
+            done
+            downloaded=$((downloaded + 1))
+            echo "included $tag"
           done < tags.txt
 
           if [ "$downloaded" -eq 0 ]; then

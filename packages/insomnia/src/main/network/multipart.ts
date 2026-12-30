@@ -2,6 +2,7 @@ if (process.type === 'renderer') {
   throw new Error('multipart.ts unavailable in renderer');
 }
 
+import crypto from 'crypto';
 import fs from 'fs';
 import { lookup } from 'mime-types';
 import os from 'os';
@@ -19,8 +20,9 @@ interface Multipart {
 
 export async function buildMultipart(params: RequestBodyParameter[]) {
   return new Promise<Multipart>(async (resolve, reject) => {
-    const filePath = path.join(os.tmpdir(), Math.random() + '.body');
-    const writeStream = fs.createWriteStream(filePath);
+    const filePath = path.join(os.tmpdir(), crypto.randomUUID() + '.body');
+    // (the temporary folder can be everyone's: only this user may read the body)
+    const writeStream = fs.createWriteStream(filePath, { flags: 'wx', mode: 0o600 });
     const lineBreak = '\r\n';
     let totalSize = 0;
     writeStream.once('error', reject);

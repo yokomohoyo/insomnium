@@ -265,7 +265,10 @@ export async function gitSshRequest(request: GitSshRequest, env: SshEnvironment)
           throw new Error(`Not connected: the host key of ${name} wasn't trusted.`);
         }
         await fs.promises.mkdir(path.dirname(env.appKnownHostsFile), { recursive: true });
-        await fs.promises.appendFile(env.appKnownHostsFile, `${knownHostsLine(host, port, key)}\n`);
+        // on a line of its own, also after one edited by hand that has no end
+        const text = readText(env.appKnownHostsFile) || '';
+        const start = text && !text.endsWith('\n') ? '\n' : '';
+        await fs.promises.appendFile(env.appKnownHostsFile, `${start}${knownHostsLine(host, port, key)}\n`);
       })().finally(() => trusting.delete(asked));
       trusting.set(asked, answer);
     }

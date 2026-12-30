@@ -127,6 +127,19 @@ class TestAgent extends BaseAgent {
     expect(server.accepted.every(user => user === 'git')).toBe(true);
   });
 
+  it('keeps the hosts already trusted when their file ends without a line break', async () => {
+    write('id_ed25519', server.clientKey);
+    askToTrust.mockResolvedValue(true);
+    const other = knownHostsLine('git.example.com', 22, server.hostKey);
+    fs.mkdirSync(path.dirname(env.appKnownHostsFile), { recursive: true });
+    fs.writeFileSync(env.appKnownHostsFile, other);
+    const remote = server.createRepo({ [file(workspace)]: YAML.stringify(workspace), [file(request)]: YAML.stringify(request) });
+
+    await clone(remote.url);
+
+    expect(fs.readFileSync(env.appKnownHostsFile, 'utf8')).toBe(`${other}\n${knownHostsLine('127.0.0.1', server.port, server.hostKey)}\n`);
+  });
+
   it('takes a pack that comes in many pieces', async () => {
     trustServer();
     write('id_ed25519', server.clientKey);
