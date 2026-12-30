@@ -414,7 +414,7 @@
   "MCP Request": "Requisição MCP",
   "Message from a Link": "Mensagem de um link",
   "A link opened Insomnium to show this. It isn't from Insomnium:": "Um link abriu o Insomnium para mostrar isto. Não é do Insomnium:",
-  "While you have an MCP server connected in the app, clients can use its tools too, without asking you.": "Enquanto você tiver um servidor MCP conectado no aplicativo, os clientes também podem usar as ferramentas dele, sem perguntar a você.",
+  "Clients can also use an MCP server connected in the app, once you allow it.": "Os clientes também podem usar um servidor MCP conectado no aplicativo, depois que você permitir.",
   "Made": "Criado em",
   "Manage Environments": "Gerenciar ambientes",
   "Manual": "Manual",
@@ -920,5 +920,10 @@
   "These tests weren't written in this app, and run as JavaScript with full access to your computer:": "Estes testes não foram escritos neste aplicativo e são executados como JavaScript com acesso total ao seu computador:",
   "Run them only if you trust where they came from.": "Execute-os somente se você confia na origem deles.",
   "Run the Tests": "Executar os testes",
-  "on a network share": "em um compartilhamento de rede"
+  "on a network share": "em um compartilhamento de rede",
+  "Check Values Saved by Scripts": "Verificar valores salvos por scripts",
+  "Earlier versions saved text from a response as it was, so {{ }} or {% %} in it is filled in or run when the variable is used. Your scripts set these, and the templates in them aren't in a script:": "Versões anteriores salvavam o texto de uma resposta como estava, então {{ }} ou {% %} nele é preenchido ou executado quando a variável é usada. Seus scripts definem estas variáveis, e os modelos nelas não estão em nenhum script:",
+  "Make them plain text, unless you wrote those templates yourself. Their values stay the same.": "Converta-os em texto simples, a menos que você mesmo tenha escrito esses modelos. Os valores continuam os mesmos.",
+  "Make Them Text": "Converter em texto",
+  "Leave Them": "Deixar como estão"
 }

@@ -35,6 +35,9 @@ const TEMPLATE = new RegExp(`{{${INSIDE}}}|{%${INSIDE}%}|{#[\\s\\S]*?#}`, 'g');
 const stringsIn = (value: unknown): string[] =>
   typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(stringsIn) : [];
 
+/** The templates in these values, but for those marked */
+export const templatesIn = (value: unknown): string[] => [...new Set(stringsIn(value).flatMap(text => text.match(TEMPLATE) || []))];
+
 /**
  * The templates the user wrote, in these values: those that stand in `written`
  * unmarked. One that's in `given` too, or marked, may be from there, so isn't.

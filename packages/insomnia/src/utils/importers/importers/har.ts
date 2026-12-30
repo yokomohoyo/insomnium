@@ -1,3 +1,4 @@
+import { asLiteralField } from '../../../templating/literal';
 import { formParams } from '../../url/form-params';
 import type { Body, Converter, ImportRequest, PostData, UNKNOWN } from '../entities';
 
@@ -124,7 +125,8 @@ export const convert: Converter = rawData => {
   try {
     const data = JSON.parse(rawData);
     const requests = extractRequests(data);
-    return requests.map(importRequest);
+    // (recorded, so what looks like a template in one is text)
+    return requests.map(importRequest).map(asLiteralField);
   } catch (error) {
     return null;
   }

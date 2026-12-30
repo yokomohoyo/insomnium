@@ -57,7 +57,7 @@ export const McpAutomation: FC = () => {
       <p className="faint italic margin-bottom-sm">
         {t('Expose this Insomnium instance as a Model Context Protocol server so MCP-aware tools (Claude Code, etc.) can list, inspect, and run your saved requests.')}{' '}
         {t('Loopback-only; Bearer-token gated.')} {t('Disabled by default.')}{' '}
-        {t('While you have an MCP server connected in the app, clients can use its tools too, without asking you.')}
+        {t('Clients can also use an MCP server connected in the app, once you allow it.')}
       </p>
 
       <BooleanSetting

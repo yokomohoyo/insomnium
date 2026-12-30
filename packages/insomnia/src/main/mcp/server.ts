@@ -16,7 +16,7 @@ import { gitSshRequestFrom } from '../git-ssh';
 import { collectionMockStatus, recentMockRequests, startCollectionMock, stopCollectionMock } from '../mock-servers';
 import { axiosRequest } from '../network/axios-request';
 import { eventStreams } from '../network/curl';
-import { mcpCall, mcpConnect, mcpDisconnect, mcpIsConnected } from '../network/mcp-client';
+import { mcpCall, mcpConnect, mcpConnection, mcpDisconnect } from '../network/mcp-client';
 import { webSockets } from '../network/websocket';
 import { restrictRenders } from '../restricted-renders';
 import { confirmMcpCommand } from './confirm-command';
@@ -24,6 +24,7 @@ import { confirmFuzz } from './confirm-fuzz';
 import { confirmGitAction } from './confirm-git';
 import { confirmSecurityTests } from './confirm-security-tests';
 import { confirmTestRun } from './confirm-test-run';
+import { confirmMcpUse } from './confirm-use';
 import { removeDiscoveryFile, writeDiscoveryFile } from './discovery';
 import { registerInstructions, SERVER_INSTRUCTIONS } from './instructions';
 import { filterTools, MINIMAL_TOOLS, registerTools } from './tools';
@@ -226,6 +227,6 @@ function buildMcpServer(minimal = false): McpServer {
   // and WebSocket connections, which run in the app
   registerWebSocketTools(server, webSockets);
   // and MCP requests' connections to their servers: a command asks the user first
-  registerMcpRequestTools(server, { connect: mcpConnect, call: mcpCall, disconnect: mcpDisconnect, isConnected: mcpIsConnected, confirmCommand: confirmMcpCommand });
+  registerMcpRequestTools(server, { connect: mcpConnect, call: mcpCall, disconnect: mcpDisconnect, connection: mcpConnection, confirmCommand: confirmMcpCommand, confirmUse: confirmMcpUse });
   return mcpServer;
 }
