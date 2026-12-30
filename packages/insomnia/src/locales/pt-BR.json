@@ -925,5 +925,14 @@
   "Earlier versions saved text from a response as it was, so {{ }} or {% %} in it is filled in or run when the variable is used. Your scripts set these, and the templates in them aren't in a script:": "Versões anteriores salvavam o texto de uma resposta como estava, então {{ }} ou {% %} nele é preenchido ou executado quando a variável é usada. Seus scripts definem estas variáveis, e os modelos nelas não estão em nenhum script:",
   "Make them plain text, unless you wrote those templates yourself. Their values stay the same.": "Converta-os em texto simples, a menos que você mesmo tenha escrito esses modelos. Os valores continuam os mesmos.",
   "Make Them Text": "Converter em texto",
-  "Leave Them": "Deixar como estão"
+  "Leave Them": "Deixar como estão",
+  "Test User": "Usuário de teste",
+  "A test user: {role}": "Um usuário de teste: {role}",
+  "A test user has cookies and tokens of its own": "Um usuário de teste tem seus próprios cookies e tokens",
+  "Mark as Test User": "Marcar como usuário de teste",
+  "No Longer a Test User": "Não é mais usuário de teste",
+  "Role:": "Função:",
+  "Hosts this may test": "Hosts que podem ser testados",
+  "Another host:": "Outro host:",
+  "Add Host": "Adicionar host"
 }

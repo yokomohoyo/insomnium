@@ -285,7 +285,7 @@ export const RequestActionsDropdown = ({
       </Popover>
     </MenuTrigger>
     {isFuzzOpen && isRequest(request) && (
-      <FuzzModal request={request} onHide={() => setIsFuzzOpen(false)} />
+      <FuzzModal request={request} workspaceId={workspaceId} environmentId={activeEnvironment._id} onHide={() => setIsFuzzOpen(false)} />
     )}
     {isSettingsModalOpen && (
       <RequestSettingsModal

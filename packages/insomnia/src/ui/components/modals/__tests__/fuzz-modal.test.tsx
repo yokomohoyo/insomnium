@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
+import { globalBeforeEach } from '../../../../__jest__/before-each';
 import type { FuzzPoint } from '../../../../common/fuzz';
+import * as models from '../../../../models';
 import { fuzzCsv } from '../../../../network/fuzz-report';
 import type { FuzzAttemptResult, FuzzRunSummary, listFuzzPoints, runFuzz } from '../../../../network/fuzz-run';
 import { FuzzModal } from '../fuzz-modal';
+
+jest.mock('../../../../network/test-send', () => ({ hostsOf: async () => ({ hosts: ['shop.example.com'], unknown: [] }) }));
 
 jest.mock('react-aria', () => ({
   ...(jest.requireActual('react-aria') as object),
@@ -32,17 +36,28 @@ const SUMMARY: FuzzRunSummary = {
   ],
 };
 
+let workspaceId: string;
 const open = (method = 'GET', run: typeof runFuzz = jest.fn<typeof runFuzz>(async (_id, options) => {
   SUMMARY.attempts.forEach(sent => options.onAttempt?.(sent));
   return SUMMARY;
 })) => {
   const list = jest.fn<typeof listFuzzPoints>(async () => ({ points: POINTS, method, url: 'https://shop.example.com/orders?status=open' }));
-  const view = render(<FuzzModal request={{ _id: 'req_1', name: 'Orders', method }} list={list} run={run} />);
+  const view = render(<FuzzModal request={{ _id: 'req_1', name: 'Orders', method }} workspaceId={workspaceId} environmentId="env_ana" list={list} run={run} />);
   return { ...view, run };
 };
 
+// (once the hosts it goes to are read)
+const sendButton = async (name: string) => {
+  await waitFor(() => expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false));
+  return screen.getByRole('button', { name });
+};
+
 describe('<FuzzModal />', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await globalBeforeEach();
+    workspaceId = (await models.workspace.create({ name: 'Shop' }))._id;
+    // (allowed before)
+    await models.workspaceMeta.create({ parentId: workspaceId, testHosts: ['shop.example.com'], testPause: 20 });
     writeFile.mockClear();
     showSaveDialog.mockReset();
   });
@@ -73,7 +88,7 @@ describe('<FuzzModal />', () => {
   });
 
   it('spreads the payloads over the positions the way chosen, and counts that', async () => {
-    const { findByLabelText, findByRole, getByLabelText, getByTestId, run } = open();
+    const { findByLabelText, getByLabelText, getByTestId, run } = open();
     await findByLabelText('Query: status');
     fireEvent.click(getByLabelText('Path: 1st part (orders)'));
     // one at a time: 24 in the query, 24 in the path, 15 as a new field
@@ -87,18 +102,18 @@ describe('<FuzzModal />', () => {
     // 24 x 24 x 15, of which a run makes the first 2000
     expect(getByTestId('fuzz-plan').textContent).toBe('2,000 attempts, and the request once as it is. A run sends 2000 at most.');
 
-    fireEvent.click(await findByRole('button', { name: 'Send 2,001 Requests' }));
+    fireEvent.click(await sendButton('Send 2,001 Requests'));
     await waitFor(() => expect(run).toHaveBeenCalledWith('req_1', expect.objectContaining({ mode: 'combinations', pointIds: ['query:p0', 'json-new', 'path:1'] })));
   });
 
   it('sends what was chosen, and shows what stood out first', async () => {
-    const { findByRole, findByTestId, getByLabelText, queryByTestId, run } = open();
+    const { findByTestId, getByLabelText, queryByTestId, run } = open();
 
-    fireEvent.click(await findByRole('button', { name: 'Send 40 Requests' }));
+    fireEvent.click(await sendButton('Send 40 Requests'));
 
     const summary = await findByTestId('fuzz-summary');
     await waitFor(() => expect(summary.textContent).toBe('1 attempt is worth a look · 3 requests sent · the request itself got 200'));
-    expect(run).toHaveBeenCalledWith('req_1', expect.objectContaining({ pointIds: ['query:p0', 'json-new'], delay: 0, signal: expect.any(AbortSignal) }));
+    expect(run).toHaveBeenCalledWith('req_1', expect.objectContaining({ pointIds: ['query:p0', 'json-new'], delay: 20, environmentId: 'env_ana', checkUrl: expect.any(Function), signal: expect.any(AbortSignal) }));
     expect((run as jest.Mock).mock.calls[0][1]).toMatchObject({ payloads: expect.arrayContaining([{ value: "'" }]) });
     // only the one that stood out, until asked for the rest
     expect(queryByTestId('fuzz-attempt-2')).toBeNull();
@@ -108,8 +123,8 @@ describe('<FuzzModal />', () => {
   });
 
   it("shows the start of an attempt's answer when its row is opened", async () => {
-    const { findByRole, findByTestId, findByLabelText } = open();
-    fireEvent.click(await findByRole('button', { name: 'Send 40 Requests' }));
+    const { findByTestId, findByLabelText } = open();
+    fireEvent.click(await sendButton('Send 40 Requests'));
 
     fireEvent.click(await findByTestId('fuzz-attempt-1'));
 
@@ -122,8 +137,25 @@ describe('<FuzzModal />', () => {
 
     expect(send.disabled).toBe(true);
     fireEvent.click(getByLabelText(/^This is a POST: every attempt may change data on the server/));
-    expect((getByRole('button', { name: 'Send 40 Requests' }) as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() => expect((getByRole('button', { name: 'Send 40 Requests' }) as HTMLButtonElement).disabled).toBe(false));
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing until its host is ticked, then only to that host, and remembers it', async () => {
+    await models.workspaceMeta.updateByParentId(workspaceId, { testHosts: [] });
+    const { findByRole, findByLabelText, run } = open();
+    const host = await findByLabelText(/^shop\.example\.com/) as HTMLInputElement;
+    const send = await findByRole('button', { name: 'Send 40 Requests' }) as HTMLButtonElement;
+    expect([host.checked, send.disabled]).toEqual([false, true]);
+
+    fireEvent.click(host);
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+    await waitFor(() => expect(run).toHaveBeenCalled());
+    const { checkUrl } = (run as unknown as jest.Mock<typeof runFuzz>).mock.calls[0][1];
+    expect(() => checkUrl!('https://shop.example.com/orders')).not.toThrow();
+    expect(() => checkUrl!('https://elsewhere.test/')).toThrow('Not sent');
+    expect((await models.workspaceMeta.getByParentId(workspaceId))?.testHosts).toEqual(['shop.example.com']);
   });
 
   it('stops the run from its Stop button', async () => {
@@ -133,7 +165,8 @@ describe('<FuzzModal />', () => {
     }));
     const { findByRole } = open('GET', run);
 
-    fireEvent.click(await findByRole('button', { name: 'Send 40 Requests' }));
+    fireEvent.click(await sendButton('Send 40 Requests'));
+    await waitFor(() => expect(run).toHaveBeenCalled());
     fireEvent.click(await findByRole('button', { name: 'Stop' }));
 
     expect(signal?.aborted).toBe(true);
@@ -142,7 +175,7 @@ describe('<FuzzModal />', () => {
   it('saves the attempts as CSV', async () => {
     showSaveDialog.mockResolvedValue({ canceled: false, filePath: '/tmp/Orders-fuzz.csv' });
     const { findByRole, findByTestId } = open();
-    fireEvent.click(await findByRole('button', { name: 'Send 40 Requests' }));
+    fireEvent.click(await sendButton('Send 40 Requests'));
     await findByTestId('fuzz-attempt-1');
 
     fireEvent.click(await findByRole('button', { name: 'Save CSV' }));

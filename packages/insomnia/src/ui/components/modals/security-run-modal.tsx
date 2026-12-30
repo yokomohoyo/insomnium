@@ -6,7 +6,9 @@ import { getAppVersion } from '../../../common/constants';
 import { t } from '../../../common/i18n';
 import type { AuditSeverity } from '../../../common/response-audit';
 import { ignoredRules } from '../../../common/security-rules';
-import { RATE_LIMIT_MOST, RATE_LIMIT_REQUESTS, rateLimitBurst, type SecurityCheckOutcome } from '../../../common/security-tests';
+import { isSafeToRepeat, RATE_LIMIT_MOST, RATE_LIMIT_REQUESTS, rateLimitBurst, type SecurityCheckOutcome } from '../../../common/security-tests';
+import { isEventStreamRequest } from '../../../models/request';
+import { matrixRequestIds, matrixRows, matrixUsers, type runAccessMatrix } from '../../../network/access-matrix-run';
 import { listRunnableRequests, type RunnableRequest } from '../../../network/runner';
 import { securityJsonReport, securityMarkdownReport, securitySarifReport } from '../../../network/security-report';
 import { securityHtmlReport } from '../../../network/security-report-html';
@@ -14,10 +16,12 @@ import { runSecurityChecks, type SecurityRunItem, securityRunMaxRequests, type S
 import { requestPath } from '../../routes/paths';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
 import { saveReport } from '../../save-report';
+import { AccessMatrixPanel } from '../access-matrix-panel';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
 import { ModalFooter } from '../base/modal-footer';
 import { ModalHeader } from '../base/modal-header';
+import { TestHostsField, useTestHosts } from '../test-hosts-field';
 import { SecurityFindingList } from '../viewers/response-security-viewer';
 
 // what a finished run saves as: a page to read, the run as it is, or results
@@ -49,7 +53,13 @@ interface Props {
   // (the run's: replaced in tests)
   run?: typeof runSecurityChecks;
   list?: typeof listRunnableRequests;
+  runMatrix?: typeof runAccessMatrix;
+  readHosts?: Parameters<typeof useTestHosts>[0]['read'];
 }
+
+type Tab = 'checks' | 'access';
+const TABS: Tab[] = ['checks', 'access'];
+const tabLabel = (tab: Tab) => tab === 'checks' ? t('Checks') : t('Access');
 
 const ItemRow: FC<{ item: SecurityRunItem; onOpen: (requestId: string) => void }> = ({ item, onOpen }) => {
   const worst = SEVERITIES.find(severity => item.findings.some(finding => finding.severity === severity));
@@ -105,8 +115,8 @@ const ItemRow: FC<{ item: SecurityRunItem; onOpen: (requestId: string) => void }
 // The security checks over a folder or the collection: what the response
 // pane's Security tab does for one request, for each of them in turn, with a
 // report to keep. The Run button, which says how many requests it may send, is
-// the go-ahead.
-export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folders = [], onHide, run = runSecurityChecks, list = listRunnableRequests }) => {
+// the go-ahead. Its Access tab is the access matrix (access-matrix-panel.tsx).
+export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folders = [], onHide, run = runSecurityChecks, list = listRunnableRequests, runMatrix, readHosts }) => {
   const modalRef = useRef<ModalHandle>(null);
   const navigate = useNavigate();
   const { organizationId, projectId, workspaceId } = useParams() as { organizationId: string; projectId: string; workspaceId: string };
@@ -119,6 +129,11 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
   const [summary, setSummary] = useState<SecurityRunSummary>();
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
+  const [tab, setTab] = useState<Tab>('checks');
+  // once opened it stays, with what its run found
+  const [isAccessOpened, setIsAccessOpened] = useState(false);
+  const [isAccessRunning, setIsAccessRunning] = useState(false);
+  const tabList = useRef<HTMLDivElement>(null);
   const controller = useRef<AbortController>();
   // a stable dependency for the effect, though the array is new each render
   const folderKey = JSON.stringify(folders);
@@ -131,6 +146,27 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
   const maxRequests = securityRunMaxRequests(requests || [], rateLimitRequests);
   const others = subEnvironments.filter(({ _id }) => _id !== activeEnvironment._id);
 
+  // the ones that are sent: with none, there's no host to ask about
+  const sent = (requests || []).filter(({ request }) => isSafeToRepeat(request.method) && !isEventStreamRequest(request));
+  const users = matrixUsers(subEnvironments);
+  // one list for both tabs, about the requests of the one that's open
+  const hosts = useTestHosts({
+    workspaceId,
+    ...(tab === 'access' ? {
+      requestIds: matrixRequestIds(matrixRows(requests || []), users),
+      environmentIds: users.map(({ environmentId }) => environmentId),
+    } : {
+      requestIds: sent.map(({ request }) => request._id),
+      environmentIds: [...new Set([activeEnvironment._id, otherEnvironmentId, lowerEnvironmentId])].filter(Boolean),
+    }),
+    ...(readHosts ? { read: readHosts } : {}),
+  });
+
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    setIsAccessOpened(opened => opened || next === 'access');
+  };
+
   const start = async () => {
     controller.current = new AbortController();
     setItems([]);
@@ -138,6 +174,7 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
     setError('');
     setRunning(true);
     try {
+      const { checkUrl, pause } = await hosts.start();
       const spec = activeWorkspace?.scope === 'design' && activeApiSpec?.contents ? activeApiSpec.contents : undefined;
       // a folder's run: the rest of the document's requests cover operations too
       const covering = spec && activeWorkspace && parentId !== activeWorkspace._id ? await list(activeWorkspace._id) : undefined;
@@ -149,6 +186,8 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
         // a design document's requests are also compared with its spec
         ...(spec ? { spec } : {}),
         ...(covering ? { covering } : {}),
+        checkUrl,
+        pause,
         signal: controller.current.signal,
         onItem: item => setItems(done => [...done, item]),
       }));
@@ -187,8 +226,52 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
 
   return (
     <OverlayContainer onClick={e => e.stopPropagation()}>
-      <Modal ref={modalRef} onHide={hide} wide tall={started}>
-        <ModalHeader>{t('Security Checks: {name}', { name })}</ModalHeader>
+      <Modal ref={modalRef} onHide={hide} wide tall={started || tab === 'access'}>
+        <div>
+          <ModalHeader>{t('Security Checks: {name}', { name })}</ModalHeader>
+          <div
+            ref={tabList}
+            role="tablist"
+            aria-label={t('Security Checks')}
+            className="flex gap-1 mt-3 border-b border-solid border-[--hl-md]"
+            onKeyDown={event => {
+              if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+                return;
+              }
+              const next = tab === 'checks' ? 'access' : 'checks';
+              const button = tabList.current?.querySelector<HTMLButtonElement>(`#security-run-tab-${next}`);
+              if (button && !button.disabled) {
+                selectTab(next);
+                button.focus();
+              }
+            }}
+          >
+            {TABS.map(each => (
+              <button
+                key={each}
+                type="button"
+                role="tab"
+                id={`security-run-tab-${each}`}
+                aria-selected={tab === each}
+                aria-controls={`security-run-panel-${each}`}
+                tabIndex={tab === each ? 0 : -1}
+                // one run at a time
+                disabled={tab !== each && (running || isAccessRunning)}
+                className={`px-4 py-2 border-b-2 border-solid ${tab === each ? 'border-[--color-surprise] font-bold' : 'border-transparent faint'}`}
+                onClick={() => selectTab(each)}
+              >
+                {tabLabel(each)}
+              </button>
+            ))}
+          </div>
+        </div>
+        {isAccessOpened ? (
+          // (contents: the body and the footer are the dialog's own rows)
+          <div id="security-run-panel-access" role="tabpanel" aria-labelledby="security-run-tab-access" className={tab === 'access' ? 'contents' : 'hidden'}>
+            <AccessMatrixPanel parentId={parentId} name={name} folders={folders} list={list} hosts={hosts} onRunning={setIsAccessRunning} {...(runMatrix ? { run: runMatrix } : {})} />
+          </div>
+        ) : null}
+        <div id="security-run-panel-checks" role="tabpanel" aria-labelledby="security-run-tab-checks" className={tab === 'checks' ? 'contents' : 'hidden'}>
         <ModalBody className="pad">
           {/* clear of the scroll bar */}
           <div className="pr-6">
@@ -214,6 +297,7 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
               {t('up to {max} requests will be sent.', { max: maxRequests })}
             </p>
           )}
+          {tab === 'checks' && !started && sent.length ? <div className="mt-4"><TestHostsField {...hosts.field} disabled={running} /></div> : null}
           {!started ? (
             // the labels in one column and what they set in the next
             <div className="grid grid-cols-[max-content_12rem] items-center gap-x-3 gap-y-3 txt-sm mt-4">
@@ -291,7 +375,7 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
         </div>
         </ModalBody>
         <ModalFooter>
-          <div className="margin-left flex gap-2">
+          <div className="flex gap-2 min-w-0 overflow-x-auto">
             {summary && (Object.keys(REPORTS) as (keyof typeof REPORTS)[]).map(kind => (
               <button key={kind} className="btn btn--compact modal__footer-secondary" onClick={() => save(kind)}>{REPORTS[kind].button}</button>
             ))}
@@ -299,11 +383,12 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
           {running
             ? <button className="btn" onClick={() => controller.current?.abort()}>{t('Stop')}</button>
             : (
-              <button className="btn" disabled={!requests?.length} onClick={start}>
+              <button className="btn" disabled={!requests?.length || (sent.length > 0 && !hosts.ready)} onClick={start}>
                 {started ? t('Run Again (up to {max} requests)', { max: maxRequests }) : t('Run the Checks (up to {max} requests)', { max: maxRequests })}
               </button>
             )}
         </ModalFooter>
+        </div>
       </Modal>
     </OverlayContainer>
   );

@@ -1,11 +1,15 @@
 import React, { type FC, useEffect, useRef, useState } from 'react';
+import { OverlayContainer } from 'react-aria';
 
 import { t } from '../../../common/i18n';
 import { withoutIgnored } from '../../../common/security-rules';
 import { isSafeToRepeat, RATE_LIMIT_MOST, RATE_LIMIT_REQUESTS, rateLimitBurst, type SecurityCheckOutcome, securityTestMaxRequests, type SecurityTestResult } from '../../../common/security-tests';
 import { runRequestSecurityTests, type SecurityTestOptions } from '../../../network/security-tests';
-import { showModal } from '../modals';
-import { AskModal } from '../modals/ask-modal';
+import { Modal, type ModalHandle } from '../base/modal';
+import { ModalBody } from '../base/modal-body';
+import { ModalFooter } from '../base/modal-footer';
+import { ModalHeader } from '../base/modal-header';
+import { TestHostsField, useTestHosts } from '../test-hosts-field';
 import { SecurityFindingList } from './response-security-viewer';
 
 const OUTCOME_ICONS: Record<SecurityCheckOutcome, string> = {
@@ -40,6 +44,9 @@ export const securityTestFindings = (request: TestedRequest) => lastRun(request)
 
 interface Props {
   request: TestedRequest;
+  workspaceId: string;
+  // the active one, which it's sent with
+  environmentId: string;
   // marked as for some users only, itself or by a folder it's in: the
   // less-privilege test is the one that matters for it
   restricted?: boolean;
@@ -52,23 +59,61 @@ interface Props {
   environments: { _id: string; name: string }[];
   // (the tests': replaced in tests)
   run?: (requestId: string, options: SecurityTestOptions) => Promise<SecurityTestResult>;
-  // asks before anything is sent; resolves true to go on
-  confirm?: (requests: number) => Promise<boolean>;
 }
 
-const askFirst = (requests: number) => new Promise<boolean>(resolve => showModal(AskModal, {
-  title: t('Run Security Tests'),
-  message: t("This sends the request again up to {count} times, changed a little each time: without its credentials, with a quote in a parameter, many times in a row. Run it only against an API you're allowed to test.", { count: requests }),
-  yesText: t('Run the Tests'),
-  noText: t('Cancel'),
-  onDone: async (yes: boolean) => resolve(yes),
-}));
+type Scope = Pick<SecurityTestOptions, 'checkUrl' | 'pause'>;
+
+// Asks before anything is sent: how many requests, and to which hosts
+const RunSecurityTestsModal: FC<{
+  requests: number;
+  workspaceId: string;
+  requestId: string;
+  environmentIds: string[];
+  onRun: (scope: Scope) => void;
+  onHide: () => void;
+}> = ({ requests, workspaceId, requestId, environmentIds, onRun, onHide }) => {
+  const modalRef = useRef<ModalHandle>(null);
+  const hosts = useTestHosts({ workspaceId, requestIds: [requestId], environmentIds });
+  useEffect(() => {
+    modalRef.current?.show();
+  }, []);
+  return (
+    <OverlayContainer onClick={e => e.stopPropagation()}>
+      <Modal ref={modalRef} onHide={onHide}>
+        <ModalHeader>{t('Run Security Tests')}</ModalHeader>
+        <ModalBody className="wide pad">
+          <p className="no-margin-top">
+            {t("This sends the request again up to {count} times, changed a little each time: without its credentials, with a quote in a parameter, many times in a row. Run it only against an API you're allowed to test.", { count: requests })}
+          </p>
+          <TestHostsField {...hosts.field} />
+        </ModalBody>
+        <ModalFooter>
+          <div>
+            <button className="btn" onClick={() => modalRef.current?.hide()}>{t('Cancel')}</button>
+            <button
+              className="btn"
+              disabled={!hosts.ready}
+              onClick={async () => {
+                const scope = await hosts.start();
+                modalRef.current?.hide();
+                onRun(scope);
+              }}
+            >
+              {t('Run the Tests')}
+            </button>
+          </div>
+        </ModalFooter>
+      </Modal>
+    </OverlayContainer>
+  );
+};
 
 // Tries the API for what one response can't show (common/security-tests.ts),
 // when the user asks, and after they've agreed to what it sends
-export const SecurityTestsPanel: FC<Props> = ({ request, restricted, environments, ignored = [], onIgnore, onResult, run = runRequestSecurityTests, confirm = askFirst }) => {
+export const SecurityTestsPanel: FC<Props> = ({ request, workspaceId, environmentId, restricted, environments, ignored = [], onIgnore, onResult, run = runRequestSecurityTests }) => {
   const [, redraw] = useState(0);
   const [running, setRunning] = useState<AbortController>();
+  const [asking, setAsking] = useState(false);
   const [otherEnvironmentId, setOtherEnvironmentId] = useState('');
   const [lowerEnvironmentId, setLowerEnvironmentId] = useState('');
   const [rateLimitRequests, setRateLimitRequests] = useState(RATE_LIMIT_REQUESTS);
@@ -80,22 +125,20 @@ export const SecurityTestsPanel: FC<Props> = ({ request, restricted, environment
     setOtherEnvironmentId('');
     setLowerEnvironmentId('');
     setRunning(undefined);
+    setAsking(false);
   }, [request._id]);
 
   const safe = isSafeToRepeat(request.method);
   const last = lastRun(request);
   const findings = withoutIgnored(last?.result?.findings || [], ignored);
 
-  const start = async () => {
-    if (!await confirm(securityTestMaxRequests(rateLimitRequests))) {
-      return;
-    }
+  const start = async (scope: Scope) => {
     const { _id: id, modified } = request;
     const controller = new AbortController();
     setRunning(controller);
     let outcome: Run;
     try {
-      outcome = { result: await run(id, { otherEnvironmentId: otherEnvironmentId || null, lowerEnvironmentId: lowerEnvironmentId || null, rateLimitRequests, signal: controller.signal }) };
+      outcome = { result: await run(id, { environmentId, otherEnvironmentId: otherEnvironmentId || null, lowerEnvironmentId: lowerEnvironmentId || null, rateLimitRequests, signal: controller.signal, ...scope }) };
     } catch (err) {
       outcome = { error: err instanceof Error ? err.message : String(err) };
     }
@@ -172,11 +215,21 @@ export const SecurityTestsPanel: FC<Props> = ({ request, restricted, environment
             </label>
           </div>
           <div className="flex items-center gap-3 mt-4">
-            <button className="btn btn--clicky" disabled={Boolean(running)} onClick={start}>
+            <button className="btn btn--clicky" disabled={Boolean(running)} onClick={() => setAsking(true)}>
               {running ? <><i className="fa fa-spinner fa-spin" aria-hidden /> {t('Running…')}</> : t('Run Security Tests')}
             </button>
             {running ? <button className="btn btn--clicky" onClick={() => running.abort()}>{t('Stop')}</button> : null}
           </div>
+          {asking ? (
+            <RunSecurityTestsModal
+              requests={securityTestMaxRequests(rateLimitRequests)}
+              workspaceId={workspaceId}
+              requestId={request._id}
+              environmentIds={[environmentId, otherEnvironmentId, lowerEnvironmentId].filter(Boolean)}
+              onRun={start}
+              onHide={() => setAsking(false)}
+            />
+          ) : null}
         </>
       ) : null}
       {!running && last?.error ? <p className="danger txt-sm margin-top-sm">{t('The tests could not run: {error}', { error: last.error })}</p> : null}

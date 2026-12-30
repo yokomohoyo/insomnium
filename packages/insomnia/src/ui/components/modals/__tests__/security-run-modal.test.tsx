@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render, waitFor } from '@testing-library/react';
 import React from 'react';
 
+import { globalBeforeEach } from '../../../../__jest__/before-each';
+import * as models from '../../../../models';
 import type { RunnableRequest } from '../../../../network/runner';
 import type { runSecurityChecks, SecurityRunItem, SecurityRunSummary } from '../../../../network/security-run';
 import { SecurityRunModal } from '../security-run-modal';
@@ -10,6 +12,7 @@ const navigate = jest.fn();
 jest.mock('react-router-dom', () => ({
   ...(jest.requireActual('react-router-dom') as object),
   useNavigate: () => navigate,
+  useRevalidator: () => ({ revalidate: () => undefined }),
   useParams: () => ({ organizationId: 'org_1', projectId: 'proj_1', workspaceId: 'wrk_1' }),
   useRouteLoaderData: () => ({
     activeEnvironment: { _id: 'env_base', name: 'Base Environment' },
@@ -47,18 +50,31 @@ const SUMMARY: SecurityRunSummary = {
   ],
 };
 
+// a host the collection may test already, so that Run is there to press
+const readHosts = async () => ({ hosts: ['shop.example.com'], unknown: [], changing: [] });
+
 const open = (run: typeof runSecurityChecks = jest.fn<typeof runSecurityChecks>(async (_requests, options) => {
   SUMMARY.items.forEach(done => options?.onItem?.(done));
   return SUMMARY;
 })) => {
   const list = jest.fn(async () => REQUESTS);
   const onHide = jest.fn();
-  const view = render(<SecurityRunModal parentId="wrk_1" name="Shop" run={run} list={list as any} onHide={onHide} />);
+  const view = render(<SecurityRunModal parentId="wrk_1" name="Shop" run={run} list={list as any} readHosts={readHosts} onHide={onHide} />);
   return { ...view, run, onHide };
 };
 
+// (Run waits for the hosts to be read)
+const press = async (findByRole: (role: string, options: { name: string }) => Promise<HTMLElement>, name: string) => {
+  const button = await findByRole('button', { name }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+};
+
 describe('<SecurityRunModal />', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await globalBeforeEach();
+    const meta = await models.workspaceMeta.getOrCreateByParentId('wrk_1');
+    await models.workspaceMeta.update(meta, { testHosts: ['shop.example.com'], testPause: 0 });
     navigate.mockReset();
     writeFile.mockClear();
     showSaveDialog.mockReset();
@@ -75,7 +91,7 @@ describe('<SecurityRunModal />', () => {
   it('runs the checks with the collection\'s ignored rules, and shows each request with what was found', async () => {
     const { findByRole, findByTestId, getByTestId, getByLabelText, run } = open();
 
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
 
     const summary = await findByTestId('security-run-summary');
     await waitFor(() => expect(summary.textContent).toBe('1 high, 1 low · 18 requests sent'));
@@ -95,7 +111,7 @@ describe('<SecurityRunModal />', () => {
       return { ...SUMMARY, items: [down], requests: 1, findings: { high: 0, medium: 0, low: 0, info: 0 } };
     }));
 
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
 
     const summary = await findByTestId('security-run-summary');
     await waitFor(() => expect(summary.textContent).toBe('Nothing found · 1 request sent · 1 could not be tested'));
@@ -108,7 +124,7 @@ describe('<SecurityRunModal />', () => {
     await findByTestId('security-run-plan');
     expect(getByTestId('security-run-intro').textContent).toContain("Run it only against an API you're allowed to test.");
 
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
     await waitFor(async () => expect((await findByTestId('security-run-summary')).textContent).toContain('requests sent'));
 
     expect(queryByTestId('security-run-intro')).toBeNull();
@@ -125,7 +141,7 @@ describe('<SecurityRunModal />', () => {
     fireEvent.change(getByLabelText('Rate limit burst:'), { target: { value: '15' } });
 
     expect(getByTestId('security-run-plan').textContent).toBe('3 requests: up to 52 requests will be sent.');
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 52 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 52 requests)');
     await waitFor(async () => expect((await findByTestId('security-run-summary')).textContent).toContain('requests sent'));
     expect(run).toHaveBeenCalledWith(REQUESTS, expect.objectContaining({ rateLimitRequests: 15 }));
   });
@@ -135,7 +151,7 @@ describe('<SecurityRunModal />', () => {
     await findByTestId('security-run-plan');
 
     fireEvent.change(getByLabelText('As another user:'), { target: { value: 'env_ben' } });
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
     await waitFor(async () => expect((await findByTestId('security-run-summary')).textContent).toContain('requests sent'));
 
     expect(run).toHaveBeenCalledWith(REQUESTS, expect.objectContaining({ otherEnvironmentId: 'env_ben' }));
@@ -146,7 +162,7 @@ describe('<SecurityRunModal />', () => {
     await findByTestId('security-run-plan');
 
     fireEvent.change(getByLabelText('With less privilege:'), { target: { value: 'env_ben' } });
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
     await waitFor(async () => expect((await findByTestId('security-run-summary')).textContent).toContain('requests sent'));
 
     expect(run).toHaveBeenCalledWith(REQUESTS, expect.objectContaining({ lowerEnvironmentId: 'env_ben', otherEnvironmentId: null }));
@@ -159,7 +175,7 @@ describe('<SecurityRunModal />', () => {
     });
     const { findByRole, findByTestId, getByLabelText } = open(run);
 
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
 
     expect((await findByTestId('security-run-inventory')).textContent).toContain("1 of the spec's 4 operations has no request, so the checks didn't reach it");
     expect(getByLabelText('Operations with no request').textContent).toBe('GET /orders/{id}');
@@ -171,14 +187,52 @@ describe('<SecurityRunModal />', () => {
       return { ...SUMMARY, restrictedUntried: 1 };
     });
     const list = jest.fn(async () => [{ ...REQUESTS[0], restricted: true }, REQUESTS[1], REQUESTS[2]]);
-    const { findByRole, findByTestId, getByTestId } = render(<SecurityRunModal parentId="wrk_1" name="Shop" run={run} list={list as any} />);
+    const { findByRole, findByTestId, getByTestId } = render(<SecurityRunModal parentId="wrk_1" name="Shop" run={run} list={list as any} readHosts={readHosts} />);
 
     expect((await findByTestId('security-run-marked')).textContent).toContain('1 request is marked as only for some API users');
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
 
     expect((await findByTestId('security-run-restricted')).textContent).toContain('1 request marked as only for some API users was not tried with less privilege');
     expect(getByTestId('security-run-item-List').querySelector('[aria-label="Only some API users may call it"]')).toBeTruthy();
     expect(getByTestId('security-run-item-Create').querySelector('[aria-label="Only some API users may call it"]')).toBeNull();
+  });
+
+  it('sends nothing until a host is ticked, then keeps the list and gives the run its check and pause', async () => {
+    const meta = await models.workspaceMeta.getOrCreateByParentId('wrk_1');
+    await models.workspaceMeta.update(meta, { testHosts: [] });
+    const { findByRole, findByLabelText, getByLabelText, run } = open();
+    const host = await findByLabelText(/^shop\.example\.com/) as HTMLInputElement;
+    const start = await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }) as HTMLButtonElement;
+    expect(host.checked).toBe(false);
+    expect(start.disabled).toBe(true);
+
+    fireEvent.click(host);
+    fireEvent.change(getByLabelText('Milliseconds between requests:'), { target: { value: '50' } });
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
+
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    const options = jest.mocked(run).mock.calls[0][1]!;
+    expect(options.pause).toBe(50);
+    expect(() => options.checkUrl!('https://shop.example.com/orders')).not.toThrow();
+    expect(() => options.checkUrl!('https://elsewhere.example.com/')).toThrow();
+    expect(await models.workspaceMeta.getByParentId('wrk_1')).toMatchObject({ testHosts: ['shop.example.com'], testPause: 50 });
+  });
+
+  it('asks about no host when nothing would be sent', async () => {
+    const run = jest.fn<typeof runSecurityChecks>(async () => ({ ...SUMMARY, items: [] }));
+    const { findByRole, queryByTestId } = render(<SecurityRunModal parentId="wrk_1" name="Shop" run={run} list={(async () => [REQUESTS[1]]) as any} readHosts={async () => ({ hosts: [], unknown: [], changing: [] })} />);
+    await press(findByRole, 'Run the Checks (up to 0 requests)');
+    expect(queryByTestId('test-hosts')).toBeNull();
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+  });
+
+  it('has the access matrix on a tab of its own, which the arrow keys reach', async () => {
+    const { findByTestId, getByRole, queryByRole } = open();
+    await findByTestId('security-run-plan');
+    fireEvent.keyDown(getByRole('tab', { name: 'Checks' }), { key: 'ArrowRight' });
+    expect(getByRole('tab', { name: 'Access' }).getAttribute('aria-selected')).toBe('true');
+    expect((await findByTestId('access-matrix-no-users')).textContent).toContain('sends each request as each of your test users');
+    expect(queryByRole('grid')).toBeNull();
   });
 
   it('stops the run from its Stop button, and when it is closed', async () => {
@@ -188,16 +242,16 @@ describe('<SecurityRunModal />', () => {
     }));
     const { findByRole } = open(run);
 
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
     fireEvent.click(await findByRole('button', { name: 'Stop' }));
 
-    expect(signal?.aborted).toBe(true);
+    await waitFor(() => expect(signal?.aborted).toBe(true));
   });
 
   it('saves the report in the format chosen', async () => {
     showSaveDialog.mockResolvedValue({ canceled: false, filePath: '/tmp/Shop-security.md' });
     const { findByRole, findByTestId } = open();
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
     await waitFor(async () => expect((await findByTestId('security-run-summary')).textContent).toContain('requests sent'));
 
     fireEvent.click(await findByRole('button', { name: 'Save Markdown' }));
@@ -211,7 +265,7 @@ describe('<SecurityRunModal />', () => {
   it('saves a page to open in a browser', async () => {
     showSaveDialog.mockResolvedValue({ canceled: false, filePath: '/tmp/Shop-security.html' });
     const { findByRole, findByTestId } = open();
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
     await waitFor(async () => expect((await findByTestId('security-run-summary')).textContent).toContain('requests sent'));
 
     fireEvent.click(await findByRole('button', { name: 'Save HTML' }));
@@ -223,7 +277,7 @@ describe('<SecurityRunModal />', () => {
 
   it('opens a request from its name', async () => {
     const { findByRole, findByTestId, getByRole } = open();
-    fireEvent.click(await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }));
+    await press(findByRole, 'Run the Checks (up to 222 requests)');
     await waitFor(async () => expect((await findByTestId('security-run-summary')).textContent).toContain('requests sent'));
 
     fireEvent.click(getByRole('button', { name: 'Create' }));

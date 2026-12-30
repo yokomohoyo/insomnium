@@ -925,5 +925,14 @@
   "Earlier versions saved text from a response as it was, so {{ }} or {% %} in it is filled in or run when the variable is used. Your scripts set these, and the templates in them aren't in a script:": "以前のバージョンはレスポンスのテキストをそのまま保存していたため、その中の {{ }} や {% %} は変数の使用時に展開または実行されます。次の変数はスクリプトが設定したもので、含まれるテンプレートはどのスクリプトにもありません。",
   "Make them plain text, unless you wrote those templates yourself. Their values stay the same.": "ご自身で書いたテンプレートでなければ、プレーンテキストにしてください。値は変わりません。",
   "Make Them Text": "テキストにする",
-  "Leave Them": "そのままにする"
+  "Leave Them": "そのままにする",
+  "Test User": "テストユーザー",
+  "A test user: {role}": "テストユーザー: {role}",
+  "A test user has cookies and tokens of its own": "テストユーザーは自分専用の Cookie とトークンを持ちます",
+  "Mark as Test User": "テストユーザーにする",
+  "No Longer a Test User": "テストユーザーをやめる",
+  "Role:": "ロール:",
+  "Hosts this may test": "テストしてよいホスト",
+  "Another host:": "別のホスト:",
+  "Add Host": "ホストを追加"
 }

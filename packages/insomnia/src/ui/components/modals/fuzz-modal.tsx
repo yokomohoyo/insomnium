@@ -11,9 +11,13 @@ import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
 import { ModalFooter } from '../base/modal-footer';
 import { ModalHeader } from '../base/modal-header';
+import { TestHostsField, useTestHosts } from '../test-hosts-field';
 
 interface Props {
   request: { _id: string; name: string; method: string };
+  workspaceId: string;
+  // the active one, which it's sent with
+  environmentId: string;
   // (the run's: replaced in tests)
   list?: typeof listFuzzPoints;
   run?: typeof runFuzz;
@@ -62,13 +66,12 @@ AttemptRow.displayName = 'AttemptRow';
 // ones, see how many requests that is, and send them. The request's scripts
 // run for every attempt, so they can sign what's sent, say what counts, and
 // clean up after an attempt that made something.
-export const FuzzModal: FC<ModalProps & Props> = ({ request, onHide, list = listFuzzPoints, run = runFuzz }) => {
+export const FuzzModal: FC<ModalProps & Props> = ({ request, workspaceId, environmentId, onHide, list = listFuzzPoints, run = runFuzz }) => {
   const modalRef = useRef<ModalHandle>(null);
   const [points, setPoints] = useState<FuzzPoint[]>();
   const [chosenPoints, setChosenPoints] = useState<Set<string>>(new Set());
   const [chosenLists, setChosenLists] = useState<Set<string>>(new Set(['sql', 'types', 'fields']));
   const [custom, setCustom] = useState('');
-  const [delay, setDelay] = useState(0);
   const [mode, setMode] = useState<FuzzMode>('one');
   const [allowed, setAllowed] = useState(false);
   const [attempts, setAttempts] = useState<FuzzAttemptResult[]>([]);
@@ -76,6 +79,7 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, onHide, list = list
   const [running, setRunning] = useState(false);
   const [onlyNotable, setOnlyNotable] = useState(false);
   const [error, setError] = useState('');
+  const hosts = useTestHosts({ workspaceId, requestIds: [request._id], environmentIds: [environmentId] });
   const controller = useRef<AbortController>();
   const unshown = useRef<FuzzAttemptResult[]>([]);
   const showTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -92,13 +96,13 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, onHide, list = list
 
   useEffect(() => {
     modalRef.current?.show();
-    list(request._id)
+    list(request._id, environmentId)
       .then(({ points: found }) => {
         setPoints(found);
         setChosenPoints(new Set(found.filter(point => point.suggested).map(({ id }) => id)));
       })
       .catch(err => setError(err instanceof Error ? err.message : String(err)));
-  }, [list, request._id]);
+  }, [list, request._id, environmentId]);
 
   const payloads = useMemo(
     () => [...FUZZ_LISTS.filter(({ id }) => chosenLists.has(id)).flatMap(({ payloads: listed }) => listed), ...customPayloads(custom)],
@@ -127,11 +131,18 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, onHide, list = list
     setError('');
     setRunning(true);
     try {
+      const { checkUrl, pause } = await hosts.start();
+      if (controller.current.signal.aborted) {
+        setRunning(false);
+        return;
+      }
       const done = await run(request._id, {
+        environmentId,
         pointIds: [...chosenPoints],
         payloads,
         mode,
-        delay,
+        delay: pause,
+        checkUrl,
         signal: controller.current.signal,
         onAttempt: attempt => {
           unshown.current.push(attempt);
@@ -204,10 +215,6 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, onHide, list = list
                         <option value="combinations">{t('Every combination')}</option>
                       </select>
                     </label>
-                    <label className="contents">
-                      <span>{t('Milliseconds between attempts:')}</span>
-                      <input type="number" className="input-box m-0 w-full" min={0} value={delay} onChange={event => setDelay(Math.max(0, Number(event.currentTarget.value) || 0))} />
-                    </label>
                   </div>
                 </fieldset>
                 <fieldset className="flex-1 border-0 p-0 m-0 min-w-0">
@@ -229,6 +236,7 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, onHide, list = list
                   </label>
                 </fieldset>
               </div>
+              <TestHostsField {...hosts.field} />
               <p data-testid="fuzz-plan" className="txt-sm font-bold m-0">
                 {t('{count, plural, one {# attempt} other {# attempts}}, and the request once as it is.', { count: planned })}
                 {planned >= FUZZ_MAX_ATTEMPTS ? ` ${t('A run sends {max} at most.', { max: FUZZ_MAX_ATTEMPTS })}` : ''}
@@ -298,7 +306,7 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, onHide, list = list
           {running
             ? <button className="btn" onClick={() => controller.current?.abort()}>{t('Stop')}</button>
             : (
-              <button className="btn" disabled={!planned || (writes && !allowed)} onClick={start}>
+              <button className="btn" disabled={!planned || !hosts.ready || (writes && !allowed)} onClick={start}>
                 {t('{count, plural, one {Send # Request} other {Send # Requests}}', { count: planned + 1 })}
               </button>
             )}

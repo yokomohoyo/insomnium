@@ -14,6 +14,8 @@ interface CookieListProps {
   handleCookieDelete: (cookie: Cookie) => void;
   handleDeleteAll: () => void;
   cookies: Cookie[];
+  // the jar they're from, for the one being edited
+  cookieJarId: string;
   newCookieDomainName: string;
 }
 
@@ -59,6 +61,7 @@ const CookieRow: FC<{
 
 export const CookieList: FC<CookieListProps> = ({
   cookies,
+  cookieJarId,
   handleDeleteAll,
   handleCookieAdd,
   newCookieDomainName,
@@ -153,6 +156,6 @@ export const CookieList: FC<CookieListProps> = ({
         </button>
       </p>
     </div>}
-    {editing && <CookieModifyModal key={editing.id} cookie={editing} onHide={() => setEditing(null)} />}
+    {editing && <CookieModifyModal key={editing.id} cookie={editing} cookieJarId={cookieJarId} onHide={() => setEditing(null)} />}
   </div>;
 };

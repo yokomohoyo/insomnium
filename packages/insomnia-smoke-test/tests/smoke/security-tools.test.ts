@@ -150,6 +150,9 @@ test('fuzzes a request, compares two of its responses and decodes a value @ci', 
   await dialog.getByLabel(/Your own, one a line/).fill('dog\n0');
   await expect(dialog.getByTestId('fuzz-plan')).toContainText('4 attempts, and the request once as it is.');
   await page.screenshot({ path: 'traces/fuzz-setup.png' });
+  // nothing is sent to a host until it's ticked
+  await expect(dialog.getByRole('button', { name: 'Send 5 Requests' })).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: /^127\.0\.0\.1:4010/ }).check();
   await dialog.getByRole('button', { name: 'Send 5 Requests' }).click();
   await expect(dialog.getByTestId('fuzz-summary')).toContainText('5 requests sent');
   await dialog.getByLabel('Only those worth a look').uncheck();

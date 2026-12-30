@@ -1,5 +1,5 @@
 import classnames from 'classnames';
-import React, { type FC, Fragment, useEffect, useRef } from 'react';
+import React, { type FC, Fragment, useEffect, useRef, useState } from 'react';
 import { ListDropTargetDelegate, ListKeyboardDelegate, mergeProps, OverlayContainer, useDraggableCollection, useDraggableItem, useDropIndicator, useDroppableCollection, useDroppableItem, useFocusRing, useListBox, useOption } from 'react-aria';
 import { useFetcher, useParams, useRouteLoaderData } from 'react-router-dom';
 import { type DraggableCollectionState, type DroppableCollectionState, Item, type ListState, useDraggableCollectionState, useDroppableCollectionState, useListState } from 'react-stately';
@@ -7,6 +7,7 @@ import { type DraggableCollectionState, type DroppableCollectionState, Item, typ
 import { docsTemplateTags } from '../../../common/documentation';
 import { t } from '../../../common/i18n';
 import { sortKeysForDrop } from '../../../common/sorting';
+import { testUserOf } from '../../../common/test-users';
 import * as models from '../../../models';
 import type { Environment } from '../../../models/environment';
 import { environmentPatchFrom, useSecretValues } from '../../hooks/use-secret-values';
@@ -23,6 +24,7 @@ import { PromptButton } from '../base/prompt-button';
 import { EnvironmentEditor, type EnvironmentEditorHandle } from '../editors/environment-editor';
 import { HelpTooltip } from '../help-tooltip';
 import { Tooltip } from '../tooltip';
+import { TestUserModal } from './test-user-modal';
 
 interface SidebarListItemProps {
   environment: Environment;
@@ -58,6 +60,11 @@ const SidebarListItem: FC<SidebarListItemProps> = ({
         </Tooltip>
       )}
       <>{environment.name}</>
+      {testUserOf(environment) && (
+        <Tooltip position="top" message={t('A test user: {role}', { role: testUserOf(environment)?.role || '' })}>
+          <i className="fa fa-user faint space-left" />
+        </Tooltip>
+      )}
     </div>);
 };
 
@@ -243,6 +250,8 @@ export const WorkspaceEnvironmentsEditModal = (props: ModalProps) => {
   const updateEnvironmentFetcher = useFetcher();
   const setActiveEnvironmentFetcher = useFetcher();
   const duplicateEnvironmentFetcher = useFetcher();
+  // the environment whose mark as a test user is being changed
+  const [testUserId, setTestUserId] = useState<string>();
   useEffect(() => {
     modalRef.current?.show();
   }, []);
@@ -490,6 +499,14 @@ export const WorkspaceEnvironmentsEditModal = (props: ModalProps) => {
                   </Dropdown>
 
                   <button
+                    onClick={() => setTestUserId(activeEnvironment._id)}
+                    className="btn btn--clicky space-right"
+                    title={t('A test user has cookies and tokens of its own')}
+                  >
+                    <i className="fa fa-user" aria-hidden /> {testUserOf(activeEnvironment)?.role || t('Test User')}
+                  </button>
+
+                  <button
                     onClick={async () => {
                       if (activeEnvironment) {
                         duplicateEnvironmentFetcher.submit({
@@ -542,6 +559,9 @@ export const WorkspaceEnvironmentsEditModal = (props: ModalProps) => {
           </button>
         </ModalFooter>
       </Modal>
+      {testUserId === activeEnvironment._id && testUserId !== baseEnvironment._id ? (
+        <TestUserModal environment={activeEnvironment} workspaceId={workspaceId!} onHide={() => setTestUserId(undefined)} />
+      ) : null}
     </OverlayContainer>
   );
 };

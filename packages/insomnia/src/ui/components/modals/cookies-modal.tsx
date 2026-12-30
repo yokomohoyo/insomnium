@@ -2,8 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { OverlayContainer } from 'react-aria';
 import { useRevalidator, useRouteLoaderData } from 'react-router-dom';
 
+import { t } from '../../../common/i18n';
 import { fuzzyMatch } from '../../../common/misc';
-import type { Cookie } from '../../../models/cookie-jar';
+import { testUserOf } from '../../../common/test-users';
+import * as models from '../../../models';
+import type { Cookie, CookieJar } from '../../../models/cookie-jar';
 import { changeCookies, sameCookie } from '../../../network/set-cookie-util';
 import { useNunjucks } from '../../context/nunjucks/use-nunjucks';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
@@ -19,17 +22,36 @@ export const CookiesModal = ({ onHide }: ModalProps) => {
   const [filter, setFilter] = useState<string>('');
   // those the filter finds, by what's in them once rendered; null without one
   const [found, setFound] = useState<Cookie[] | null>(null);
-  const { activeCookieJar } = useRouteLoaderData(':workspaceId') as WorkspaceLoaderData;
+  const { activeCookieJar, activeEnvironment } = useRouteLoaderData(':workspaceId') as WorkspaceLoaderData;
+  // the jar it opened with, all the while: another environment may become the
+  // active one meanwhile, and its cookies mustn't be the ones deleted
+  const [opened] = useState({
+    jar: activeCookieJar,
+    user: activeCookieJar && activeCookieJar.parentId === activeEnvironment?._id ? activeEnvironment : null,
+  });
+  const [jar, setJar] = useState<CookieJar | null>(opened.jar);
   const { revalidate } = useRevalidator();
   useEffect(() => {
     modalRef.current?.show();
   }, []);
 
-  const cookies = useMemo(() => activeCookieJar?.cookies || [], [activeCookieJar]);
+  const jarId = opened.jar?._id;
+  // (the loader's is read again when any cookie changes)
+  useEffect(() => {
+    let current = true;
+    if (jarId) {
+      models.cookieJar.getById(jarId).then(stored => current && setJar(stored || null));
+    }
+    return () => {
+      current = false;
+    };
+  }, [jarId, activeCookieJar]);
+  const cookies = useMemo(() => jar?.cookies || [], [jar]);
   // in the jar as it's stored now: a response may have set others since
   const change = async (update: (cookies: Cookie[]) => Cookie[]) => {
-    if (activeCookieJar) {
-      await changeCookies(activeCookieJar._id, update);
+    if (jarId) {
+      await changeCookies(jarId, update);
+      setJar(await models.cookieJar.getById(jarId) || null);
       revalidate();
     }
   };
@@ -62,9 +84,17 @@ export const CookiesModal = ({ onHide }: ModalProps) => {
       <Modal ref={modalRef} wide tall onHide={onHide}>
         <ModalHeader>Manage Cookies</ModalHeader>
         <ModalBody noScroll>
-          {activeCookieJar && (
+          {jarId && !jar ? (
+            <p className="pad faint">{t('These cookies were deleted with their test user.')}</p>
+          ) : null}
+          {jar && (
             <div className="cookie-list">
               <div className="pad">
+                {opened.user ? (
+                  <p className="no-margin-top" data-testid="cookie-jar-owner">
+                    {t('The cookies of {name}, a test user ({role}). Requests sent with any environment that isn\'t a test user have the collection\'s.', { name: opened.user.name, role: testUserOf(opened.user)?.role || '' })}
+                  </p>
+                ) : null}
                 <div className="form-control form-control--outlined">
                   <label>
                     Filter Cookies
@@ -80,6 +110,7 @@ export const CookiesModal = ({ onHide }: ModalProps) => {
               <div className="cookie-list__list border-tops pad">
                 <CookieList
                   cookies={shown}
+                  cookieJarId={jar._id}
                   // (with a filter on, those it shows)
                   handleDeleteAll={() => change(cookies => cookies.filter(cookie => !shown.some(one => sameCookie(one, cookie))))}
                   handleCookieAdd={cookie => change(cookies => [cookie, ...cookies])}
