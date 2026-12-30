@@ -9,7 +9,7 @@ import { isSafeToRepeat, type SecurityCheck, securityTestMaxRequests } from '../
 import { compareWithSpec, notInSpecFinding } from '../common/spec-inventory';
 import * as models from '../models';
 import { isEventStreamRequest } from '../models/request';
-import type { RunnableRequest } from './runner';
+import { type RunnableRequest, sleep } from './runner';
 import { runRequestSecurityTests, type SecurityTestOptions, type SecurityTestRun } from './security-tests';
 
 export interface SecurityRunItem {
@@ -54,7 +54,7 @@ export interface SecurityRunSummary {
   inventory?: { operations: number; uncovered: string[] };
 }
 
-export interface SecurityRunOptions extends Pick<SecurityTestOptions, 'environmentId' | 'otherEnvironmentId' | 'lowerEnvironmentId' | 'rateLimitRequests' | 'signal' | 'checkUrl'> {
+export interface SecurityRunOptions extends Pick<SecurityTestOptions, 'environmentId' | 'otherEnvironmentId' | 'lowerEnvironmentId' | 'rateLimitRequests' | 'pause' | 'signal' | 'checkUrl'> {
   // in place of otherEnvironmentId and lowerEnvironmentId, when the requests are
   // of several collections, each with its own
   environmentsOf?: (requestId: string) => Pick<SecurityTestOptions, 'otherEnvironmentId' | 'lowerEnvironmentId'>;
@@ -79,7 +79,7 @@ export const securityRunMaxRequests = (requests: RunnableRequest[], rateLimitReq
 // a URL without its user name and password, and without its query's values. By
 // its text, so that one that can't be parsed (it starts with a variable) or
 // decoded (caf%E9) loses them too
-const shown = (url: string) => {
+export const shownUrl = (url: string) => {
   const bare = url
     .replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^/?#]*@/i, '$1')
     .replace(/([?&#][^=&#]*=)[^&#]*/g, '$1…');
@@ -108,6 +108,7 @@ export async function runSecurityChecks(requests: RunnableRequest[], { ignored =
   const inventory = spec ? compareWithSpec(spec, forSpec(requests)) : null;
   const uncovered = spec && covering ? compareWithSpec(spec, forSpec(covering))?.uncovered : inventory?.uncovered;
   const notInSpec = new Map((inventory?.undocumented || []).map(({ requestId, operation }) => [requestId, operation]));
+  let sentAny = false;
   for (const { request, folders, restricted } of requests) {
     if (signal?.aborted) {
       break;
@@ -117,7 +118,7 @@ export async function runSecurityChecks(requests: RunnableRequest[], { ignored =
       name: request.name,
       folders,
       method: request.method,
-      url: shown(request.url),
+      url: shownUrl(request.url),
       outcome: 'skipped',
       ...(restricted ? { restricted: true } : {}),
       findings: [],
@@ -128,9 +129,17 @@ export async function runSecurityChecks(requests: RunnableRequest[], { ignored =
       item.note = "An event stream never ends, so it isn't sent.";
     } else if (isSafeToRepeat(request.method)) {
       try {
+        // (each test waits between its own requests)
+        if (sentAny && options.pause) {
+          await sleep(options.pause, signal);
+          if (signal?.aborted) {
+            break;
+          }
+        }
+        sentAny = true;
         const run = await test(request._id, { ...options, ...options.environmentsOf?.(request._id), ...(marked && !restricted ? { lowerEnvironmentId: null } : {}), signal });
         item.outcome = 'tested';
-        item.url = shown(run.url);
+        item.url = shownUrl(run.url);
         item.checks = run.checks;
         item.requests = run.requests;
         item.findings = mostSevereFirst(withoutIgnored([...run.responseFindings, ...run.findings], ignored));
@@ -151,7 +160,7 @@ export async function runSecurityChecks(requests: RunnableRequest[], { ignored =
       const [latest] = (await models.response.findByParentId(request._id)).sort((a, b) => b.created - a.created);
       if (latest && !latest.error && latest.statusCode) {
         item.outcome = 'audited';
-        item.url = shown(latest.url);
+        item.url = shownUrl(latest.url);
         item.note = `A ${request.method} isn't sent again: this is from its last response.`;
         item.findings = withoutIgnored(await auditStoredResponse(latest), ignored);
       } else {

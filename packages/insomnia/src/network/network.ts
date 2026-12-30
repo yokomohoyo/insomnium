@@ -13,7 +13,7 @@ import {
   getLocationHeader,
   getSetCookieHeaders,
 } from '../common/misc';
-import type { ExtraRenderInfo, RenderedRequest, RenderPurpose, RequestAndContext } from '../common/render';
+import type { ExtraRenderInfo, RenderedRequest, RenderPurpose, RequestAndContext, SendScope } from '../common/render';
 import {
   getRenderedRequestAndContext,
   RENDER_PURPOSE_NO_RENDER,
@@ -47,8 +47,9 @@ import { getAuthHeaders, getAuthQueryParamsList } from './authentication';
 import { cancellableCurlRequest, cancelRequestById } from './cancellation';
 import { assertSafeHeaders } from './header-injection';
 import { assertNotMetadataUrl, metadataGuarded } from './metadata-hosts';
+import { assertPlainUrl } from './plain-url';
 import { checkRequestPolicy, hasRequestPolicy } from './request-policy';
-import { addSetCookiesToToughCookieJar, storeResponseCookies } from './set-cookie-util';
+import { addSetCookiesToToughCookieJar, storeResponseCookies, withResponseCookies } from './set-cookie-util';
 import { urlMatchesCertHost } from './url-matches-cert-host';
 
 export const fetchRequestData = async (requestId: string) => {
@@ -80,7 +81,7 @@ export const fetchRequestData = async (requestId: string) => {
 };
 
 // literal: sent as it is, with nothing in it rendered
-export const tryToInterpolateRequest = async (request: Request, environmentId: string, purpose?: RenderPurpose, extraInfo?: ExtraRenderInfo, iterationData?: Record<string, unknown>, literal = false) => {
+export const tryToInterpolateRequest = async (request: Request, environmentId: string, purpose?: RenderPurpose, extraInfo?: ExtraRenderInfo, iterationData?: Record<string, unknown>, literal = false, scope?: SendScope) => {
   try {
     return await getRenderedRequestAndContext({
       request: request,
@@ -89,6 +90,7 @@ export const tryToInterpolateRequest = async (request: Request, environmentId: s
       extraInfo,
       iterationData,
       literal,
+      scope,
     });
   } catch (err) {
     if ('type' in err && err.type === 'render') {
@@ -125,6 +127,8 @@ export async function sendCurlAndWriteTimeline(
   settings: Settings,
   // cancelling reaches a request that's on its way; this, one that isn't yet
   signal?: AbortSignal,
+  // what a security test tool's send is held to
+  scope?: SendScope,
 ) {
   const requestId = renderedRequest._id;
   const timeline: ResponseTimelineEntry[] = [];
@@ -132,10 +136,17 @@ export async function sendCurlAndWriteTimeline(
   const { finalUrl, socketPath } = transformUrl(renderedRequest.url, renderedRequest.parameters, renderedRequest.segmentParams, renderedRequest.authentication, renderedRequest.settingEncodeUrl);
   // here rather than in callers, so chained sends (the response tag) are checked too
   checkRequestPolicy(socketPath ? `unix:${socketPath}` : finalUrl);
+  const checkUrl = scope?.checkUrl;
+  checkUrl?.(socketPath ? `unix:${socketPath}` : finalUrl);
   // (libcurl checks each address it connects to, as well: libcurl-promise.ts)
   const refuseMetadata = metadataGuarded();
   if (refuseMetadata) {
     assertNotMetadataUrl(finalUrl);
+  }
+  // (what checks nothing sends what it's given, as ever)
+  const isChecked = !!checkUrl || refuseMetadata || hasRequestPolicy();
+  if (isChecked && !socketPath) {
+    assertPlainUrl(finalUrl);
   }
 
   timeline.push({ value: `Preparing request to ${finalUrl}`, name: 'Text', timestamp: Date.now() });
@@ -150,7 +161,7 @@ export async function sendCurlAndWriteTimeline(
   // request headers list so libcurl/parse-header-strings see them uniformly;
   // digest/ntlm/aws-iam strategies don't emit headers here (curl-native or
   // signed separately in parse-header-strings) and so don't conflict.
-  const authHeaders = await getAuthHeaders(renderedRequest, finalUrl);
+  const authHeaders = await getAuthHeaders(renderedRequest, finalUrl, scope);
   authHeaders.forEach(h => renderedRequest.headers.push(h));
   // Validate the final list (incl. auth-derived headers) so a CR/LF in any
   // header or auth-strategy field can't inject into libcurl's HTTPHEADER.
@@ -165,7 +176,8 @@ export async function sendCurlAndWriteTimeline(
   const follows = !hasRequestPolicy() && settings.maxRedirects !== 0 && ({ off: false, on: true, global: settings.followRedirects }[renderedRequest.settingFollowRedirects] ?? true);
   // And one whose method libcurl is told (setCurlMethod): it would use it again
   // after a 303, which asks for a GET: a second DELETE, of what it points to.
-  const hopByHop = follows && (originBound.length > 0 || certificates.length > 0 || repeatsItsMethod(renderedRequest.method));
+  // And any that may only go to some hosts.
+  const hopByHop = follows && (Boolean(checkUrl) || originBound.length > 0 || certificates.length > 0 || repeatsItsMethod(renderedRequest.method));
   const requestOptions = {
     requestId,
     // under a policy a redirect could leave what it allows, and it only sees this url
@@ -202,8 +214,12 @@ export async function sendCurlAndWriteTimeline(
       break;
     }
     checkRequestPolicy(next.toString());
+    checkUrl?.(next.toString());
     if (refuseMetadata) {
       assertNotMetadataUrl(next.toString());
+    }
+    if (isChecked) {
+      assertPlainUrl(next.toString());
     }
     const sameOrigin = next.origin === new URL(hopOptions.finalUrl).origin;
     const { req } = hopOptions;
@@ -264,7 +280,11 @@ export async function sendCurlAndWriteTimeline(
   rejectedCookies.forEach(errorMessage => timeline.push({ value: `Rejected cookie: ${errorMessage}`, name: 'Text', timestamp: Date.now() }));
   const saved = totalSetCookies - rejectedCookies.length;
   if (saved) {
-    await storeResponseCookies(renderedRequest.cookieJar, set);
+    if (scope?.cookieJar) {
+      scope.cookieJar.cookies = await withResponseCookies(scope.cookieJar.cookies, renderedRequest.cookieJar, set);
+    } else {
+      await storeResponseCookies(renderedRequest.cookieJar, set);
+    }
     timeline.push({ value: `Saved ${saved} ${saved === 1 ? 'cookie' : 'cookies'}`, name: 'Text', timestamp: Date.now() });
   }
   const timelinePath = await storeTimeline(timeline);
@@ -466,6 +486,11 @@ const extractCookies = async (headerResults: HeaderResult[], cookieJar: any, fin
 
 export const getSetCookiesFromResponseHeaders = (headers: any[]) => getSetCookieHeaders(headers).map(h => h.value);
 
+// what a plugin sends, on the way of a test user's request or one that may only
+// go to some hosts, is held to the same
+const networkContext = ({ testEnvironmentId }: RenderedRequest, renderedContext: Record<string, any>) =>
+  pluginContexts.network.init(testEnvironmentId, renderedContext.getSendScope?.());
+
 async function _applyRequestPluginHooks(
   renderedRequest: RenderedRequest,
   renderedContext: Record<string, any>,
@@ -487,7 +512,7 @@ async function _applyRequestPluginHooks(
         ...pluginContexts.data.init(renderedContext.getProjectId()),
         ...(pluginContexts.store.init(found.plugin) as Record<string, any>),
         ...(pluginContexts.request.init(newRenderedRequest, renderedContext) as Record<string, any>),
-        ...(pluginContexts.network.init() as Record<string, any>),
+        ...(networkContext(renderedRequest, renderedContext) as Record<string, any>),
       };
       try {
         await found.apply(context, pluginAuthValues(strategy, found.provider.fields));
@@ -505,7 +530,7 @@ async function _applyRequestPluginHooks(
       ...pluginContexts.data.init(renderedContext.getProjectId()),
       ...(pluginContexts.store.init(plugin) as Record<string, any>),
       ...(pluginContexts.request.init(newRenderedRequest, renderedContext) as Record<string, any>),
-      ...(pluginContexts.network.init() as Record<string, any>),
+      ...(networkContext(renderedRequest, renderedContext) as Record<string, any>),
     };
 
     try {
@@ -535,7 +560,7 @@ async function _applyResponsePluginHooks(
         ...(pluginContexts.store.init(plugin) as Record<string, any>),
         ...(pluginContexts.response.init(newResponse) as Record<string, any>),
         ...(pluginContexts.request.init(newRequest, renderedContext, true) as Record<string, any>),
-        ...(pluginContexts.network.init() as Record<string, any>),
+        ...(networkContext(renderedRequest, renderedContext) as Record<string, any>),
       };
 
       try {

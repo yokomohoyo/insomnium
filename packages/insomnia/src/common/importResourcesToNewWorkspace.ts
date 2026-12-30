@@ -7,10 +7,12 @@ import * as models from '../models/index';
 import { isUnitTest } from '../models/unit-test';
 import { isWorkspace, type Workspace } from '../models/workspace';
 import { guard } from '../utils/guard';
+import { refusalTextOf } from './access-matrix';
 import { database as db } from './database';
-import { isApiSpecImport, isSubEnvironmentResource, remapTemplateIds, ResourceCache, sortKeyer, withOwnIds } from './import';
+import { isApiSpecImport, isSubEnvironmentResource, remapTemplateIds, remapTestUser, requestIdsOf, ResourceCache, sortKeyer, testUserJarsIn, withOwnIds } from './import';
 import { generateId } from './misc';
 import { ignoredRules } from './security-rules';
+import { testUserOf } from './test-users';
 
 // a new id for each resource, by the one it has in the import
 export const newIds = (resources: BaseModel[]) => new Map(resources.flatMap(resource => {
@@ -41,12 +43,14 @@ export const importResourcesToNewWorkspace = async (projectId: string, _resource
       workspace: newWorkspace,
     };
   }
+  const refusalText = refusalTextOf(workspaceToImport);
   const newWorkspace = await models.workspace.create({
     name: workspaceToImport?.name || 'Imported Workspace',
     scope: workspaceToImport?.scope || 'collection',
     parentId: projectId,
     // the Security tab's rules the collection ignores come with it
     securityIgnoredRules: ignoredRules(workspaceToImport?.securityIgnoredRules),
+    ...(refusalText ? { accessRefusalText: refusalText } : {}),
   });
   const apiSpec = resources.find(r => r.type === 'ApiSpec' && r.parentId === workspaceToImport?._id) as ApiSpec;
   const hasApiSpec = newWorkspace.scope === 'design' && isApiSpec(apiSpec);
@@ -68,8 +72,9 @@ export const importResourcesToNewWorkspace = async (projectId: string, _resource
     ResourceIdMap.set(workspaceToImport._id, newWorkspace._id);
   }
 
+  const testUserJars = testUserJarsIn(resources);
   const resourcesWithoutWorkspaceAndApiSpec = resources.filter(
-    resource => !isWorkspace(resource) && !isApiSpec(resource)
+    resource => !isWorkspace(resource) && !isApiSpec(resource) && !testUserJars.has(resource)
   );
 
   // environments an importer gave the base environment as their parent (Bruno's,
@@ -88,8 +93,9 @@ export const importResourcesToNewWorkspace = async (projectId: string, _resource
   // itself, an environment under its base one
   const parentOf = (resource: BaseModel) => ResourceIdMap.get(resource.parentId) || (isEnvironment(resource) && baseEnvironmentId) || newWorkspace._id;
   const sortKeyed = sortKeyer();
+  const requestIds = requestIdsOf(resources);
   for (const [index, unmapped] of resourcesWithoutWorkspaceAndApiSpec.entries()) {
-    const resource = remapTemplateIds(sortKeyed(unmapped, index), ResourceIdMap);
+    const resource = remapTestUser(remapTemplateIds(sortKeyed(unmapped, index), ResourceIdMap), ResourceIdMap, requestIds);
     const model = getModel(resource.type);
 
     if (model) {
@@ -126,8 +132,9 @@ export const importResourcesToNewWorkspace = async (projectId: string, _resource
     }
   }
 
-  // Use the first environment as the active one
-  const subEnvironments = resources.filter(isEnvironment).filter(isSubEnvironmentResource) || [];
+  // Use the first environment as the active one: not a test user's, which would
+  // have Send go as that user unasked
+  const subEnvironments = resources.filter(isEnvironment).filter(isSubEnvironmentResource).filter(environment => !testUserOf(environment));
 
   if (subEnvironments.length > 0) {
     const firstSubEnvironment = subEnvironments[0];

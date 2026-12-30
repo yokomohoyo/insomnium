@@ -51,14 +51,19 @@ export async function getLatestForRequest<T extends HistoryResponse>(
   type: string,
   requestId: string,
   environmentId: string | null,
+  // only the environment's, whatever the setting, and none older
+  since?: number,
 ): Promise<T | null> {
-  const query: Query = {
+  const query: Query & { created?: { $gt: number } } = {
     parentId: requestId,
   };
 
   // Filter responses by environment if setting is enabled
-  if ((await models.settings.getOrCreate()).filterResponsesByEnv) {
+  if (since !== undefined || (await models.settings.getOrCreate()).filterResponsesByEnv) {
     query.environmentId = environmentId;
+  }
+  if (since !== undefined) {
+    query.created = { $gt: since - 1 };
   }
 
   const responses = await db.findMostRecentlyModified<T>(type, query, 1);

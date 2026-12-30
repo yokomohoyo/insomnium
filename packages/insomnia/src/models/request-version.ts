@@ -37,6 +37,7 @@ const FIELDS_TO_IGNORE = [
   // what the request is to its spec and to the security checks, not what was sent
   'specRequestId',
   'securityRestricted',
+  'access',
 ] as const;
 
 // not removed by restoring a version from before there were any

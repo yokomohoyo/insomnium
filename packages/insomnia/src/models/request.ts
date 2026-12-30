@@ -33,7 +33,7 @@ export const canDuplicate = true;
 
 export const canSync = true;
 // kept by initModel when set, without a default (see BaseRequest)
-export const optionalKeys = ['settingTimeout', 'settingValidateSSL', 'settingHttpVersion', 'assertions', 'preRequestScript', 'afterResponseScript', 'specRequestId', 'securityRestricted'];
+export const optionalKeys = ['settingTimeout', 'settingValidateSSL', 'settingHttpVersion', 'assertions', 'preRequestScript', 'afterResponseScript', 'specRequestId', 'securityRestricted', 'access'];
 
 // A single auth strategy (e.g. one Bearer, one GCP ID Token). Optional
 // `headerName` overrides where the resulting credential is written.
@@ -185,6 +185,9 @@ export interface BaseRequest {
   // only some users may make it: the security checks try it with less
   // privilege. A folder's marker covers the requests in it
   securityRestricted?: boolean;
+  // who may make it, by a test user's role ('' is a signed out caller): what
+  // the access matrix compares the API's answers with (common/access-matrix.ts)
+  access?: Record<string, 'allowed' | 'refused'>;
   url: string;
   name: string;
   description: string;

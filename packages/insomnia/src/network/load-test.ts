@@ -1,10 +1,9 @@
 import fs from 'fs';
 
-import { database as db } from '../common/database';
 import { RENDER_PURPOSE_SEND } from '../common/render';
+import { testUserGuard } from '../common/test-users';
 import * as models from '../models';
 import type { Request } from '../models/request';
-import { isWorkspace } from '../models/workspace';
 import { runPreRequestScript } from '../scripting/request-scripts';
 import { LoadCounter, type LoadSample, type LoadSummary, summarizeLoad, TimelineRecorder } from './load-stats';
 import {
@@ -45,12 +44,13 @@ interface LoadOptions {
 
 type RequestData = Awaited<ReturnType<typeof fetchRequestData>>;
 
-async function loadSend(request: Request, data: RequestData, environmentId: string, iteration: number, prompts: Map<string, Promise<string>>, signal?: AbortSignal): Promise<LoadSample> {
+async function loadSend(request: Request, data: RequestData, environmentId: string, iteration: number, prompts: Map<string, Promise<string>>, checkUser: Awaited<ReturnType<typeof testUserGuard>>, signal?: AbortSignal): Promise<LoadSample> {
   const started = Date.now();
   const files: string[] = [];
   try {
     const scripted = await runPreRequestScript(request, { environmentId, iteration });
     const renderResult = await tryToInterpolateRequest(scripted.request, environmentId, RENDER_PURPOSE_SEND, [{ name: 'prompts', value: prompts }], scripted.variables);
+    checkUser(renderResult.request);
     const rendered = await tryToTransformRequestWithPlugins(renderResult);
     if (signal?.aborted) {
       throw new Stopped();
@@ -99,12 +99,13 @@ export async function runLoadTest(requests: RunnableRequest[], options: LoadOpti
   // what each send needs that doesn't change during the test, and the cookie
   // jar the users' first sends would otherwise all try to create
   const data = new Map<string, RequestData>();
+  const checkUsers = new Map<string, Awaited<ReturnType<typeof testUserGuard>>>();
   for (const { request } of requests) {
     data.set(request._id, await fetchRequestData(request._id));
-    const workspace = (await db.withAncestors(request, [models.requestGroup.type, models.workspace.type])).find(isWorkspace);
-    if (workspace) {
-      await models.cookieJar.getOrCreateForParentId(workspace._id);
-    }
+    const { workspace, environment } = data.get(request._id)!;
+    const environmentId = options.environmentId ?? environment._id;
+    await models.cookieJar.getForSending(workspace._id, environmentId);
+    checkUsers.set(request._id, await testUserGuard(workspace._id, environmentId));
   }
   // each collection's own: its values mustn't go to another's API
   const environmentOf = (requestId: string) => options.environmentId ?? data.get(requestId)!.environment._id;
@@ -154,7 +155,7 @@ export async function runLoadTest(requests: RunnableRequest[], options: LoadOpti
           try {
             // Stop doesn't wait for the answer (nor for a prompt's)
             record(await untilStopped(
-              loadSend(request, data.get(request._id)!, environmentOf(request._id), iteration, prompts, signal),
+              loadSend(request, data.get(request._id)!, environmentOf(request._id), iteration, prompts, checkUsers.get(request._id)!, signal),
               signal,
               () => cancelCurlAndWriteTimeline(request._id),
             ));

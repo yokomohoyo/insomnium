@@ -13,7 +13,7 @@ import type { BaseModel } from '../models/index';
 import * as models from '../models/index';
 import type { Workspace } from '../models/workspace';
 import type { CredentialGuard, GuardState, KeyWrapper } from './credential-guard';
-import { generateId } from './misc';
+import { generateId, nextMillisecond } from './misc';
 import { createQueue } from './one-at-a-time';
 import { remapTemplateIds } from './remap-template-ids';
 import type { SqliteStore, StoreDoc, StoreDocStamp, StoreQuery, StoreStamp, StoreWrite } from './sqlite-store';
@@ -151,12 +151,20 @@ export const database = {
 
   // The one document of a type its parent has (a request's meta, a collection's
   // cookie jar), made if there's none. Asked for twice at once, there's still one.
-  getOrCreateChild: async function<T extends BaseModel>(type: string, parentId: string, patch: Patch<T> = {}, which: Partial<T> = {}) {
+  // replaces: the new one takes the place of those that aren't `which`, and is
+  // younger than all that was made in their time.
+  getOrCreateChild: async function<T extends BaseModel>(type: string, parentId: string, patch: Patch<T> = {}, which: Partial<T> = {}, replaces = false) {
     if (!store) {
       return _send<T>('getOrCreateChild', ...arguments);
     }
-    return inTurn(`${type} ${parentId}`, async () =>
-      await database.getWhere<T>(type, { ...which, parentId }) ?? await database.docCreate<T>(type, { ...patch, ...which, parentId }));
+    return inTurn(`${type} ${parentId}`, async () => {
+      const found = await database.getWhere<T>(type, { ...which, parentId });
+      if (!found && replaces && await database.count(type, { parentId })) {
+        await database.removeWhere<T>(type, { parentId });
+        await nextMillisecond();
+      }
+      return found ?? await database.docCreate<T>(type, { ...patch, ...which, parentId });
+    });
   },
 
   duplicate: async function<T extends BaseModel>(originalDoc: T, patch: Patch<T> = {}) {
@@ -194,6 +202,10 @@ export const database = {
         const children = await database.find(type, { parentId });
 
         for (const doc of children) {
+          // a test user's cookies: whoever the copy is for signs in anew
+          if (type === models.cookieJar.type && docToCopy.type === models.environment.type) {
+            continue;
+          }
           await next(doc, { parentId: createdDoc._id });
         }
       }

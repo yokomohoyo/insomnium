@@ -1,4 +1,7 @@
 import { database as db } from '../common/database';
+import { nextMillisecond } from '../common/misc';
+import { type TestUser, testUserOf } from '../common/test-users';
+import type { CookieJar } from './cookie-jar';
 import type { BaseModel } from './index';
 import * as models from './index';
 
@@ -9,7 +12,7 @@ export const canDuplicate = true;
 export const canSync = true;
 
 // left out of a document that hasn't one, so adding it isn't a change to sync
-export const optionalKeys = ['secretKeys'];
+export const optionalKeys = ['secretKeys', 'testUser'];
 
 export interface BaseEnvironment {
   name: string;
@@ -22,6 +25,9 @@ export interface BaseEnvironment {
   // the variables whose values are secret: kept on this computer, encrypted,
   // and not synced or exported (common/environment-secrets.ts)
   secretKeys?: string[];
+  // marks it as a test user, with cookies and tokens of its own: read with
+  // testUserOf (common/test-users.ts), as a file can hold anything here
+  testUser?: TestUser;
 }
 
 export type Environment = BaseModel & BaseEnvironment;
@@ -42,6 +48,11 @@ export function init() {
 }
 
 export function migrate(doc: Environment) {
+  // unmarked: without the key, not with an empty one, so that it's as an
+  // environment that never was a test user to sync, exports and Git
+  if ('testUser' in doc && (doc.testUser === null || doc.testUser === undefined)) {
+    delete doc.testUser;
+  }
   return doc;
 }
 
@@ -53,9 +64,30 @@ export function create(patch: Partial<Environment> = {}) {
   return db.docCreate<Environment>(type, patch);
 }
 
-export function update(environment: Environment, patch: Partial<Environment>) {
-  return db.docUpdate(environment, patch);
+// (testUser: null in the patch unmarks it: undefined is lost on its way through
+// a route's action)
+export async function update(environment: Environment, patch: Partial<Omit<Environment, 'testUser'>> & { testUser?: TestUser | null }) {
+  const before = 'testUser' in patch ? testUserOf(await getById(environment._id)) : null;
+  const updated = await db.docUpdate(environment, patch as Partial<Environment>);
+  // no longer that user: its cookies aren't for whoever the environment is next
+  if (before && before.role !== testUserOf(updated)?.role) {
+    await db.removeWhere<CookieJar>(models.cookieJar.type, { parentId: environment._id });
+    // the next user's jar is younger than all this one had, which is how what
+    // it signed in to is told from theirs (testUserIdentity)
+    await nextMillisecond();
+  }
+  return updated;
 }
+
+// a copied collection's test users sign in with the copy's requests
+export const remapIds = (doc: Environment, ids: (id: string) => string | undefined): Partial<Environment> | undefined => {
+  const user = testUserOf(doc);
+  const signInRequestId = user?.signInRequestId && ids(user.signInRequestId);
+  const checkRequestId = user?.checkRequestId && ids(user.checkRequestId);
+  return user && (signInRequestId || checkRequestId)
+    ? { testUser: { ...user, ...(signInRequestId ? { signInRequestId } : {}), ...(checkRequestId ? { checkRequestId } : {}) } }
+    : undefined;
+};
 
 export function findByParentId(parentId: string) {
   return db.find<Environment>(

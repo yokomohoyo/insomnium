@@ -148,6 +148,12 @@ export function getLatestForRequest(
   return responseHistory.getLatestForRequest<Response>(type, requestId, environmentId);
 }
 
+// A test user's: never another environment's, whatever the setting, nor one
+// from before its cookie jar, which another user of the environment got
+export function getLatestForTestUser(requestId: string, { parentId, created }: Pick<BaseModel, 'parentId' | 'created'>) {
+  return responseHistory.getLatestForRequest<Response>(type, requestId, parentId, created);
+}
+
 export async function create(patch: Partial<Response> = {}, maxResponses = 20): Promise<Response> {
   if (!patch.parentId) {
     console.log('[db] Attempted to create response without `parentId`', patch);

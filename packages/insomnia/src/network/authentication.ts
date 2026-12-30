@@ -12,7 +12,7 @@ import {
   AUTH_OAUTH_1,
   AUTH_OAUTH_2,
 } from '../common/constants';
-import type { RenderedRequest } from '../common/render';
+import type { RenderedRequest, SendScope } from '../common/render';
 import { parseRequestBody } from '../main/network/request-body';
 import {
   type AuthTypeOAuth2,
@@ -41,6 +41,7 @@ async function resolveAuthStrategy(
   strategy: RequestAuthenticationStrategy,
   renderedRequest: RenderedRequest,
   url: string,
+  scope?: SendScope,
 ): Promise<Header | undefined> {
   const { method, body } = renderedRequest;
   const requestId = renderedRequest._id;
@@ -101,12 +102,19 @@ async function resolveAuthStrategy(
     // the endpoint (it's a testing tool); just log the failure.
     try {
       const tokenId = requestId.match(/\.graphql$/) ? requestId.replace(/\.graphql$/, '') : requestId;
-      const oAuth2Token = await getOAuth2Token(tokenId, strategy as unknown as AuthTypeOAuth2);
+      const oAuth2Token = await getOAuth2Token(tokenId, strategy as unknown as AuthTypeOAuth2, false, { environmentId: renderedRequest.testEnvironmentId, scope });
+      if (scope && !oAuth2Token?.accessToken) {
+        throw new Error(oAuth2Token?.xError || oAuth2Token?.errorDescription || oAuth2Token?.error || 'No access token came back');
+      }
       if (oAuth2Token) {
         return _buildBearerHeader(oAuth2Token.accessToken, strategy.tokenPrefix);
       }
       return undefined;
     } catch (err) {
+      // (a test's answer without the auth would say something else than it means)
+      if (scope) {
+        throw new Error(`The OAuth 2.0 token could not be fetched: ${err instanceof Error ? err.message : String(err)}`);
+      }
       console.log('[oauth2] Failed to get token', err);
       return undefined;
     }
@@ -187,11 +195,11 @@ async function resolveAuthStrategy(
 // Iterate all enabled strategies and return their headers in declaration order.
 // Each strategy may override its destination header via `strategy.headerName`.
 // Same-named headers later in the list win (with a console warning).
-export async function getAuthHeaders(renderedRequest: RenderedRequest, url: string): Promise<Header[]> {
+export async function getAuthHeaders(renderedRequest: RenderedRequest, url: string, scope?: SendScope): Promise<Header[]> {
   const strategies = getAuthStrategies(renderedRequest.authentication);
   const out: Header[] = [];
   for (const strategy of strategies) {
-    const header = await resolveAuthStrategy(strategy, renderedRequest, url);
+    const header = await resolveAuthStrategy(strategy, renderedRequest, url, scope);
     if (!header) continue;
     const finalName = strategy.headerName || header.name;
     if (!finalName) continue; // can't place a header without a name

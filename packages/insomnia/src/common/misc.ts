@@ -260,4 +260,12 @@ export function isNotNullOrUndefined<ValueType>(
   return true;
 }
 
+// until the clock has moved on: what's made next is younger than all there is
+export const nextMillisecond = async () => {
+  const last = Date.now();
+  while (Date.now() <= last) {
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+};
+
 export const toKebabCase = (value: string) => value.replace(/ /g, '-');

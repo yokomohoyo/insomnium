@@ -39,22 +39,32 @@ export const changeCookies = (cookieJarId: string, change: (cookies: Cookie[]) =
  * and is from before whatever changed while the request was under way. The jar is
  * rendered for each send, so what the server set is kept as text, not a template.
  */
-export const storeResponseCookies = (sent: CookieJar, given: { setCookieStrings: string[]; currentUrl: string }[]) => inTurn(sent._id, async () => {
-  const responses = given.map(response => ({ ...response, setCookieStrings: response.setCookieStrings.map(text => (/\{[{%#]/.test(text) ? asLiteral(text) : text)) }));
+export const storeResponseCookies = (sent: CookieJar, given: SetCookies[]) => inTurn(sent._id, async () => {
   const jar = await models.cookieJar.getById(sent._id);
-  if (!jar) {
-    return;
+  // (a test user's was replaced: these are the last user's)
+  if (jar && (!jar.testUserRole || jar.created === sent.created)) {
+    await models.cookieJar.update(jar, { cookies: await withResponseCookies(jar.cookies, sent, given) });
   }
+});
+
+interface SetCookies {
+  setCookieStrings: string[];
+  currentUrl: string;
+}
+
+/** A jar's cookies with those that responses to requests sent with it set */
+export const withResponseCookies = async (stored: Cookie[], sent: CookieJar, given: SetCookies[]) => {
+  const responses = given.map(response => ({ ...response, setCookieStrings: response.setCookieStrings.map(text => (/\{[{%#]/.test(text) ? asLiteral(text) : text)) }));
   // a stored cookie that a new one replaces, but for a template in its name or place
   let set: Cookie[] = [];
   for (const response of responses) {
     set = (await addSetCookiesToToughCookieJar({ ...response, cookieJar: { cookies: set } })).cookies;
   }
-  const replaced = new Set(jar.cookies.filter(hasTemplate).map(({ id }) => id)
+  const replaced = new Set(stored.filter(hasTemplate).map(({ id }) => id)
     .filter(id => id && sent.cookies.some(cookie => cookie.id === id && set.some(one => sameCookie(one, cookie)))));
-  let cookies = jar.cookies.filter(({ id }) => !replaced.has(id));
+  let cookies = stored.filter(({ id }) => !replaced.has(id));
   for (const response of responses) {
     cookies = (await addSetCookiesToToughCookieJar({ ...response, cookieJar: { cookies } })).cookies;
   }
-  await models.cookieJar.update(jar, { cookies });
-});
+  return cookies;
+};

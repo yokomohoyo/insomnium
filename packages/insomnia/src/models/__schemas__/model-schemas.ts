@@ -74,4 +74,5 @@ export const environmentModelSchema: Schema<Environment> = {
   ...toSchema(environment.init()),
   type: () => environment.type,
   secretKeys: () => undefined,
+  testUser: () => undefined,
 };
