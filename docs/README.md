@@ -18,6 +18,7 @@ Working with them:
 - [Scripts](scripts.md): pre-request and after-response JavaScript, with the `insomnia` (or `pm`) API.
 - [Tests and the runner](testing.md): assertions, script tests, running a collection or folder, and running it in CI.
 - [Security checks](security-checks.md): what a response says about the API's security, and tests that try the API, by the OWASP API Security Top 10.
+- [Security findings](findings.md): keep what the checks find, test it again once it's fixed, and report it.
 - [Fuzzing a request](fuzzing.md): the request sent many times, each with one value swapped for a payload.
 - [Test users](test-users.md): environments that stand for an API's users, each with cookies and tokens of its own, and the hosts the test tools may send to.
 - [Comparing responses and decoding values](comparer-and-decoder.md): two of a request's responses against each other, and a value converted between encodings.

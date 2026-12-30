@@ -48,8 +48,9 @@ Under the findings, **Run Security Tests** tries the API. It sends the request a
 | Sent | Found when | Risk |
 | --- | --- | --- |
 | Without its credentials | the answer is the same | API2 Broken Authentication |
-| With its JSON Web Token's signature changed | the answer is the same | API2 Broken Authentication |
-| With its JSON Web Token made unsigned (`alg` set to `none`) | the answer is the same | API2 Broken Authentication |
+| Without its login, but with the app's key beside it (such as `X-Api-Key` or `Ocp-Apim-Subscription-Key`) | the answer is the same | API2 Broken Authentication |
+| With its JSON Web Token's signature changed | the answer is the same, and another without the token | API2 Broken Authentication |
+| With its JSON Web Token made unsigned (`alg` set to `none`, in four spellings) | the answer is the same, and another without the token | API2 Broken Authentication |
 | As another user | they get the same answer | API1 Broken Object Level Authorization |
 | With less privilege | it's answered rather than refused | API5 Broken Function Level Authorization |
 | With an `Origin` of another site | the answer allows that origin, with credentials | API8 Security Misconfiguration |
@@ -57,7 +58,14 @@ Under the findings, **Run Security Tests** tries the API. It sends the request a
 | With a quote added to a query parameter (the first 3) | the answer shows a database error or a stack trace, or is a 5xx | API8 Security Misconfiguration |
 | 100 times in a row (or as many as you set) | no answer is a 429 or has rate limit headers | API4 Unrestricted Resource Consumption |
 
-Each test is listed with what was sent and what came back: found, passed, not run (with why) or unclear. Unclear means the answer was neither the same nor a refusal, so it's for you to look at.
+Each test is listed with what was sent and what came back: found, passed, not run (with why) or unclear.
+
+- **A refusal** is a 401 or a 403. If your API answers 200 and says no in the body, write what it says in **Text that means refused**, in the [Access tab](#who-may-make-which-request) of Security Checks: these tests go by it too.
+- **Unclear** means the answer was neither the same nor a refusal: another 2xx, a 404 or a 400, a redirect, a 429, a server error, or no answer. The note says what it was, so it's for you to look at. An outage never counts as a pass.
+
+A token is looked for in the `Authorization` header first, then in other headers, cookies and the URL's query, and the first one found is tested. The request also goes without that token alone, everything else as it was. If it's answered all the same, something else signs the user in, such as a cookie, and the token's tests are unclear rather than a finding. If only the answer's data changes, a changed token has to get the full data to be a finding. The request as it is goes once more at the end, as a login that ended on the way would make every refusal look like care.
+
+A request signed anew each time it's sent, such as with AWS IAM or Hawk, isn't tested with a changed token.
 
 To test as another user, choose an environment in **As another user** that holds that user's credentials. The request is sent to the same URL as before, with the other environment's auth and headers: the first user's data, asked for by the second.
 
@@ -85,13 +93,59 @@ Set it to 0 to leave the test out, for an API where that many requests cost some
 
 Things to know before running them:
 
-- **Only test an API you're allowed to test.** The app asks before each run, and says how many requests it may send: 111 at most with the usual burst.
+- **Only test an API you're allowed to test.** The app asks before each run, and says how many requests it may send: 119 at most with the usual burst.
 - **Only a GET or HEAD request is tested.** Anything else would change things once more for every test.
-- **Nothing they send is kept:** no response in the history, no cookie in the jar. The results stay until the app closes.
+- **Nothing they send is kept:** no response in the history, no cookie in the jar. The results stay until the app closes, or the request is edited. **Keep**, beside a finding, saves it with the answer that showed it, masked: see [Findings](findings.md).
 - **A test that passes found nothing this once.** It doesn't show the API is secure.
 - **The same answer isn't always a problem.** Data that is public, or shared by every user, answers the same to anyone.
 
 For the API's design, a [design document](design-documents.md#owasp-api-security-rules) can be checked against the OWASP API Security rules.
+
+## Check Token
+
+**Check Token**, beside **Run Security Tests**, sees whether the API reads what a JSON Web Token says and not only who signed it. For that it signs the request's own token again, with one thing changed each time:
+
+| Changed | Found when the API still takes it |
+| --- | --- |
+| It expired an hour ago (`exp`) | high |
+| It's valid in an hour (`nbf`) | low |
+| It's for another audience (`aud`) | medium |
+| It's from another issuer (`iss`) | medium |
+| It's signed with HS256 and the public key's text as the secret | high |
+
+Paste what signs the token: the secret (as text, base64 or a JWK), or the private key as PEM or JWK, without a passphrase. It knows HS, RS, PS and ES, with 256, 384 or 512. With only the public key, or its certificate, the last row alone can be tried. If the request sends more than one token, say which in **Token in**.
+
+The key has to be the one that signed the request's token. The app checks that before it sends anything, since with another key every token would be refused, and that would look like care.
+
+The API is then asked three things first. A token with a wrong signature has to be refused: if it isn't, that's the finding, and the rest is not run. The request without the token has to be refused, or answered differently. And the same token signed again, with nothing changed, has to be taken.
+
+A claim the token doesn't have isn't tested, except `nbf`, which is added. No token made here lives longer than the request's own. Up to 14 requests are sent.
+
+The key is used for that run alone. It isn't saved, logged or shown again, and its field is emptied as the run starts, so paste it again for the next.
+
+## Check Sign-Out
+
+**Check Sign-Out** sees whether a login still works after its user has signed out. Choose the request that signs out. Then the app sends:
+
+1. The request as it is, twice, and once without its login, which has to be refused. An app's key beside the login stays. A request with several logins, such as a session cookie and a token, also goes with each of them alone (up to three).
+2. The sign-out request, once.
+3. The first request again with the old login, three times about a second apart, and once more at the end of the time you allow. Each login that was taken alone before is tried alone again, twice. The result says which.
+
+Up to 19 requests are sent, each on a connection of its own, so that servers behind a load balancer get their turn.
+
+**The session really ends**, perhaps on every device that user has. Use a test account. The dialog says which request it sends, whether it has a body, to which host and as whom, and asks each time. What's secret in its URL is shown as `…`. The login the app has saved for that user no longer works afterwards, so sign in again. If its method, URL or body becomes another than you agreed to, as a script can make it, it isn't sent, and the dialog asks again. If a tag or a script of the tested request would send the sign-out request by itself, nothing is sent. The same goes for a response tag whose request is worked out from a variable, unless its trigger is Never.
+
+**Seconds it may still work** is 0 to 300. At 0, an old login that is still taken after the sign-out is a finding (medium), however soon it ends. Many APIs that use JSON Web Tokens let one work until it expires, so set the time your API means to allow: a login that has ended by then is only noted.
+
+It's unclear, with the reason, when:
+
+- The sign-out was answered with a redirect or with an error in its body, or went without the login that is tried, and that login still works: it may not have signed out.
+- The login would have ended by itself about then.
+- One of several logins, tried alone, is answered with a new login cookie, as a refresh cookie that works once is. Nothing is signed out then.
+- Each answer gives the login's cookie another value. When only the first does, the new value is the one tried.
+- The request is answered without a login too, as a cache may do.
+
+The sign-out request is never sent twice. If no answer came, or you stop the run after it, the login may have ended.
 
 ## A whole collection
 
@@ -107,7 +161,7 @@ Before a run, the dialog lists the hosts its requests go to. Tick the ones you'r
 
 ### A run
 
-The dialog says how many requests it may send before it starts (111 for each GET and HEAD at most, with the usual [rate limit burst](#the-rate-limit-burst), which the dialog can change), and its Run button is the go-ahead. **As another user** and **With less privilege** work as they do for one request. Closing the dialog, or **Stop**, ends the run where it is.
+The dialog says how many requests it may send before it starts (119 for each GET and HEAD at most, with the usual [rate limit burst](#the-rate-limit-burst), which the dialog can change), and its Run button is the go-ahead. **As another user** and **With less privilege** work as they do for one request. Closing the dialog, or **Stop**, ends the run where it is.
 
 Each request is listed with what was found; its name opens it. The rules the collection ignores are left out.
 
