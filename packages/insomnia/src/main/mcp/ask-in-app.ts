@@ -9,10 +9,16 @@ export interface InAppQuestion {
   title: string;
   message: string;
   detail: string;
+  // a command the question is about, a part to a line, shown apart from the app's words
+  command?: string[];
+  // code the question is about, by name, for the user to read before a yes
+  code?: { name: string; text: string }[];
   // the buttons: yes does it, no is the default
   yes: string;
   no: string;
 }
+
+type QuestionOptions = MessageBoxOptions & Pick<InAppQuestion, 'command' | 'code'>;
 
 export const ASK_CHANNEL = 'mcp.confirm';
 export const SHOWN_CHANNEL = 'mcp.confirm.shown';
@@ -45,15 +51,24 @@ const listen = () => {
   ipcMain.on(ANSWER_CHANNEL, (event, id: unknown, allowed: unknown) => from(event, id)?.answer(allowed === true));
 };
 
+// how many names of a question's code the system's box lists, which can't show the code itself
+const LISTED = 10;
+
 // the system's message box: for when there is no window to ask in, or the
 // window doesn't take the question
-const askWithBox = (window: BrowserWindow | undefined, options: MessageBoxOptions, signal?: AbortSignal) =>
-  (window ? dialog.showMessageBox(window, { ...options, signal }) : dialog.showMessageBox({ ...options, signal }))
-    .then(({ response }) => response === 0);
+const askWithBox = (window: BrowserWindow | undefined, { command, code, ...options }: QuestionOptions, signal?: AbortSignal) => {
+  const more = [
+    ...(command || []),
+    ...(code || []).slice(0, LISTED).map(({ name }) => `• ${name}`),
+    ...(code && code.length > LISTED ? [`and ${code.length - LISTED} more`] : []),
+  ];
+  const box = { ...options, signal, ...(more.length ? { detail: [options.detail, '', ...more].join('\n') } : {}) };
+  return (window ? dialog.showMessageBox(window, box) : dialog.showMessageBox(box)).then(({ response }) => response === 0);
+};
 
 // in the app's window, as one of its own dialogs. Resolves 'unasked' when the
 // window didn't show it in time.
-const askInWindow = (window: BrowserWindow, options: MessageBoxOptions, signal?: AbortSignal) => new Promise<boolean | 'unasked'>(resolve => {
+const askInWindow = (window: BrowserWindow, options: QuestionOptions, signal?: AbortSignal) => new Promise<boolean | 'unasked'>(resolve => {
   listen();
   const id = randomUUID();
   const sender = window.webContents;
@@ -85,6 +100,8 @@ const askInWindow = (window: BrowserWindow, options: MessageBoxOptions, signal?:
     title: options.title || '',
     message: options.message,
     detail: options.detail || '',
+    ...(options.command ? { command: options.command } : {}),
+    ...(options.code ? { code: options.code } : {}),
     yes,
     no,
   };
@@ -96,7 +113,7 @@ const askInWindow = (window: BrowserWindow, options: MessageBoxOptions, signal?:
 // client cancels or goes away, it closes and counts as a no, and an answer
 // after that is ignored, so nothing runs with nobody waiting for the result.
 // Without a window that shows it, the system's message box asks instead.
-export async function askInApp(options: MessageBoxOptions, signal?: AbortSignal): Promise<boolean> {
+export async function askInApp(options: QuestionOptions, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted) {
     return false;
   }

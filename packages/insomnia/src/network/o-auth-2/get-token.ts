@@ -74,6 +74,28 @@ export const getOAuth2Token = async (
 };
 const fetching = new Map<string, { token: Promise<OAuth2Token | null>; forced: boolean }>();
 
+const OTHER_STATE = "The sign-in came back with a different state than it was sent with, so it wasn't used";
+const NO_STATE = "The sign-in came back without the state it was sent with, so it wasn't used. The provider has to send the state back.";
+const wrongState = (state?: string) => new Error(state ? OTHER_STATE : NO_STATE);
+
+// (the description and address are optional)
+const signInError = ({ error, error_description, error_uri }: Record<string, string>) =>
+  new Error([`OAuth 2.0 Error ${error}`, error_description, error_uri].filter(Boolean).join('\n\n'));
+
+// an ID token's nonce is the one its sign-in was sent with. One that's encrypted
+// (five parts, not three) can't be read here, and has only the state to go by.
+const hasNonceOf = (idToken: string, nonce: string) => {
+  const parts = idToken.split('.');
+  if (parts.length === 5) {
+    return true;
+  }
+  try {
+    return JSON.parse(Buffer.from(parts[1], 'base64').toString()).nonce === nonce;
+  } catch {
+    return false;
+  }
+};
+
 const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAuth2): Promise<OAuth2Token | null> => {
   const validGrantType = ['implicit', 'authorization_code', 'password', 'client_credentials', GRANT_TYPE_DEVICE_CODE, GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE].includes(authentication.grantType);
   guard(validGrantType, `Invalid grant type ${authentication.grantType}`);
@@ -82,33 +104,42 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
     const responseTypeOrFallback = authentication.responseType || 'token';
     const hasNonce = responseTypeOrFallback === 'id_token token' || responseTypeOrFallback === 'id_token';
     const implicitUrl = new URL(authentication.authorizationUrl);
+    const nonce = hasNonce ? encodePKCE(crypto.randomBytes(16)) : '';
     [
       { name: 'response_type', value: responseTypeOrFallback },
       { name: 'client_id', value: authentication.clientId },
       ...insertAuthKeyIf('redirect_uri', authentication.redirectUrl),
       ...insertAuthKeyIf('scope', authentication.scope),
-      ...insertAuthKeyIf('state', authentication.state),
       ...insertAuthKeyIf('audience', authentication.audience),
-      ...(hasNonce ? [{
-        name: 'nonce', value: encodePKCE(crypto.randomBytes(16)),
-      }] : []),
     ].forEach(p => p.value && implicitUrl.searchParams.append(p.name, p.value));
+    // what the answer must bring back, so another page can't hand the sign-in a token
+    const expectedState = authentication.state || encodePKCE(crypto.randomBytes(16));
+    implicitUrl.searchParams.set('state', expectedState);
+    if (nonce) {
+      implicitUrl.searchParams.set('nonce', nonce);
+    }
+    const answersAt = authentication.redirectUrl ? `^${escapeRegex(authentication.redirectUrl)}.*` : '';
     const redirectedTo = await window.main.authorizeUserInWindow({
       url: implicitUrl.toString(),
-      urlSuccessRegex: /(access_token=|id_token=)/,
-      urlFailureRegex: /(error=)/,
+      urlSuccessRegex: new RegExp(`${answersAt}[?&#](access_token|id_token)=`, 'i'),
+      urlFailureRegex: new RegExp(`${answersAt}[?&#]error=`, 'i'),
       sessionId: getOAuthSession(),
     });
     console.log('[oauth2] Detected redirect ' + withoutSecrets(redirectedTo));
 
     const responseUrl = new URL(redirectedTo);
-    if (responseUrl.searchParams.has('error')) {
-      const params = Object.fromEntries(responseUrl.searchParams);
-      return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel(params));
-    }
     const hash = responseUrl.hash.slice(1);
+    const data = Object.fromEntries(responseUrl.searchParams.has('error') ? responseUrl.searchParams : new URLSearchParams(hash));
+    if (data.state !== expectedState) {
+      throw data.error ? signInError(data) : wrongState(data.state);
+    }
+    if (data.error) {
+      return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel(data));
+    }
     guard(hash, 'No hash found in response URL from OAuth2 provider');
-    const data = Object.fromEntries(new URLSearchParams(hash));
+    if (nonce && data.id_token && !hasNonceOf(data.id_token, nonce)) {
+      throw new Error("The sign-in came back with an ID token that wasn't made for it, so it wasn't used");
+    }
     return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel({
       ...data,
       access_token: data.access_token || data.id_token,
@@ -168,12 +199,10 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
     console.log('[oauth2] Detected redirect ' + withoutSecrets(redirectedTo));
     const redirectParams = Object.fromEntries(new URL(redirectedTo).searchParams);
     if (redirectParams.error) {
-      const code = redirectParams.error;
-      // (the description and address are optional)
-      throw new Error([`OAuth 2.0 Error ${code}`, redirectParams.error_description, redirectParams.error_uri].filter(Boolean).join('\n\n'));
+      throw signInError(redirectParams);
     }
     if (redirectParams.state !== expectedState) {
-      throw new Error("The sign-in came back with a different state than it was sent with, so it wasn't used");
+      throw wrongState(redirectParams.state);
     }
     params = [
       { name: 'grant_type', value: GRANT_TYPE_AUTHORIZATION_CODE },

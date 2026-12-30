@@ -43,6 +43,7 @@ import { AlertModal } from '../components/modals/alert-modal';
 import { AskModal } from '../components/modals/ask-modal';
 import { DecoderModal } from '../components/modals/decoder-modal';
 import { ImportModal } from '../components/modals/import-modal';
+import { LinkMessage } from '../components/modals/link-message';
 import {
   /**** ><> ↑ --------- Modal Components */
   SettingsModal,
@@ -152,8 +153,8 @@ const Root = () => {
         switch (urlWithoutParams) {
           case 'insomnia://app/alert':
             showModal(AlertModal, {
-              title: params.title,
-              message: params.message,
+              title: t('Message from a Link'),
+              message: <LinkMessage title={params.title} message={params.message} />,
             });
             break;
 

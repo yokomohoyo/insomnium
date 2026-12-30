@@ -25,6 +25,46 @@ const mapStrings = <T>(value: T, change: (text: string) => string): T => {
 /** Nothing in it is rendered: no tag, no variable */
 export const asLiteral = <T>(value: T): T => mapStrings(value, text => text.replace(OPENING, `$&${MARK}`));
 
+/** The same for all of a request's field: nothing before or after it can finish an opening */
+export const asLiteralField = <T>(value: T): T => mapStrings(value, text => text.replace(/\{(?=[{%#])/g, `$&${MARK}`));
+
+// a whole template, whose end isn't one in a quoted string
+const INSIDE = String.raw`(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|[^"'])*?`;
+const TEMPLATE = new RegExp(`{{${INSIDE}}}|{%${INSIDE}%}|{#[\\s\\S]*?#}`, 'g');
+
+const stringsIn = (value: unknown): string[] =>
+  typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(stringsIn) : [];
+
+/**
+ * The templates the user wrote, in these values: those that stand in `written`
+ * unmarked. One that's in `given` too, or marked, may be from there, so isn't.
+ */
+export const writtenTemplates = (written: unknown, given: unknown): string[] => {
+  const texts = stringsIn(written);
+  const templates = new Set(texts.flatMap(text => text.match(TEMPLATE) || []));
+  if (!templates.size) {
+    return [];
+  }
+  const others = [...stringsIn(given), ...texts.filter(text => text.includes(MARK)).map(text => unmarked(text.replace(TEMPLATE, ' ')))];
+  return [...templates].filter(template => !others.some(text => text.includes(template)));
+};
+
+/** Nothing in it is rendered but these templates, word for word */
+export const asLiteralExcept = <T>(value: T, templates: () => string[]): T => mapStrings(value, text => {
+  let result = '';
+  let from = 0;
+  for (const { 0: opening, index } of text.matchAll(OPENING)) {
+    if (index < from) {
+      continue;
+    }
+    const kept = templates().find(template => text.startsWith(template, index));
+    const end = index + (kept || opening).length;
+    result += text.slice(from, end) + (kept ? '' : MARK);
+    from = end;
+  }
+  return result + text.slice(from);
+});
+
 /** Its variables are, but no tag runs */
 export const withoutTags = <T>(value: T): T => mapStrings(value, text => text.replace(TAG_OPENING, `$&${MARK}`));
 

@@ -8,6 +8,7 @@ import * as protobuf from 'protobufjs';
 import { format } from 'util';
 import { isMainThread, parentPort, Worker } from 'worker_threads';
 
+import { oneLine } from '../common/shown-text';
 import { generateRequestTemplate } from './ipc/automock';
 import type { MethodDefs } from './ipc/grpc';
 
@@ -39,6 +40,35 @@ const loadMethodsFromFilePath = async (filePath: string, includeDirs: string[]):
   }
 };
 
+const isInside = (dir: string, file: string) => {
+  const relative = path.relative(dir, file);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+};
+
+// The file an import names: the first one found in dirs, or, if there's none,
+// where it would be in the last. A proto's text can come from someone else, so
+// only files inside the roots are looked for, and an import of any other is an
+// error before anything is looked up.
+const resolveImport = (target: string, dirs: string[], roots: string[]) => {
+  const named = path.isAbsolute(target) ? [path.resolve(target)] : dirs.map(dir => path.join(dir, target));
+  const allowed = named.filter(file => roots.some(root => isInside(root, file)));
+  if (!allowed.length) {
+    throw new Error(`The import ${JSON.stringify(oneLine(target, 200))} is outside the proto directory. Use Add Directory to add the folder that holds all the files, and import them by their path inside it.`);
+  }
+  const found = allowed.find(file => {
+    try {
+      fs.accessSync(file, fs.constants.R_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!found) {
+    process.emitWarning(`${target} not found in any of the include paths ${dirs}`);
+  }
+  return found ?? allowed[allowed.length - 1];
+};
+
 // Map of `/<package>.<Service>/<Method>` -> request template.
 const getRequestTemplatesFromProtoFile = async (
   filePath: string,
@@ -46,33 +76,23 @@ const getRequestTemplatesFromProtoFile = async (
 ): Promise<{ [methodPath: string]: object }> => {
   const result: { [methodPath: string]: object } = {};
   try {
-    const fs = await import('node:fs');
-    const path = await import('node:path');
     const root = new protobuf.Root();
     // Mimic protoLoader's includeDirs lookup so cross-tree imports resolve.
     // protobufjs ships descriptor.proto / api.proto / etc. at this path.
     const protobufjsGoogleDir = path.dirname(require.resolve('protobufjs/google/protobuf/descriptor.proto'));
+    const fileDirs = path.isAbsolute(filePath) ? [path.dirname(filePath)] : [];
     root.resolvePath = (origin, target) => {
-      if (path.isAbsolute(target) && fs.existsSync(target)) {
-        return target;
+      if (!origin) {
+        return path.isAbsolute(target) ? target : resolveImport(target, includeDirs, includeDirs);
       }
-      for (const dir of [path.dirname(origin || filePath), ...includeDirs]) {
-        const candidate = path.join(dir, target);
-        if (fs.existsSync(candidate)) {
-          return candidate;
-        }
-      }
-      // Fall back to protobufjs' bundled well-known types (descriptor.proto etc).
+      // Last, protobufjs' bundled well-known types (descriptor.proto etc).
       // Needed because user protos often `extend google.protobuf.FileOptions`
       // which can't resolve without the descriptor definitions loaded.
-      const wellKnown = target.match(/^google\/protobuf\/(.+)$/);
-      if (wellKnown) {
-        const bundled = path.join(protobufjsGoogleDir, wellKnown[1]);
-        if (fs.existsSync(bundled)) {
-          return bundled;
-        }
-      }
-      return target;
+      return resolveImport(
+        target,
+        [path.dirname(origin), ...includeDirs, path.join(protobufjsGoogleDir, '../..')],
+        [...fileDirs, ...includeDirs, protobufjsGoogleDir],
+      );
     };
     console.log('[grpc-template] loading', filePath, 'with includeDirs', includeDirs);
     root.loadSync(filePath, { keepCase: true });
@@ -351,9 +371,28 @@ export const readRegularFileSync = (file: string) => {
   }
 };
 
+// @grpc/proto-loader takes an absolute import as it is, and looks for a
+// relative one wherever it leads. Its loads, told apart by their includeDirs,
+// find imports with resolveImport instead, in the order it looks for them.
+const confineImports = (pb: Protobuf) => {
+  const load = pb.Root.prototype.load as (...args: unknown[]) => unknown;
+  (pb.Root.prototype as any).load = function(this: protobuf.Root, filename: string, options: unknown, ...rest: unknown[]) {
+    const includeDirs = (options as { includeDirs?: string[] } | undefined)?.includeDirs;
+    if (includeDirs) {
+      const entryPath = this.resolvePath;
+      const roots = path.isAbsolute(filename) ? [path.dirname(filename), ...includeDirs] : includeDirs;
+      this.resolvePath = (origin, target) => origin
+        ? resolveImport(target, [...includeDirs, path.dirname(origin)], roots)
+        : entryPath(origin, target);
+    }
+    return load.call(this, filename, options, ...rest);
+  };
+};
+
 if (!isMainThread && parentPort) {
   for (const pb of new Set([protobuf, loaderProtobuf()])) {
     pb.util.fs = { ...pb.util.fs, readFileSync: readRegularFileSync };
+    confineImports(pb);
   }
   const port = parentPort;
   // This thread's console and warnings would only reach stdout and stderr, so

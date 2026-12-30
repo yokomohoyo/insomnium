@@ -152,6 +152,13 @@ export function startTeamServer(config: TeamConfig) {
       if (limiter.blocked(address) && !credentials?.token) {
         return tooMany();
       }
+      // before the sign-in, so what the request may do is decided once it's all here
+      let body = (): Record<string, any> => ({});
+      if (credentials && !route && ['POST', 'PUT'].includes(req.method || '')) {
+        body = await readJson(req).then(json => () => json, err => () => {
+          throw err;
+        });
+      }
       let signIn: Awaited<ReturnType<typeof signedIn>> = null;
       if (credentials && !credentials.token) {
         const checked = await limiter.check(address, () => signedIn(store, req.headers.authorization));
@@ -173,8 +180,8 @@ export function startTeamServer(config: TeamConfig) {
         return git(req, res, signIn.user, route, url.searchParams);
       }
       const checkPassword = (check: () => Promise<unknown>) => limiter.check(address, check);
-      const [status, body] = await handleApi({ store, dataDir: config.dataDir, publicUrl, byToken: signIn.token, checkPassword }, req, signIn.user, url.pathname, url.searchParams);
-      return reply(status, body);
+      const [status, answer] = await handleApi({ body, store, dataDir: config.dataDir, publicUrl, byToken: signIn.token, checkPassword }, req, signIn.user, url.pathname, url.searchParams);
+      return reply(status, answer);
     } catch (err) {
       if (err instanceof ApiError) {
         return reply(err.status, { error: err.message });

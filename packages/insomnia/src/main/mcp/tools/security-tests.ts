@@ -1,14 +1,17 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
+import { getRenderContext, KEEP_ON_ERROR, render, RENDER_PURPOSE_GENERAL } from '../../../common/render';
 import { ignoredRules } from '../../../common/security-rules';
 import { isSafeToRepeat, RATE_LIMIT_MOST, RATE_LIMIT_REQUESTS, securityTestMaxRequests } from '../../../common/security-tests';
 import * as models from '../../../models';
-import { isRequest } from '../../../models/request';
+import { isEventStreamRequest, isRequest, type Request } from '../../../models/request';
+import { fetchRequestData } from '../../../network/network';
 import { listRunnableRequests } from '../../../network/runner';
 import { runSecurityChecks, securityRunMaxRequests } from '../../../network/security-run';
 import { runRequestSecurityTests } from '../../../network/security-tests';
-import { assertSafeRequestUrl, CHANGED_WHILE_ASKED, fail, findWorkspaceForRequest, foreignEnvironment, json, notFound, sendStateOf, withoutIgnoredSecurityRules } from './util';
+import { setDefaultProtocol } from '../../../utils/url/protocol';
+import { assertSafeRequestUrl, CHANGED_WHILE_ASKED, fail, findWorkspaceForRequest, foreignEnvironment, json, notFound, redactUrl, sendStateOf, withoutIgnoredSecurityRules } from './util';
 
 // What the user is asked before a run: the tests send the request again, up
 // to `requests` times, each changed to see what the API lets through, and a
@@ -18,15 +21,43 @@ export interface SecurityTestRequest {
   request: string;
   // one request's
   method?: string;
+  // (as it's sent: its variables filled in)
   url?: string;
   // how many requests are checked, for a folder or collection
   count?: number;
+  // where the ones that are sent go
+  hosts?: string[];
   workspace: string;
   // the most that may be sent
   requests: number;
 }
 // the signal is the MCP request's: a run the client gives up on is a no
 export type ConfirmSecurityTests = (run: SecurityTestRequest, signal?: AbortSignal) => Promise<boolean>;
+
+// Where a request goes, for the question: a URL that's mostly a variable says
+// nothing about the host. Working it out sends nothing, and what can't be
+// worked out stays as it's written.
+async function shownUrl(request: Request, environmentId?: string | null) {
+  let url = request.url;
+  if (/{[{%]/.test(url)) {
+    try {
+      const environment = environmentId === undefined ? (await fetchRequestData(request._id)).environment._id : environmentId || '';
+      const context = await getRenderContext({ request, environmentId: environment, purpose: RENDER_PURPOSE_GENERAL });
+      url = await render(url, context, null, KEEP_ON_ERROR);
+    } catch {
+      // as it's written
+    }
+  }
+  return redactUrl(url);
+}
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(setDefaultProtocol(url)).host || url;
+  } catch {
+    return url;
+  }
+};
 
 // The app's only, with the app's dialog: the headless server has nobody to ask
 export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSecurityTests) {
@@ -59,7 +90,7 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
       const allowed = await confirm({
         request: request.name,
         method: request.method,
-        url: request.url,
+        url: await shownUrl(request, environmentId),
         workspace: workspace?.name || '',
         requests: securityTestMaxRequests(rateLimitRequests),
       }, signal);
@@ -116,9 +147,13 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
       }
       const ids = requests.map(({ request }) => request._id);
       const asked = await sendStateOf(ids, workspace?._id);
+      const sent = await Promise.all(requests
+        .filter(({ request }) => isSafeToRepeat(request.method) && !isEventStreamRequest(request))
+        .map(({ request }) => shownUrl(request)));
       const allowed = await confirm({
         request: parent.name,
         count: requests.length,
+        hosts: [...new Set(sent.map(hostOf))],
         workspace: workspace && workspace._id !== parent._id ? workspace.name : '',
         requests: securityRunMaxRequests(requests, rateLimitRequests),
       }, signal);

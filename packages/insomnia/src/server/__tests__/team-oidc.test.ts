@@ -254,6 +254,35 @@ describe('single sign-on for the team server', () => {
     await expect(teamConnectSso({ url: base }, browse)).rejects.toThrow('no account new-person here');
   });
 
+  it('gives the app no token for a sign-in from before a password reset, or a removed account', async () => {
+    const verifier = 'v'.repeat(43);
+    const signIn = async () => {
+      provider.next = { sub: 'sub-kim', preferred_username: 'kim' };
+      const start = new URL(`${base}/auth/oidc/start`);
+      start.searchParams.set('redirect_uri', 'http://127.0.0.1:1/callback');
+      start.searchParams.set('code_challenge', pkceChallenge(verifier));
+      let at = start.toString();
+      for (let hops = 0; hops < 5 && !at.startsWith('http://127.0.0.1:1/'); hops++) {
+        at = new URL((await fetch(at, { redirect: 'manual' })).headers.get('location') || '', at).toString();
+      }
+      const code = new URL(at).searchParams.get('code');
+      return () => fetch(`${base}/auth/oidc/token`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, code_verifier: verifier, label: 'test' }) });
+    };
+
+    const beforeReset = await signIn();
+    store.setPassword('kim', 'reset long password');
+    expect((await beforeReset()).status).toBe(400);
+    expect(store.tokens('kim')).toEqual([]);
+
+    expect((await (await signIn())()).status).toBe(200);
+
+    const beforeRemoval = await signIn();
+    store.removeUser('kim');
+    store.addUser('kim', 'someone elses password');
+    expect((await beforeRemoval()).status).toBe(400);
+    expect(store.tokens('kim')).toEqual([]);
+  });
+
   it('gives the app its token only for the right PKCE verifier, once', async () => {
     provider.next = { sub: 'sub-kim', preferred_username: 'kim' };
     const verifier = 'v'.repeat(43);

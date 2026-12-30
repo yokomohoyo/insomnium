@@ -64,6 +64,10 @@ export const readJson = (req: http.IncomingMessage) => new Promise<Record<string
 });
 
 interface ApiContext {
+  // the request's JSON body, or a throw if it isn't one. Read in full before
+  // the request is signed in: one held back until the end of its body would
+  // otherwise act with rights the user has lost since.
+  body: () => Record<string, any>;
   store: TeamStore;
   dataDir: string;
   // how clients reach this server, for clone URLs: https://nas.example.com
@@ -113,7 +117,7 @@ export async function handleApi(context: ApiContext, req: http.IncomingMessage, 
         return [200, store.collectionsFor(user).map(collection => ({ ...collection, cloneUrl: cloneUrl(collection.slug) }))];
       }
       if (method === 'POST') {
-        const body = await readJson(req);
+        const body = context.body();
         const name = typeof body.name === 'string' ? body.name.trim() : '';
         if (!name) {
           throw new ApiError(400, 'A collection needs a name');
@@ -150,7 +154,7 @@ export async function handleApi(context: ApiContext, req: http.IncomingMessage, 
       }
       if (subId && method === 'PUT') {
         requireRole(id, 'owner');
-        const { role } = await readJson(req);
+        const { role } = context.body();
         try {
           store.setRole(id, subId, role);
         } catch (err) {
@@ -184,7 +188,7 @@ export async function handleApi(context: ApiContext, req: http.IncomingMessage, 
       if (context.byToken) {
         throw new ApiError(403, 'Sign in with your password to make an access token');
       }
-      const { label } = await readJson(req);
+      const { label } = context.body();
       const token = store.addToken(user.name, typeof label === 'string' ? label : 'token');
       store.log(user.name, 'token.create', null, { id: token.id, label });
       return [201, token];
@@ -199,7 +203,7 @@ export async function handleApi(context: ApiContext, req: http.IncomingMessage, 
   }
 
   if (resource === 'password' && method === 'PUT' && !id) {
-    const { current, password } = await readJson(req);
+    const { current, password } = context.body();
     const checked = await context.checkPassword(async () => typeof current === 'string' && !current.startsWith('ist_') && await store.userOfPassword(user.name, current));
     if (checked.blocked) {
       throw new ApiError(429, 'Too many failed sign-ins: wait a few minutes');
@@ -222,7 +226,7 @@ export async function handleApi(context: ApiContext, req: http.IncomingMessage, 
       return [200, store.users()];
     }
     if (!id && method === 'POST') {
-      const { name, admin } = await readJson(req);
+      const { name, admin } = context.body();
       const password = newPassword();
       try {
         store.addUser(String(name || ''), password, admin === true);
@@ -233,7 +237,7 @@ export async function handleApi(context: ApiContext, req: http.IncomingMessage, 
       return [201, { name, admin: admin === true, password }];
     }
     if (id && method === 'PUT') {
-      const body = await readJson(req);
+      const body = context.body();
       let password: string | undefined;
       try {
         if (typeof body.admin === 'boolean') {

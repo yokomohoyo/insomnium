@@ -1,3 +1,4 @@
+import { oneLine } from '../../common/shown-text';
 import { askInApp } from './ask-in-app';
 import type { GitActionRequest } from './tools/git';
 
@@ -11,8 +12,8 @@ export async function confirmGitAction({ action, workspace, branch, remote, deta
   return askInApp({
     type: 'question',
     title: `${verb} with Git?`,
-    message: `An MCP client wants to ${action} "${workspace}" on ${branch || 'its branch'}${action === 'commit' ? '' : remote ? ` (${remote})` : ''}.`,
-    detail: details.join('\n'),
+    message: `An MCP client wants to ${action} "${oneLine(workspace)}" on ${oneLine(branch) || 'its branch'}${action === 'commit' ? '' : remote ? ` (${oneLine(remote, 200)})` : ''}.`,
+    detail: details.map(line => oneLine(line, 300)).join('\n'),
     buttons: [verb, 'Cancel'],
     defaultId: 1,
     cancelId: 1,

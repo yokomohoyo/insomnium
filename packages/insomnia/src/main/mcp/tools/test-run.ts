@@ -14,7 +14,8 @@ import { json } from './util';
 export interface TestRunRequest {
   suite: string;
   workspace: string;
-  tests: string[];
+  // the ones that run, as they were when asked about
+  tests: { name: string; code: string }[];
 }
 // the signal is the MCP request's: a run the client gives up on is a no
 export type ConfirmTestRun = (run: TestRunRequest, signal?: AbortSignal) => Promise<boolean>;
@@ -43,7 +44,7 @@ export function registerTestRunTools(server: McpServer, confirm: ConfirmTestRun)
       if (!unitTests.length) {
         return json({ error: 'the test suite has no tests' }, true);
       }
-      const allowed = await confirm({ suite: suite.name, workspace: workspace?.name || '', tests: unitTests.map(test => test.name) }, signal);
+      const allowed = await confirm({ suite: suite.name, workspace: workspace?.name || '', tests: unitTests.map(({ name, code }) => ({ name, code })) }, signal);
       // a record of each answer, in the app's log
       console.log(`[mcp] run_test_suite ${testSuiteId}: the user ${allowed === true ? 'allowed' : 'declined'} the run`);
       // only a plain yes runs anything

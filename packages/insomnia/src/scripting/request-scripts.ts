@@ -9,7 +9,7 @@ import { isProject } from '../models/project';
 import type { Request, RequestBodyParameter, RequestHeader, RequestParameter } from '../models/request';
 import { isWorkspace } from '../models/workspace';
 import type { AssertionResult } from '../network/assertions';
-import { unmarked, withoutTags } from '../templating/literal';
+import { asLiteralExcept, unmarked, withoutTags, writtenTemplates } from '../templating/literal';
 import { runInSandbox, type ScriptLog } from './sandbox';
 
 // A request's scripts: the pre-request one before it's rendered (it can change
@@ -40,7 +40,8 @@ interface ScriptOutput {
 
 const hasScript = (script?: string) => !!script?.trim();
 
-const toScriptRequest = (request: Request): ScriptRequest => ({
+// (as text: a script sees no marks)
+const toScriptRequest = (request: Request): ScriptRequest => unmarked({
   id: request._id,
   name: request.name,
   url: request.url,
@@ -50,15 +51,27 @@ const toScriptRequest = (request: Request): ScriptRequest => ({
   body: { mimeType: request.body.mimeType, text: request.body.text, params: request.body.params },
 });
 
+// What a script set may be from a response, or a data file: no template in it is
+// rendered, but one the user wrote, in the script, the request or an environment
+type AsText = <T>(value: T) => T;
+
 // The request as the script left it, for this send; the saved one is unchanged
-const fromScriptRequest = (request: Request, changed: ScriptRequest): Request => ({
-  ...request,
-  url: changed.url,
-  method: changed.method,
-  headers: changed.headers as RequestHeader[],
-  parameters: changed.parameters as RequestParameter[],
-  body: changed.body.text === request.body.text ? request.body : { ...request.body, text: changed.body.text },
-});
+const fromScriptRequest = (request: Request, changed: ScriptRequest, asText: AsText): Request => {
+  const given = toScriptRequest(request);
+  const pairs = (name: 'headers' | 'parameters') => changed[name].map(pair => {
+    // (one the script left alone is as it was)
+    const index = given[name].findIndex(({ name, value, disabled }) => name === pair.name && value === pair.value && !!disabled === !!pair.disabled);
+    return index < 0 ? asText(pair) : { ...pair, name: request[name][index].name, value: request[name][index].value };
+  });
+  return {
+    ...request,
+    url: changed.url === given.url ? request.url : asText(changed.url),
+    method: changed.method === given.method ? request.method : asText(changed.method),
+    headers: pairs('headers') as RequestHeader[],
+    parameters: pairs('parameters') as RequestParameter[],
+    body: changed.body.text === given.body.text ? request.body : { ...request.body, text: asText(changed.body.text) },
+  };
+};
 
 // The environments a script sees: the base one, and the sub environment in
 // use when there is one; otherwise `environment` is the base one too. Its
@@ -81,6 +94,8 @@ async function environmentsFor(request: Request, environmentId?: string | null) 
     active: chosen && chosen._id !== base._id ? asRead(chosen) : null,
     projectId,
     globals: { base: asRead(globals.base), active: asRead(globals.active) },
+    // as stored, with what isn't a template marked
+    stored: [base, chosen, globals.base, globals.active].map(environment => environment?.data),
   };
 }
 
@@ -88,13 +103,13 @@ type Environments = Awaited<ReturnType<typeof environmentsFor>>;
 
 const sameData = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-async function saveEnvironments({ base, active, projectId, globals }: Environments, output: ScriptOutput) {
+async function saveEnvironments({ base, active, projectId, globals }: Environments, output: ScriptOutput, asText: AsText) {
   // (only what the script changed: another send's may have changed the rest.
-  // A secret variable's value goes back to its secrets, not the data. What it
-  // set may be from a response, so no tag in it runs)
+  // A secret variable's value goes back to its secrets, not the data. No tag in
+  // it runs, not even one the user wrote)
   const changes = (before: Record<string, unknown>, after: Record<string, unknown>) => {
     const { set, unset } = changesBetween(before, after);
-    return { set: withoutTags(set), unset };
+    return { set: withoutTags(asText(set)), unset };
   };
   if (active && !sameData(active.data, output.environment)) {
     await changeEnvironmentData(active, changes(active.data, output.environment));
@@ -115,8 +130,30 @@ interface ScriptContext {
   iteration?: number;
 }
 
-async function run(event: 'prerequest' | 'test', script: string, request: Request, context: ScriptContext, response?: object) {
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+async function run(event: 'prerequest' | 'test', script: string, request: Request, context: ScriptContext, response?: { body: string; [name: string]: unknown }) {
   const environments = await environmentsFor(request, context.environmentId);
+  // worked out for the first text that needs it
+  let templates: string[] | undefined;
+  const asText: AsText = value => asLiteralExcept(value, () => {
+    templates ??= writtenTemplates([
+      // the script, with a quote in its strings written as it's read
+      script, script.replace(/\\(['"`\\])/g, '$1'),
+      environments.stored,
+      // (no tag in a data row runs)
+      withoutTags(context.iterationData),
+      // an after-response script's request is rendered, so isn't as the user wrote it
+      event === 'prerequest' ? [request.url, request.method, request.headers, request.parameters, request.body] : [],
+    ], [response, response && parsed(response.body)]);
+    return templates;
+  });
   const { base, active, globals } = environments;
   const result = await runInSandbox<ScriptOutput>(script, {
     event,
@@ -134,9 +171,9 @@ async function run(event: 'prerequest' | 'test', script: string, request: Reques
     tests: [],
   });
   if (result.output) {
-    await saveEnvironments(environments, result.output);
+    await saveEnvironments(environments, result.output, asText);
   }
-  return result;
+  return { ...result, asText };
 }
 
 interface PreRequestResult {
@@ -156,7 +193,7 @@ export async function runPreRequestScript(request: Request, context: ScriptConte
   if (result.error || !result.output) {
     throw Object.assign(new Error(`The pre-request script failed: ${result.error}`), { scriptLogs: result.logs });
   }
-  return { request: fromScriptRequest(request, result.output.request), variables: result.output.variables, logs: result.logs };
+  return { request: fromScriptRequest(request, result.output.request, result.asText), variables: result.asText(result.output.variables), logs: result.logs };
 }
 
 // the body as text, and its size in bytes
@@ -179,7 +216,7 @@ export async function runAfterResponseScript(request: Request, response: Respons
   }
   // (one that can't run, such as over a response too big for the script's memory,
   // is a failed test: the response is still kept)
-  const result: Awaited<ReturnType<typeof run>> = await run('test', request.afterResponseScript!, request, context, {
+  const result: Omit<Awaited<ReturnType<typeof run>>, 'asText'> = await run('test', request.afterResponseScript!, request, context, {
     code: response.statusCode || 0,
     status: response.statusMessage || '',
     headers: (response.headers || []).map(({ name, value }) => ({ name, value })),

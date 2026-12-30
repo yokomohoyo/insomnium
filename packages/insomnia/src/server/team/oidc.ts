@@ -50,6 +50,8 @@ interface Pending {
 
 interface Handoff {
   user: string;
+  // the account's sign-in mark (store.signInMark) when it was made
+  mark: string | null;
   challenge: string;
   created: number;
 }
@@ -277,7 +279,7 @@ export class OidcLogin {
       return { user };
     }
     const handoff = random();
-    this.handoffs.set(handoff, { user: user.name, challenge: pending.app.challenge, created: this.now() });
+    this.handoffs.set(handoff, { user: user.name, mark: this.store.signInMark(user.name), challenge: pending.app.challenge, created: this.now() });
     const redirect = new URL(pending.app.redirectUri);
     redirect.searchParams.set('code', handoff);
     redirect.searchParams.set('state', pending.app.state);
@@ -376,7 +378,7 @@ export class OidcLogin {
     this.prune();
     const handoff = this.handoffs.get(code);
     this.handoffs.delete(code);
-    if (!handoff || !verifier || !sameText(pkceChallenge(verifier), handoff.challenge)) {
+    if (!handoff || !verifier || !sameText(pkceChallenge(verifier), handoff.challenge) || !handoff.mark || this.store.signInMark(handoff.user) !== handoff.mark) {
       throw new OidcError('That sign-in code is wrong, used or expired: sign in again');
     }
     const token = this.store.addToken(handoff.user, label);

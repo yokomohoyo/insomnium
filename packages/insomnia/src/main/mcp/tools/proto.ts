@@ -4,6 +4,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 import { database } from '../../../common/database';
+import { isNetworkPath } from '../../../common/network-path';
 import * as models from '../../../models';
 import { addDirectoryFromPath, addFileFromPath, setProtoValidator } from '../../../network/grpc/proto-loader';
 import { loadMethods } from '../../ipc/grpc';
@@ -14,10 +15,14 @@ import { fail, json, notFound } from './util';
 setProtoValidator(validateProto);
 
 // LLM-supplied path: require absolute + traversal-free (and .proto for single
-// imports) so it can't be steered into reading an arbitrary file off disk.
+// imports) so it can't be steered into reading an arbitrary file off disk, and
+// on this computer, as Windows signs in to a share just to look at it.
 function assertSafeProtoPath(rawPath: string, requireProtoExt: boolean): void {
   if (!rawPath || !path.isAbsolute(rawPath)) {
     throw new Error(`'${rawPath}' must be an absolute path.`);
+  }
+  if (isNetworkPath(rawPath)) {
+    throw new Error(`'${rawPath}' is on a network share, which an MCP client can't import from: ask the user to import it in the app.`);
   }
   if (path.normalize(rawPath).split(path.sep).includes('..')) {
     throw new Error('path must not contain \'..\' traversal.');

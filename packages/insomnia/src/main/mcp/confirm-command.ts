@@ -1,3 +1,4 @@
+import { commandLines, oneLine } from '../../common/shown-text';
 import { askInApp } from './ask-in-app';
 
 // Asks the user, in the app, before an MCP client runs an MCP request's
@@ -8,8 +9,9 @@ export async function confirmMcpCommand({ request, command, args }: { request: s
   return askInApp({
     type: 'warning',
     title: 'Run the MCP server?',
-    message: `An MCP client wants to connect "${request}", which runs this command on your computer, with your permissions:`,
-    detail: `${[command, ...args].join(' ')}\n\nRun it only if you trust it.`,
+    message: `An MCP client wants to connect "${oneLine(request)}", which runs this command on your computer, with your permissions:`,
+    command: commandLines(command, args),
+    detail: 'Run it only if you trust it.',
     buttons: ['Run', 'Cancel'],
     defaultId: 1,
     cancelId: 1,

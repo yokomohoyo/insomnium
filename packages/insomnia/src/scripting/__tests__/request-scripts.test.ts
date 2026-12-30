@@ -1,11 +1,15 @@
-import { beforeEach, describe, expect, it } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import electron from 'electron';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 import { globalBeforeEach } from '../../__jest__/before-each';
 import { getRenderedRequestAndContext } from '../../common/render';
 import * as models from '../../models';
 import * as networkUtils from '../../network/network';
 import { listRunnableRequests, runRequests } from '../../network/runner';
+import { asLiteral } from '../../templating/literal';
 import { runAfterResponseScript, runPreRequestScript } from '../request-scripts';
 import { runInSandbox } from '../sandbox';
 
@@ -106,6 +110,82 @@ describe('request scripts', () => {
     const { results, visualization } = await runAfterResponseScript(tooLarge, response);
     expect(visualization).toBeUndefined();
     expect(results).toEqual([{ id: 'script_visualization', passed: false, message: 'The visualization is larger than 1 MB: visualize less of the response' }]);
+  });
+
+  describe('text a script sets, that may be from a response', () => {
+    // the header X, once the script is run and the request rendered
+    const send = async (preRequestScript: string, { patch = {}, iterationData }: { patch?: object; iterationData?: Record<string, unknown> } = {}) => {
+      const request = await models.request.create({ parentId: workspaceId, url: 'http://localhost/', preRequestScript, ...patch });
+      const scripted = await runPreRequestScript(request, { iterationData });
+      const { request: rendered } = await getRenderedRequestAndContext({ request: scripted.request, iterationData: { ...iterationData, ...scripted.variables } });
+      return { ...rendered, x: rendered.headers.find(({ name }) => name === 'X')?.value };
+    };
+    const answer = async (value: unknown, afterResponseScript = "insomnia.environment.set('token', insomnia.response.json().token);") => {
+      const bodyPath = path.join(dir, 'answer');
+      fs.writeFileSync(bodyPath, JSON.stringify({ token: value }));
+      const request = await models.request.create({ parentId: workspaceId, afterResponseScript });
+      const { results } = await runAfterResponseScript(request, { elapsedTime: 1, statusCode: 200, bodyPath, bodyCompression: null } as any);
+      expect(results).toEqual([]);
+    };
+    const add = (value: string) => `insomnia.request.headers.add({ key: 'X', value: ${value} });`;
+    const token = "insomnia.environment.get('token')";
+    let dir: string;
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'script-text-'));
+    });
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    it.each(['{{ host }}', '{{ _ | dump }}', "{% base64 'encode', 'normal', 'x' %}", '{# a #}', '% now %}', '{ {{ host }} }'])('sends %s as it is', async text => {
+      await answer(text);
+      // as a variable, and copied into each part of the request
+      expect((await send('', { patch: { headers: [{ name: 'X', value: '{{ token }}' }] } })).x).toBe(text);
+      expect((await send(add(token))).x).toBe(text);
+      expect((await send(`insomnia.variables.set('mine', ${token}); ${add("'{{ mine }}'")}`)).x).toBe(text);
+      const sent = await send(`insomnia.request.url.query.add({ key: ${token}, value: ${token} }); insomnia.request.url = insomnia.request.url.toString().replace('localhost/', 'localhost/' + ${token}); insomnia.request.body.raw = ${token};`,
+        { patch: { body: { mimeType: 'text/plain', text: 'a' } } });
+      expect({ url: sent.url, body: sent.body.text, parameters: sent.parameters }).toEqual({ url: `http://localhost/${text}`, body: text, parameters: [{ name: text, value: text }] });
+      expect((await send(add("'{' + insomnia.environment.get('token').slice(1)"))).x).toBe(`{${text.slice(1)}`);
+      expect((await send(add("insomnia.iterationData.get('token')"), { iterationData: { token: asLiteral(text) } })).x).toBe(text);
+    });
+
+    it('runs no tag a data row holds, and fills in its variables', async () => {
+      const iterationData = { tag: "{% base64 'encode', 'normal', 'x' %}", at: '{{ host }}/a' };
+      expect((await send(add("insomnia.iterationData.get('tag')"), { iterationData })).x).toBe(iterationData.tag);
+      expect((await send(add("insomnia.iterationData.get('at')"), { iterationData })).x).toBe('http://localhost/a');
+    });
+
+    it('is a template where the user wrote it: in the script, the request or an environment', async () => {
+      const base = await models.environment.getOrCreateForParentId(workspaceId);
+      await models.environment.update(base, { data: { host: 'http://localhost', at: '{{ host }}/env' } });
+      expect((await send(add("'{{host}}/' + 1"))).x).toBe('http://localhost/1');
+      expect((await send(add("insomnia.environment.get('at') + '/1'"))).x).toBe('http://localhost/env/1');
+      expect((await send(add("'{% base64 \\'encode\\', \\'normal\\', \\'x\\' %}'"))).x).toBe('eA==');
+      const changed = await send("insomnia.request.url = insomnia.request.url + '?a=1'; insomnia.request.body.raw = insomnia.request.body.raw + '!';",
+        { patch: { url: '{{ host }}/x', body: { mimeType: 'text/plain', text: "{{ host }} {% base64 'encode', 'normal', 'x' %}" } } });
+      expect([changed.url, changed.body.text]).toEqual(['http://localhost/x', 'http://localhost eA==!']);
+      expect(changed.parameters).toEqual([{ name: 'a', value: '1' }]);
+
+      await answer('x', "insomnia.environment.set('saved', '{{host}}/' + insomnia.response.json().token);");
+      const headers = [{ name: 'X', value: '{{ saved }}' }];
+      expect((await send('', { patch: { headers } })).x).toBe('http://localhost/x');
+      // and still, copied by another script
+      expect((await send(add("insomnia.environment.get('saved')"))).x).toBe('http://localhost/x');
+    });
+
+    it("isn't one when a response has the same text as the user's", async () => {
+      await answer('{{ host }}', "const own = '{{ host }}'; insomnia.environment.set('token', insomnia.response.json().token);");
+      expect((await send(add(token), { patch: { headers: [{ name: 'Y', value: '{{ host }}' }] } })).x).toBe('{{ host }}');
+      expect((await send(add(token), { patch: { headers: [{ name: 'X', value: '{{ host }}', disabled: true }] } })).x).toBe('{{ host }}');
+    });
+
+    it('leaves the rest of the request as it was, and the body alone when it is not rendered', async () => {
+      await answer('{{ host }}');
+      const sent = await send(add(token), { patch: { url: '{{ host }}/x', headers: [{ name: 'Y', value: '{{ host }}' }, { name: 'Z', value: asLiteral('{{ host }}') }] } });
+      expect(sent.url).toBe('http://localhost/x');
+      expect(sent.headers.map(({ value }) => value)).toEqual(['http://localhost', '{{ host }}', '{{ host }}']);
+      const unrendered = await send(`insomnia.request.body.raw = ${token};`, { patch: { settingDisableRenderRequestBody: true } });
+      expect(unrendered.body.text).toBe('{{ host }}');
+    });
   });
 
   it("doesn't render a script's {{ }}, which is code", async () => {

@@ -41,7 +41,10 @@ describe('run_test_suite', () => {
   it('asks the user first, and runs nothing when they decline', async () => {
     confirm.mockResolvedValue(false);
     expect(await call({ testSuiteId: suiteId })).toEqual({ body: { error: 'the user declined to run the tests' }, isError: true });
-    expect(confirm).toHaveBeenCalledWith({ suite: 'Smoke', workspace: 'Shop', tests: ['is up', 'is teapot'] }, signal);
+    expect(confirm).toHaveBeenCalledWith({ suite: 'Smoke', workspace: 'Shop', tests: [
+      { name: 'is up', code: expect.stringContaining('equal(200)') },
+      { name: 'is teapot', code: expect.stringContaining('equal(418)') },
+    ] }, signal);
     expect(await models.unitTestResult.all()).toEqual([]);
     expect(await models.response.all()).toEqual([]);
   });

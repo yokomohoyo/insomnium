@@ -1,6 +1,7 @@
 import React, { type FC } from 'react';
 import { useParams, useRouteLoaderData } from 'react-router-dom';
 
+import { commandLines } from '../../../common/shown-text';
 import * as models from '../../../models';
 import type { McpTransport } from '../../../models/mcp-request';
 import type { RequestHeader } from '../../../models/request';
@@ -18,6 +19,7 @@ import { showModal } from '../modals';
 import { AskModal } from '../modals/ask-modal';
 import { Pane, PaneHeader } from '../panes/pane';
 import { argsOf } from './arguments';
+import { CommandPreview } from './command-preview';
 import { getMcpConnection, mcpErrorMessage, setMcpConnection, useMcpConnection } from './mcp-connection';
 
 // The MCP request's connection settings: a server's URL over HTTP, or a
@@ -84,7 +86,7 @@ export const McpRequestPane: FC<{ environmentId: string }> = ({ environmentId })
       message: (
         <div>
           <p>This runs a command on your computer, with your permissions:</p>
-          <pre className="selectable pad-sm" style={{ whiteSpace: 'pre-wrap' }}>{[options.command, ...options.args].join(' ')}</pre>
+          <CommandPreview lines={commandLines(options.command, options.args)} />
           <p>Run it only if you trust it.</p>
         </div>
       ),

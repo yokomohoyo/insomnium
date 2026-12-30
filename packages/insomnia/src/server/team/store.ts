@@ -213,11 +213,22 @@ export class TeamStore {
 
   // who a password is: the user, or null; as slow for a user who isn't there
   async userOfPassword(name: string, password: string): Promise<User | null> {
-    const user = this.user(name);
-    const row = user ? this.db.prepare('SELECT password FROM users WHERE name = ?').get(name) as { password: string } : null;
-    const usable = !!row && row.password !== NO_PASSWORD;
-    const right = await checkPassword(password, usable ? row.password : DUMMY_HASH);
-    return usable && right ? user : null;
+    const stored = this.passwordOf(name);
+    const usable = stored !== undefined && stored !== NO_PASSWORD;
+    const right = await checkPassword(password, usable ? stored : DUMMY_HASH);
+    // as they are now: it may have been changed, or the user removed, meanwhile
+    return usable && right && this.passwordOf(name) === stored ? this.user(name) : null;
+  }
+
+  private passwordOf(name: string) {
+    return (this.db.prepare('SELECT password FROM users WHERE name = ?').get(name) as { password: string } | undefined)?.password;
+  }
+
+  // changes when the account's password does, or it is removed and made again:
+  // what was allowed before that is then no longer
+  signInMark(name: string) {
+    const { password, created } = this.db.prepare('SELECT password, created FROM users WHERE name = ?').get(name) as { password: string; created: number } | undefined || {};
+    return password === undefined ? null : sha256(`${created}:${password}`);
   }
 
   // who a password or a token is: the user, or null. A token beats a password

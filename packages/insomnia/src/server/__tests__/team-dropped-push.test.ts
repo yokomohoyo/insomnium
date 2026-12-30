@@ -59,6 +59,6 @@ const hasBackend = ['git-http-backend', 'git-http-backend.exe'].some(name => fs.
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     store.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

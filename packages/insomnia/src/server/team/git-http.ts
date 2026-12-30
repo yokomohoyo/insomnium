@@ -106,6 +106,27 @@ export function gitHandler(store: TeamStore, dataDir: string) {
         REMOTE_ADDR: req.socket.remoteAddress || '',
       },
     });
+    let refused = false;
+    if (pushing) {
+      const mark = store.signInMark(user.name);
+      // before git is given each part of the push: the role, or the password, may have gone since it began
+      req.on('data', () => {
+        const now = refused ? null : store.user(user.name);
+        if (refused || (now && store.signInMark(user.name) === mark && atLeast(store.roleOf(now, route.slug), 'editor'))) {
+          return;
+        }
+        refused = true;
+        req.unpipe(cgi.stdin);
+        cgi.stdin.destroy();
+        killGit(cgi);
+        if (res.headersSent) {
+          res.destroy();
+        } else {
+          res.writeHead(403, { 'Content-Type': 'text/plain', Connection: 'close' });
+          res.end(`${user.name} can't push to ${route.slug}: editors and owners can\n`);
+        }
+      });
+    }
     req.pipe(cgi.stdin);
     cgi.stdin.on('error', () => {});
     // (close follows, and answers)
@@ -120,7 +141,6 @@ export function gitHandler(store: TeamStore, dataDir: string) {
       cgi.stdout.resume();
     });
     // a chunked push has no length to check first
-    let refused = false;
     if (pushing) {
       let size = 0;
       req.on('data', (chunk: Buffer) => {
@@ -142,6 +162,10 @@ export function gitHandler(store: TeamStore, dataDir: string) {
     let head = Buffer.alloc(0);
     let started = false;
     cgi.stdout.on('data', (chunk: Buffer) => {
+      // (what git still had to say when it was stopped: the push has its answer)
+      if (refused) {
+        return;
+      }
       if (started) {
         // git makes a pack faster than a slow client reads it: it waits, rather
         // than the pack in this server's memory

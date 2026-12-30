@@ -49,6 +49,66 @@ describe('FolderSync', () => {
     expect(JSON.parse(read('.insomnium/folder.schema.json')).title).toContain('Insomnium collection');
   });
 
+  describe('the schema, when its place is a link', () => {
+    let elsewhere: string;
+    beforeEach(async () => {
+      elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-sync-elsewhere-'));
+      fs.rmSync(path.join(root, '.insomnium'), { recursive: true });
+      const request = await models.request.getById(requestId);
+      await models.request.update(request!, { method: 'HEAD' });
+    });
+    afterEach(() => {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    });
+    const expectRefused = () => {
+      expect(sync.problems).toEqual([expect.stringContaining('.insomnium/folder.schema.json')]);
+      // the rest is still written
+      expect(read('Orders/List orders.yaml')).toContain('method: HEAD');
+    };
+
+    it("isn't written through a linked folder", async () => {
+      fs.writeFileSync(path.join(elsewhere, 'folder.schema.json'), 'mine');
+      // (a junction, which needs no rights on Windows; a plain link elsewhere)
+      fs.symlinkSync(elsewhere, path.join(root, '.insomnium'), 'junction');
+
+      await sync.reconcile();
+
+      expect(fs.readFileSync(path.join(elsewhere, 'folder.schema.json'), 'utf8')).toBe('mine');
+      expectRefused();
+    });
+
+    it("isn't written through a linked folder that leads nowhere", async () => {
+      const gone = path.join(elsewhere, 'gone');
+      fs.symlinkSync(gone, path.join(root, '.insomnium'), 'junction');
+
+      await sync.reconcile();
+
+      expect(fs.existsSync(gone)).toBe(false);
+      expectRefused();
+    });
+
+    it("isn't written through a linked file", async () => {
+      const target = path.join(elsewhere, 'mine.json');
+      fs.writeFileSync(target, 'mine');
+      fs.mkdirSync(path.join(root, '.insomnium'));
+      try {
+        fs.symlinkSync(target, path.join(root, '.insomnium/folder.schema.json'), 'file');
+      } catch (err) {
+        // Windows makes file links only with Developer Mode or as an administrator
+        if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') {
+          console.warn('No right to make file links here: not checked');
+          return;
+        }
+        throw err;
+      }
+
+      await sync.reconcile();
+
+      expect(fs.readFileSync(target, 'utf8')).toBe('mine');
+      expectRefused();
+    });
+  });
+
   it('takes in an edit made in the folder', async () => {
     write('Orders/List orders.yaml', read('Orders/List orders.yaml').replace('/orders', '/orders?limit=5'));
 

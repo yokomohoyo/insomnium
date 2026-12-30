@@ -22,7 +22,7 @@ import { generateId } from '../common/misc';
 import type { BaseModel } from '../models';
 import * as models from '../models';
 import type { WorkspaceMeta } from '../models/workspace-meta';
-import { COLLECTION_FILE, collectionFiles, comparable, FOLDER_FILE, type FolderDocs, folderDocs, idsIn, REQUEST_TYPES, type SyncDoc } from '../sync/folder/layout';
+import { COLLECTION_FILE, collectionFiles, comparable, FOLDER_FILE, type FolderDocs, folderDocs, holdsDocs, idsIn, REQUEST_TYPES, type SyncDoc } from '../sync/folder/layout';
 import { folderSchema, SCHEMA_DIR, SCHEMA_FILE } from '../sync/folder/schema';
 
 const SCHEMA_TEXT = JSON.stringify(folderSchema, null, 2) + '\n';
@@ -85,6 +85,8 @@ async function readFolder(root: string): Promise<FolderContents> {
   return { files, blocked, unreadable };
 }
 
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 const isWithin = (root: string, target: string) => target === root || target.startsWith(root + path.sep);
 
 export class FolderSync {
@@ -115,6 +117,17 @@ export class FolderSync {
   private async parse(files: Map<string, string>, resolveId?: Parameters<typeof folderDocs>[2]) {
     const base = await models.environment.getByParentId(this.workspaceId);
     return folderDocs(files, newId, resolveId, base?._id);
+  }
+
+  // Would starting take in files that are there already? (Another collection's
+  // are refused by start() instead.)
+  async wouldTakeIn() {
+    const { files, unreadable } = await readFolder(this.root);
+    const workspace = files.has(COLLECTION_FILE) && (await this.parse(files)).docs.find(doc => doc.type === 'Workspace');
+    if (workspace && workspace._id !== this.workspaceId) {
+      return false;
+    }
+    return holdsDocs(files) || unreadable.some(rel => rel.endsWith('.yaml'));
   }
 
   async start() {
@@ -182,7 +195,7 @@ export class FolderSync {
       return;
     }
     this.timer = setTimeout(() => {
-      this.running = this.running.then(() => this.reconcile()).catch(err => console.error('[folder-sync]', err));
+      this.running = this.running.then(() => this.reconcile()).catch(err => this.problem(messageOf(err)));
     }, wait);
   }
 
@@ -374,9 +387,10 @@ export class FolderSync {
   private async inside(rel: string) {
     const file = path.join(this.root, ...rel.split('/'));
     const root = await fs.promises.realpath(this.root);
-    // the nearest folder that's there already decides where it lands
+    // the nearest folder that's there already decides where it lands (a link
+    // that leads nowhere is there too, and has no real path, so it's refused)
     let dir = path.dirname(file);
-    while (!(await fs.promises.stat(dir).catch(() => null))) {
+    while (!(await fs.promises.lstat(dir).catch(() => null))) {
       dir = path.dirname(dir);
     }
     if (!isWithin(root, await fs.promises.realpath(dir))) {
@@ -404,10 +418,15 @@ export class FolderSync {
     const pending = (rel: string) => this.written.has(rel) && onDisk.has(rel) && onDisk.get(rel) !== this.written.get(rel);
 
     // the schema the files name, kept up to date (a dot folder, so never read as the collection's)
-    const schemaPath = path.join(this.root, SCHEMA_DIR, SCHEMA_FILE);
-    if ((await fs.promises.readFile(schemaPath, 'utf8').catch(() => null)) !== SCHEMA_TEXT) {
-      await fs.promises.mkdir(path.dirname(schemaPath), { recursive: true });
-      await fs.promises.writeFile(schemaPath, SCHEMA_TEXT).catch(err => this.problem(`${SCHEMA_DIR}/${SCHEMA_FILE}: ${err.message}`));
+    const schemaRel = `${SCHEMA_DIR}/${SCHEMA_FILE}`;
+    try {
+      const schemaPath = await this.inside(schemaRel);
+      if ((await fs.promises.readFile(schemaPath, 'utf8').catch(() => null)) !== SCHEMA_TEXT) {
+        await fs.promises.mkdir(path.dirname(schemaPath), { recursive: true });
+        await fs.promises.writeFile(schemaPath, SCHEMA_TEXT);
+      }
+    } catch (err) {
+      this.problem(`${schemaRel}: ${err instanceof Error ? err.message : err}`);
     }
 
     unreadable.forEach(folder => this.problem(`${folder}: it can't be read`));
@@ -483,7 +502,17 @@ export class FolderSync {
   }
 }
 
+export interface FolderSyncStatus {
+  folder: string;
+  // false when it was synced before, and couldn't be when the app opened
+  synced: boolean;
+  // what isn't in step, and why
+  problems: string[];
+}
+
 const syncs = new Map<string, FolderSync>();
+// the collections whose sync couldn't be taken up when the app opened
+const notRestored = new Map<string, FolderSyncStatus>();
 let listening = false;
 
 const listen = () => {
@@ -506,52 +535,71 @@ const listen = () => {
   });
 };
 
-async function startFolderSync({ workspaceId, folder }: { workspaceId: string; folder: string }) {
-  await stopFolderSync({ workspaceId, forget: false });
+// Null, with nothing changed, when the folder already has files that would come
+// into the collection and the user hasn't said yes to that (confirmed)
+export async function startFolderSync({ workspaceId, folder, confirmed }: { workspaceId: string; folder: string; confirmed?: boolean }): Promise<FolderSyncStatus | null> {
   const sync = new FolderSync(workspaceId, path.resolve(folder));
+  if (confirmed !== true && await sync.wouldTakeIn()) {
+    return null;
+  }
+  await stopFolderSync({ workspaceId, forget: false });
   await sync.start();
   syncs.set(workspaceId, sync);
+  notRestored.delete(workspaceId);
   listen();
   const meta = await models.workspaceMeta.getOrCreateByParentId(workspaceId);
   if (meta.syncFolderPath !== sync.root) {
     await models.workspaceMeta.update(meta, { syncFolderPath: sync.root });
   }
-  return sync.root;
+  return folderSyncStatus({ workspaceId });
 }
 
-async function stopFolderSync({ workspaceId, forget = true }: { workspaceId: string; forget?: boolean }) {
+export async function stopFolderSync({ workspaceId, forget = true }: { workspaceId: string; forget?: boolean }) {
   syncs.get(workspaceId)?.stop();
   syncs.delete(workspaceId);
   if (forget) {
+    notRestored.delete(workspaceId);
     const meta = await models.workspaceMeta.getOrCreateByParentId(workspaceId);
     await models.workspaceMeta.update(meta, { syncFolderPath: '', folderSyncIds: [] });
   }
 }
 
-const folderSyncStatus = ({ workspaceId }: { workspaceId: string }) => syncs.get(workspaceId)?.root || null;
+export function folderSyncStatus({ workspaceId }: { workspaceId: string }): FolderSyncStatus | null {
+  const sync = syncs.get(workspaceId);
+  return sync ? { folder: sync.root, synced: true, problems: [...new Set(sync.problems)] } : notRestored.get(workspaceId) || null;
+}
 
 // the folders collections were synced to when the app last closed
 export async function restoreFolderSyncs() {
   const metas = await db.find<WorkspaceMeta>(models.workspaceMeta.type);
   for (const meta of metas.filter(meta => meta.syncFolderPath && meta.parentId)) {
-    // (a folder that's gone isn't made again, nor a sync for a collection that is)
-    if (!await models.workspace.getById(meta.parentId as string) || !await fs.promises.stat(meta.syncFolderPath).catch(() => null)) {
-      console.warn(`[folder-sync] ${meta.syncFolderPath} or its collection isn't there: not synced`);
+    const workspaceId = meta.parentId as string;
+    const folder = meta.syncFolderPath;
+    if (!await models.workspace.getById(workspaceId)) {
+      console.warn(`[folder-sync] The collection synced to ${folder} isn't there: not synced`);
       continue;
     }
-    await startFolderSync({ workspaceId: meta.parentId as string, folder: meta.syncFolderPath })
-      .catch(err => console.error(`[folder-sync] Couldn't sync ${meta.parentId} to ${meta.syncFolderPath}:`, err));
+    try {
+      // (a folder that's gone isn't made again)
+      if (!await fs.promises.stat(folder).catch(() => null)) {
+        throw new Error(`${folder} isn't there`);
+      }
+      await startFolderSync({ workspaceId, folder, confirmed: true });
+    } catch (err) {
+      console.error(`[folder-sync] Couldn't sync ${workspaceId} to ${folder}:`, err);
+      notRestored.set(workspaceId, { folder, synced: false, problems: [messageOf(err)] });
+    }
   }
 }
 
 export interface FolderSyncBridgeAPI {
-  start: (options: { workspaceId: string; folder: string }) => Promise<string>;
+  start: (options: { workspaceId: string; folder: string; confirmed?: boolean }) => Promise<FolderSyncStatus | null>;
   stop: (options: { workspaceId: string }) => Promise<void>;
-  status: (options: { workspaceId: string }) => Promise<string | null>;
+  status: (options: { workspaceId: string }) => Promise<FolderSyncStatus | null>;
 }
 
 export function registerFolderSyncHandlers() {
-  ipcMain.handle('folderSync.start', (_, options: { workspaceId: string; folder: string }) => startFolderSync(options));
+  ipcMain.handle('folderSync.start', (_, options: { workspaceId: string; folder: string; confirmed?: boolean }) => startFolderSync(options));
   ipcMain.handle('folderSync.stop', (_, options: { workspaceId: string }) => stopFolderSync(options));
   ipcMain.handle('folderSync.status', (_, options: { workspaceId: string }) => folderSyncStatus(options));
 }

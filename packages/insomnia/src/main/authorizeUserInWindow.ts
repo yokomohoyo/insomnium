@@ -70,7 +70,7 @@ export function authorizeUserInWindow({
       if (finalUrl) {
         resolve(finalUrl);
       } else {
-        const errorDescription = 'Authorization window closed';
+        const errorDescription = 'The sign-in window was closed before the answer came. If you had signed in already, check that the redirect URL is the one your provider uses.';
         reject(new Error(errorDescription));
       }
     });

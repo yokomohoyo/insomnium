@@ -68,7 +68,7 @@ const IAMCREDENTIALS_HOST = 'iamcredentials.googleapis.com';
 // A Google ID token for an audience other than the request's own origin is
 // good for another service, yet goes to this request's host: from an imported
 // request, someone else's. So that needs the user's say, which the window asks
-// for (ui/gcp-audience.ts) and the main process asks or refuses
+// for (ui/gcp-audience.tsx) and the main process asks or refuses
 // (main/gcp-audience.ts). The auth type and the gcpIdToken tag both check.
 type GcpAudienceApproval = (token: { audience: string; origin: string }) => boolean | Promise<boolean>;
 let approveGcpAudience: GcpAudienceApproval = () => true;

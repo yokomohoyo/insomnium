@@ -14,11 +14,10 @@ test.describe('Design interactions', async () => {
     await page.click('a:has-text("Test")');
 
     // Run tests and check results: imported, so it asks first
-    page.once('dialog', dialog => {
-      expect(dialog.message()).toContain("weren't written in this app");
-      dialog.accept();
-    });
     await page.click('#wrapper >> text=Run Tests');
+    const question = page.getByRole('dialog', { name: "Run tests that weren't written here?" });
+    await expect(question.getByTestId('code-preview')).toContainText('Request A is found');
+    await question.getByRole('button', { name: 'Run the Tests' }).click();
     await expect(page.locator('.app')).toContainText('Request A is found');
     await expect(page.locator('.app')).toContainText('Request B is not found');
     await expect(page.locator('.app')).toContainText('Tests Passed 2/2');

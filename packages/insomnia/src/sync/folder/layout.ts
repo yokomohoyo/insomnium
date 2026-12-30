@@ -263,5 +263,18 @@ export function idsIn(content: string): string[] {
   }
 }
 
+// Does a folder hold files the sync would take in: a collection's own, or a
+// document's (one whose type says so, as the app writes it)?
+export function holdsDocs(files: Map<string, string>) {
+  const types = ['Environment', 'RequestGroup', ...REQUEST_TYPES];
+  return files.has(COLLECTION_FILE) || [...files.values()].some(content => {
+    try {
+      return types.includes(YAML.parse(content)?.type);
+    } catch {
+      return false;
+    }
+  });
+}
+
 // the fields a file holds for a document, to compare a file's with the app's
 export const comparable = (doc: SyncDoc) => JSON.stringify(readable(doc));

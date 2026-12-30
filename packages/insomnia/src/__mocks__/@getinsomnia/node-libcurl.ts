@@ -146,7 +146,8 @@ class Curl extends EventEmitter {
         return [`#HttpOnly_.insomnia.rest\tTRUE\t/url/path\tTRUE\t${Date.now() / 1000}\tfoo\tbar`];
 
       case Curl.info.EFFECTIVE_URL:
-        return this._options[Curl.option.URL];
+        // (where it ended up, when it says so: see perform)
+        return decodeURIComponent(/[?&]reached=([^&]*)/.exec(String(this._options[Curl.option.URL]))?.[1] || '') || this._options[Curl.option.URL];
 
       case Curl.info.TOTAL_TIME:
         return 700;
@@ -193,14 +194,17 @@ class Curl extends EventEmitter {
       this._options.WRITEFUNCTION(data);
 
       // a URL with /status/<code> in it answers with that status, and with
-      // ?location=<url>, sends there; ?set-cookie=<cookie> sets one
+      // ?location=<url>, sends there; ?set-cookie=<cookie> sets one,
+      // ?before=<headers> comes before it, and ?reached=<url> is where it's from
       const status = /\/status\/(\d{3})\b/.exec(String(this._options[Curl.option.URL]))?.[1];
       let location: string | null = null;
       let cookies: string[] = [];
+      let before = '';
       try {
         const { searchParams } = new URL(String(this._options[Curl.option.URL]));
         location = searchParams.get('location');
         cookies = searchParams.getAll('set-cookie');
+        before = searchParams.get('before') || '';
       } catch {
         // no URL, or not one
       }
@@ -209,7 +213,7 @@ class Curl extends EventEmitter {
           'end',
           'NOT_USED',
           'NOT_USED',
-          [
+          before + [
             status ? `HTTP/1.1 ${status} Status ${status}` : 'HTTP/1.1 200 OK',
             `Content-Length: ${data.length}`,
             'Content-Type: application/json',

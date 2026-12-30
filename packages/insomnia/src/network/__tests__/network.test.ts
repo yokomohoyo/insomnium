@@ -870,6 +870,34 @@ describe('sendCurlAndWriteTimeline()', () => {
     expect(await send('/home')).toEqual(['api.example.com\tFALSE\t/\tFALSE\t0\tsession\t1']);
   });
 
+  it('keeps each cookie for the host that set it, whatever Location another answer names', async () => {
+    const workspace = await models.workspace.create();
+    const settings = await models.settings.getOrCreate();
+    const kept = async (query: Record<string, string>) => {
+      const request = newRequest({ _id: 'req_123', parentId: workspace._id, url: `http://api.example.com/?${Object.entries(query).map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join('&')}` });
+      await networkUtils.sendCurlAndWriteTimeline(await getRenderedRequest({ request }), [], null, settings);
+      const jar = await models.cookieJar.getOrCreateForParentId(workspace._id);
+      const cookies = jar.cookies.map(({ key, domain }) => `${key} ${domain}`).sort();
+      await models.cookieJar.update(jar, { cookies: [] });
+      return cookies;
+    };
+    const Location = 'Location: https://other.example.org/';
+
+    expect(await kept({ 'before': `HTTP/1.1 103 Early Hints\r\n${Location}\r\n\r\n`, 'set-cookie': 'a=1' })).toEqual(['a api.example.com']);
+    expect(await kept({ 'before': `HTTP/1.1 401 Unauthorized\r\n${Location}\r\nSet-Cookie: b=1\r\n\r\n`, 'set-cookie': 'a=1' })).toEqual(['a api.example.com', 'b api.example.com']);
+    expect(await kept({ 'before': `HTTP/1.1 103 Early Hints\r\n${Location}\r\n\r\nHTTP/1.1 302 Found\r\nLocation: /b\r\nSet-Cookie: b=1\r\n\r\n`, 'reached': 'http://api.example.com/b', 'set-cookie': 'a=1' })).toEqual(['a api.example.com', 'b api.example.com']);
+    // the last one's host is where libcurl says it is
+    expect(await kept({ 'before': `HTTP/1.1 302 Found\r\n${Location}\r\nLocation: https://last.example.net/\r\n\r\n`, 'reached': 'https://last.example.net/', 'set-cookie': 'a=1' })).toEqual(['a last.example.net']);
+    // (a redirect that isn't followed)
+    expect(await kept({ 'location': 'https://other.example.org/', 'set-cookie': 'a=1' })).toEqual(['a api.example.com']);
+    // redirects libcurl followed
+    expect(await kept({
+      'before': `HTTP/1.1 302 Found\r\n${Location}\r\nSet-Cookie: b=1\r\n\r\nHTTP/1.1 301 Moved\r\nLocation: //last.example.net/\r\nSet-Cookie: c=1\r\n\r\n`,
+      'reached': 'https://last.example.net/',
+      'set-cookie': 'a=1',
+    })).toEqual(['a last.example.net', 'b api.example.com', 'c other.example.org']);
+  });
+
   it('says in the timeline which cookies it saved, and which it could not', async () => {
     const workspace = await models.workspace.create();
     const settings = await models.settings.getOrCreate();
@@ -985,6 +1013,12 @@ describe('_parseHeaders', () => {
     const parsed = _parseHeaders(Buffer.from('HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTrailer: X-Sum\r\n\r\nX-Sum: abc\r\n\r\n'));
     expect(parsed.map(({ code }) => code)).toEqual([100, 200]);
     expect(parsed[1].headers).toEqual([{ name: 'Trailer', value: 'X-Sum' }, { name: 'X-Sum', value: 'abc' }]);
+  });
+
+  it('ends no line at a CR alone', () => {
+    const parsed = _parseHeaders(Buffer.from('HTTP/1.1 200 OK\r\nX-Note: a\r\rHTTP/1.1 302 Found\rLocation: /b\r\rc\r\nX-Next: d\r\n\r\n'));
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].headers).toEqual([{ name: 'X-Note', value: 'a\r\rHTTP/1.1 302 Found\rLocation: /b\r\rc' }, { name: 'X-Next', value: 'd' }]);
   });
 
   it('reads a header with no value, or no space before it', () => {

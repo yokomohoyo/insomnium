@@ -19,7 +19,7 @@ Picking a method fills the **Body** with a template of its request message, in J
 
 **Select Proto File** keeps the collection's `.proto` files:
 
-- **Add Proto File** adds one file, and **Add Directory** a folder of them, with their imports resolved. Google's well-known types (`google/protobuf/*`) are built in.
+- **Add Proto File** adds one file, and **Add Directory** a folder of them, with their imports resolved. Google's well-known types (`google/protobuf/*`) are built in. A file's imports have to be inside the folder you add: an import that leads out of it is refused.
 - **Import from URL** fetches them from GitHub (a file or a folder, `github.com/…/blob/…` or `…/tree/…`, or a raw URL), from any `https://` URL ending in `.proto`, or from the Buf Schema Registry (`buf.build/owner/repo`, with `:ref` for a branch, tag or commit).
 - For private repositories, add a **Buf Schema Registry token** and a **GitHub personal access token** under **Preferences → Proto Tokens**. They're kept encrypted when a system keychain is available. **Workspace token overrides**, in **Select Proto File**, sets other tokens for this collection.
 

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import fs from 'fs';
 
 import { globalBeforeEach } from '../../../../__jest__/before-each';
 import * as renderUtils from '../../../../common/render';
@@ -202,5 +203,22 @@ describe('gcpIdToken', () => {
 
     setGcpAudienceApproval(() => true);
     await expect(mint('1234.apps.googleusercontent.com', 'https://iap.example.com/')).resolves.toBe('token-for-1234.apps.googleusercontent.com');
+  });
+});
+
+describe('file', () => {
+  const tag = localTemplateTags.find(({ templateTag }) => templateTag.name === 'file')!.templateTag;
+  const share = '\\\\nas\\share\\token.txt';
+
+  it('reads a file on a network share to send a request, not to show it', () => {
+    const read = jest.spyOn(fs, 'readFileSync').mockReturnValue('token');
+    try {
+      expect(() => tag.run({ renderPurpose: 'general' } as any, share)).toThrow('is on a network share');
+      expect(read).not.toHaveBeenCalled();
+      expect(tag.run({ renderPurpose: 'general' } as any, 'C:\\token.txt')).toBe('token');
+      expect(tag.run({ renderPurpose: 'send' } as any, share)).toBe('token');
+    } finally {
+      read.mockRestore();
+    }
   });
 });

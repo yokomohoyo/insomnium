@@ -130,8 +130,8 @@ const getFields = (authentication: any) => {
   />;
   const authorizationUrl = <AuthInputRow label='Authorization URL' property='authorizationUrl' key='authorizationUrl' getAutocompleteConstants={getAuthorizationUrls} />;
   const accessTokenUrl = <AuthInputRow label='Access Token URL' property='accessTokenUrl' key='accessTokenUrl' getAutocompleteConstants={getAccessTokenUrls} />;
-  const redirectUri = <AuthInputRow label='Redirect URL' property='redirectUrl' key='redirectUrl' help='This can be whatever you want or need it to be. Insomnium will automatically detect a redirect in the client browser window and extract the code from the redirected URL.' />;
-  const state = <AuthInputRow label='State' property='state' key='state' />;
+  const redirectUri = <AuthInputRow label='Redirect URL' property='redirectUrl' key='redirectUrl' help='Where the provider sends you back to after the sign-in, as it is registered with the provider. Insomnium reads the answer from that address: if the provider goes to another one, the sign-in window stays open.' />;
+  const state = <AuthInputRow label='State' property='state' key='state' help='Sent with the sign-in, and the provider has to send the same back. Leave it empty for a new random one each time.' />;
   const scope = <AuthInputRow label='Scope' property='scope' key='scope' />;
   const username = <AuthInputRow label='Username' property='username' key='username' />;
   const password = <AuthInputRow label='Password' property='password' key='password' mask />;
@@ -623,7 +623,7 @@ const OAuth2Tokens: FC = () => {
   return (
     <div className='notice subtle text-left'>
       {error && (
-        <p className="selectable notice warning margin-bottom">
+        <p className="selectable notice warning margin-bottom whitespace-pre-wrap" style={{ overflowWrap: 'anywhere' }} role="alert">
           {error}
         </p>
       )}
