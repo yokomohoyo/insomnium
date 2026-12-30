@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { globalBeforeEach } from '../../__jest__/before-each';
 import * as models from '../../models';
 import { data as fixtures } from '../__fixtures__/nestedfolders';
-import { _callFromWindow, _fixDBShape, database as db } from '../database';
+import { _callFromWindow, _fixDBShape, _pruneRemovedBySync, database as db } from '../database';
 
 function loadFixture() {
   const promises: Promise<models.BaseModel>[] = [];
@@ -756,5 +756,93 @@ describe('the windows\' database (db.fn)', () => {
   it('does what forwards to it, and refuses the rest of the database, init above all', async () => {
     await expect(_callFromWindow('init', [models.types(), {}, true])).rejects.toThrow("The database has no init for the app's windows");
     await expect(_callFromWindow('count', [models.request.type])).resolves.toBe(0);
+  });
+});
+
+describe('security findings', () => {
+  beforeEach(globalBeforeEach);
+
+  const setUp = async () => {
+    const project = await models.project.create({ name: 'Mine' });
+    const workspace = await models.workspace.create({ name: 'Shop', parentId: project._id });
+    const other = await models.workspace.create({ name: 'Other', parentId: project._id });
+    const folder = await models.requestGroup.create({ parentId: workspace._id });
+    const request = await models.request.create({ parentId: folder._id });
+    for (const { _id } of [workspace, other]) {
+      await models.securityFinding.keep(_id, { ...models.securityFinding.init(), requestId: request._id, title: _id });
+    }
+    return { project, workspace, other, folder, request };
+  };
+  const titles = async () => (await db.all<models.BaseModel & { title: string }>(models.securityFinding.type)).map(({ title }) => title).sort();
+
+  it('outlive their request and its folder', async () => {
+    const { workspace, other, folder, request } = await setUp();
+    await db.remove(request);
+    await db.remove(folder);
+    expect(await titles()).toEqual([workspace._id, other._id].sort());
+  });
+
+  it('go with their collection, and with its project', async () => {
+    const { project, workspace, other } = await setUp();
+    await db.remove(workspace);
+    expect(await titles()).toEqual([other._id]);
+    await db.remove(project);
+    expect(await titles()).toEqual([]);
+  });
+
+  it('go with collections that are removed together', async () => {
+    const { project } = await setUp();
+    await db.removeWhere(models.workspace.type, { parentId: project._id });
+    expect(await titles()).toEqual([]);
+  });
+
+  it("aren't among a collection's documents, nor copied with it", async () => {
+    const { workspace } = await setUp();
+    expect((await db.withDescendants(workspace)).map(({ type }) => type)).not.toContain(models.securityFinding.type);
+    const copy = await db.duplicate(workspace, { name: 'Copy' });
+    expect(await models.securityFinding.findByWorkspaceId(copy._id)).toEqual([]);
+    expect(await titles()).toHaveLength(2);
+  });
+
+  it('stay when a sync takes the collection away, until it has been gone for long', async () => {
+    const { workspace, other } = await setUp();
+    await db.remove(workspace, true);
+    await _pruneRemovedBySync();
+    expect(await titles()).toEqual([workspace._id, other._id].sort());
+    await _pruneRemovedBySync(Date.now() + 31 * 24 * 60 * 60 * 1000);
+    expect(await titles()).toEqual([other._id]);
+  });
+
+  it('are there again when the collection comes back', async () => {
+    const { workspace } = await setUp();
+    await db.remove(workspace, true);
+    await db.insert(workspace, true);
+    await _pruneRemovedBySync(Date.now() + 31 * 24 * 60 * 60 * 1000);
+    expect(await models.securityFinding.findByWorkspaceId(workspace._id)).toHaveLength(1);
+  });
+});
+
+describe('a type of document from a newer version', () => {
+  beforeEach(globalBeforeEach);
+  const insertNewer = (parentId: string) => db.insert({ _id: `new_${parentId}`, type: 'FromTheFuture', parentId, name: 'x', created: 1, modified: 1, isPrivate: false } as models.BaseModel, false, false);
+
+  it("is passed over where it's found, and goes with what it's under", async () => {
+    const workspace = await models.workspace.create({ name: 'Shop' });
+    const request = await models.request.create({ parentId: workspace._id });
+    await insertNewer(workspace._id);
+    await insertNewer(request._id);
+    expect(await db.count('FromTheFuture')).toBe(2);
+    expect((await db.withDescendants(workspace)).map(({ type }) => type)).toContain(models.request.type);
+    expect(await db.find('FromTheFuture', {})).toEqual([]);
+    expect(await db.findMostRecentlyModified('FromTheFuture')).toEqual([]);
+    await db.remove(workspace);
+    expect(await db.count('FromTheFuture')).toBe(0);
+  });
+
+  it('stays when a sync takes away what it is under', async () => {
+    const workspace = await models.workspace.create({ name: 'Shop' });
+    await insertNewer(workspace._id);
+    await db.remove(workspace, true);
+    expect(await db.count('FromTheFuture')).toBe(1);
   });
 });

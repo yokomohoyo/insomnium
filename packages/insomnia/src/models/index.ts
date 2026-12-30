@@ -22,6 +22,7 @@ import * as _requestMeta from './request-meta';
 import * as _requestVersion from './request-version';
 import * as _response from './response';
 import * as _responseExample from './response-example';
+import * as _securityFinding from './security-finding';
 import * as _settings from './settings';
 import * as _stats from './stats';
 import * as _unitTest from './unit-test';
@@ -63,6 +64,7 @@ export const requestGroupMeta = _requestGroupMeta;
 export const requestMeta = _requestMeta;
 export const requestVersion = _requestVersion;
 export const response = _response;
+export const securityFinding = _securityFinding;
 export const settings = _settings;
 export const project = _project;
 export const stats = _stats;
@@ -91,6 +93,7 @@ export function all() {
     project,
     workspace,
     workspaceMeta,
+    securityFinding,
     environment,
     environmentSecret,
     gitRepository,

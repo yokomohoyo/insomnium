@@ -167,11 +167,12 @@ export class NeDBClient {
 
     const { root, type, id } = parseGitPath(filePath);
 
-    if (root === null || id === null || type === null) {
+    // (nor one that's only this computer's, though a repository has a file of its name)
+    if (root === null || id === null || !isGitSyncedType(type)) {
       throw this._errMissing(filePath);
     }
 
-    const doc = await db.get(type, id);
+    const doc = await db.get(type as string, id);
 
     if (!doc || doc.isPrivate) {
       throw this._errMissing(filePath);

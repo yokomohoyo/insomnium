@@ -47,6 +47,8 @@ export type RenderedRequest = Request & {
   // own tokens its auth uses; no other environment is named here
   testEnvironmentId?: string;
   suppressUserAgent: boolean;
+  // on a connection of its own (main/network/libcurl-promise.ts): the security tests' sends
+  freshConnection?: boolean;
 };
 
 export type RenderedGrpcRequest = GrpcRequest & { testEnvironmentId?: string };
@@ -352,6 +354,8 @@ export interface SendScope {
   signal?: AbortSignal;
   // in place of the stored jar: read from, and given the cookies answers set
   cookieJar?: CookieJar;
+  // each on a connection of its own, but for a request that says otherwise itself
+  freshConnection?: boolean;
 }
 
 interface BaseRenderContextOptions {

@@ -129,4 +129,15 @@ describe('snapshots', () => {
     expect(error).toHaveBeenCalledTimes(2);
     error.mockRestore();
   });
+
+  it('has the security findings that were kept, also once they are deleted', async () => {
+    const workspace = await models.workspace.create({ name: 'Shop' });
+    await models.securityFinding.keep(workspace._id, { ...models.securityFinding.init(), title: 'Kept' });
+    const name = await takeSnapshot('manual');
+    await models.securityFinding.removeByWorkspaceId(workspace._id);
+    const db = new DatabaseSync(path.join(snapshotsPath(), name));
+    const found = db.prepare("SELECT json FROM docs WHERE type = 'SecurityFinding'").all() as { json: string }[];
+    db.close();
+    expect(found.map(({ json }) => JSON.parse(json).title)).toEqual(['Kept']);
+  });
 });

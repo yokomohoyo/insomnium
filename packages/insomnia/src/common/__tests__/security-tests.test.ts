@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from '@jest/globals';
 
-import {
+import { judgeToken,
   PROBE_ORIGIN,
   type ProbeExchange,
   type ProbeVariant,
@@ -38,6 +38,10 @@ const run = async (
       variants.push(variant);
       const sent = new Map(Object.entries(variant.withoutCredentials ? {} : variant.asOther ? otherSends : variant.asLower ? lowerSends : sends));
       Object.entries(variant.headers || {}).forEach(([name, value]) => sent.set(name.toLowerCase(), value));
+      const { token } = variant;
+      if (token) {
+        [...sent].filter(([, value]) => value.includes(token.from)).forEach(([name, value]) => token.to === null ? sent.delete(name) : sent.set(name, value.replace(token.from, token.to)));
+      }
       return { ...api(variant, sent), sent };
     },
     ...rest,
@@ -55,6 +59,29 @@ const careful = (variant: ProbeVariant, sent: Map<string, string>) => {
     ? answer(200, ORDERS, [['RateLimit-Remaining', '99']])
     : answer(sent.has('authorization') ? 403 : 401, '{"error":"no"}');
 };
+
+// what a variant's token was, for one that changes it
+const changedTokens = (variants: ProbeVariant[]) => variants.flatMap(({ token }) => token?.to && token.to !== token.from ? [token.to] : []);
+
+describe('judgeToken()', () => {
+  // [with another token, without any] against 200 '{"items":[1,2,3]}'
+  const FULL = '{"items":[1,2,3]}';
+  const SOME = '{"public":true}';
+  const at = (statusCode: number, body = ''): ProbeExchange => ({ url: 'https://api.example.com/orders', sent: new Map(), statusCode, headers: [], body });
+  it.each<[string, ProbeExchange, ProbeExchange, string]>([
+    ['taken, and needed', at(200, FULL), at(401), 'accepted'],
+    ['refused, and needed', at(401), at(401), 'refused'],
+    ['taken, where it changes what is shown', at(200, FULL), at(200, SOME), 'accepted'],
+    ['treated as none, where it changes what is shown', at(200, SOME), at(200, SOME), 'unclear'],
+    ['refused, where it is answered with none', at(401), at(200, SOME), 'unclear'],
+    ['taken, but answered the same with none', at(200, FULL), at(200, FULL), 'unclear'],
+    ['refused, but answered the same with none', at(401), at(200, FULL), 'unclear'],
+    ['taken, but nobody knows of none: it failed', at(200, FULL), at(500), 'unclear'],
+    ['refused, but nobody knows of none: it failed', at(401), at(429), 'unclear'],
+  ])('%s', (_name, answer, without, is) => {
+    expect(judgeToken(answer, at(200, FULL), without).is).toBe(is);
+  });
+});
 
 describe('sameAnswer()', () => {
   const exchange = (statusCode: number, body: string): ProbeExchange => ({ statusCode, body, headers: [], sent: new Map() });
@@ -74,6 +101,9 @@ describe('sameAnswer()', () => {
   it('tells two empty answers apart by their status', () => {
     expect(sameAnswer(exchange(204, ''), exchange(204, ''))).toBe(true);
     expect(sameAnswer(exchange(204, ''), exchange(200, ''))).toBe(false);
+    // (or by the length a HEAD's gives)
+    const head = (length: string): ProbeExchange => ({ ...exchange(200, ''), headers: [{ name: 'Content-Length', value: length }] });
+    expect([sameAnswer(head('120'), head('120')), sameAnswer(head('120'), head('18'))]).toEqual([true, false]);
   });
 });
 
@@ -95,13 +125,24 @@ describe('runSecurityTests()', () => {
       'rate-limit': 'passed',
     });
     expect(checks.find(({ id }) => id === 'no-credentials')?.note).toBe('It answered 401.');
-    expect(checks.find(({ id }) => id === 'answers-plain-http')?.note).toBe('It answered 301. It sends the caller on to somewhere else.');
-    // (the request, then one for each test that sent)
-    expect(requests).toBe(8);
+    expect(checks.find(({ id }) => id === 'answers-plain-http')?.note).toBe('It answered 301. It sends the caller on to https.');
+    // (the request, then what each test sent: the tokens' are seven, with the
+    // request without its token before them and as it is after)
+    expect(requests).toBe(13);
   });
 
   it('never sends more than it says it may', async () => {
-    const { requests } = await run(() => answer(200, ORDERS), { hasOther: true, hasLower: true, url: 'https://api.example.com/orders?a=1&b=2&c=3&d=4' });
+    // (the most: an app's key goes beside the login, it takes a wrong signature, and the last spelling of no algorithm)
+    const sentHeaders = [{ name: 'Authorization', value: `Bearer ${TOKEN}` }, { name: 'X-Api-Key', value: 'k3y' }];
+    const worst = (_variant: ProbeVariant, sent: Map<string, string>) => {
+      const [head = '', , signature] = sent.get('authorization')?.split(' ')[1]?.split('.') || [];
+      if (!sent.has('authorization')) {
+        return answer(401);
+      }
+      return signature || Buffer.from(head, 'base64url').toString().includes('nOnE') || !head.startsWith('eyJ') ? answer(200, ORDERS) : answer(401);
+    };
+    let quotes = 0;
+    const { requests } = await run((variant, sent) => variant.url?.includes('%27') && ++quotes === 3 ? answer(500) : { ...worst(variant, sent), sentHeaders }, { hasOther: true, hasLower: true, url: 'https://api.example.com/orders?a=1&b=2&c=3&d=4' });
 
     expect(requests).toBe(securityTestMaxRequests());
   });
@@ -161,7 +202,7 @@ describe('runSecurityTests()', () => {
       const { findings, variants } = await run(trusting);
 
       expect(findings.map(({ id, severity }) => [id, severity])).toEqual([['token-signature', 'high'], ['token-unsigned', 'high']]);
-      const sentTokens = variants.flatMap(({ headers }) => headers?.Authorization ? [headers.Authorization.replace('Bearer ', '')] : []);
+      const sentTokens = changedTokens(variants);
       expect(sentTokens).toHaveLength(2);
       // the same token but for its signature
       expect(sentTokens[0].split('.').slice(0, 2)).toEqual(TOKEN.split('.').slice(0, 2));
@@ -206,10 +247,17 @@ describe('runSecurityTests()', () => {
     });
 
     it('passes when it is refused', async () => {
-      for (const status of [401, 403, 404]) {
+      for (const status of [401, 403]) {
         const { outcomes, findings } = await run(forAdmins(() => answer(status, '{"error":"no"}')), { hasLower: true });
         expect(outcomes['lower-privilege']).toBe('passed');
         expect(findings).toEqual([]);
+      }
+    });
+
+    it('is only passed, not shown, as that user may not have been signed in', async () => {
+      const { checks } = await run(forAdmins(() => answer(403)), { hasLower: true, hasOther: true });
+      for (const id of ['lower-privilege', 'other-user']) {
+        expect(checks.find(check => check.id === id)).toEqual({ id, title: expect.any(String), outcome: 'passed', note: expect.stringContaining('if that user was signed in') });
       }
     });
 
@@ -259,8 +307,10 @@ describe('runSecurityTests()', () => {
     });
 
     it('passes when the other user is refused, and leaves their own answer to be looked at', async () => {
-      const own = (variant: ProbeVariant, sent: Map<string, string>) => sent.get('authorization') === 'Bearer ana' ? shared() : sent.get('authorization') === 'Bearer other' ? answer(variant.asOther ? 404 : 200) : answer(401);
-      expect((await run(own, { hasOther: true, sends: { authorization: 'Bearer ana' } })).outcomes['other-user']).toBe('passed');
+      const own = (status: number) => (variant: ProbeVariant, sent: Map<string, string>) => sent.get('authorization') === 'Bearer ana' ? shared() : sent.get('authorization') === 'Bearer other' ? answer(variant.asOther ? status : 200) : answer(401);
+      expect((await run(own(403), { hasOther: true, sends: { authorization: 'Bearer ana' } })).outcomes['other-user']).toBe('passed');
+      // (many say that of what isn't the caller's, and of what isn't there)
+      expect((await run(own(404), { hasOther: true, sends: { authorization: 'Bearer ana' } })).outcomes['other-user']).toBe('unclear');
       const different = (_variant: ProbeVariant, sent: Map<string, string>) => sent.get('authorization') === 'Bearer ana' ? shared() : sent.has('authorization') ? answer(200, '{"orders":[]}') : answer(401);
       expect((await run(different, { hasOther: true, sends: { authorization: 'Bearer ana' } })).outcomes['other-user']).toBe('unclear');
     });
@@ -328,14 +378,14 @@ describe('runSecurityTests()', () => {
       const { findings, requests } = await run((variant, sent) => sent.get('authorization') === `Bearer ${TOKEN}` && !variant.url ? answer(200, ORDERS) : answer(401));
 
       expect(findings).toEqual([expect.objectContaining({ id: 'rate-limit', severity: 'low', owasp: 'API4:2023 Unrestricted Resource Consumption' })]);
-      expect(requests).toBe(6 + RATE_LIMIT_REQUESTS);
+      expect(requests).toBe(11 + RATE_LIMIT_REQUESTS);
     });
 
     it('sends as many as asked for, and says how fast they went', async () => {
       const unlimited = (variant: ProbeVariant, sent: Map<string, string>) => sent.get('authorization') === `Bearer ${TOKEN}` && !variant.url ? answer(200, ORDERS) : answer(401);
       const { findings, requests, checks } = await run(unlimited, { rateLimitRequests: 250 });
 
-      expect(requests).toBe(6 + 250);
+      expect(requests).toBe(11 + 250);
       expect(checks.find(({ id }) => id === 'rate-limit')).toMatchObject({ title: '250 times in a row', note: expect.stringMatching(/^It answered all 250, with no 429 and no rate limit headers \(250 requests in [\d.]+ s\)\.$/) });
       expect(findings[0]).toMatchObject({ id: 'rate-limit', evidence: '250 requests in a row', detail: expect.stringContaining("A limit above 250 requests, or one counted over a longer time, wouldn't show here") });
     });
@@ -368,8 +418,8 @@ describe('runSecurityTests()', () => {
       expect(rateLimitBurst(12.9)).toBe(12);
       expect(rateLimitBurst(undefined)).toBe(100);
       expect(rateLimitBurst(NaN)).toBe(100);
-      expect(securityTestMaxRequests()).toBe(111);
-      expect(securityTestMaxRequests(0)).toBe(11);
+      expect(securityTestMaxRequests()).toBe(119);
+      expect(securityTestMaxRequests(0)).toBe(19);
     });
 
     it('stops at the first 429', async () => {
@@ -384,6 +434,59 @@ describe('runSecurityTests()', () => {
       expect(outcomes['rate-limit']).toBe('passed');
       expect(checks.find(({ id }) => id === 'rate-limit')?.note).toBe('It answered 429 to request 4.');
     });
+  });
+
+  // an answer that's no refusal, to each test's own request: never a pass that
+  // was shown, and none at all where the server gave way
+  describe.each([0, 429, 500, 502, 503, 302, 400, 404])('answered with %s', status => {
+    const only = (is: (variant: ProbeVariant) => boolean) => (variant: ProbeVariant, sent: Map<string, string>) => is(variant) ? answer(status) : careful(variant, sent);
+    const cases: [string, (variant: ProbeVariant) => boolean][] = [
+      ['no-credentials', variant => Boolean(variant.withoutCredentials && variant.url?.startsWith('https:'))],
+      ['token-signature', variant => Boolean(variant.token?.to && !variant.token.to.endsWith('.') && variant.token.to !== TOKEN)],
+      ['token-unsigned', variant => Boolean(variant.token?.to?.endsWith('.'))],
+      ['other-user', variant => Boolean(variant.asOther)],
+      ['lower-privilege', variant => Boolean(variant.asLower)],
+    ];
+    it.each(cases)('%s is unclear', async (id, is) => {
+      const { checks, findings } = await run(only(is), { hasOther: true, hasLower: true });
+      expect(checks.find(check => check.id === id)).toMatchObject({ outcome: 'unclear', note: expect.stringMatching(status ? `It answered ${status}` : 'Nothing came back') });
+      expect(checks.find(check => check.id === id)?.shown).toBeUndefined();
+      expect(findings).toEqual([]);
+    });
+
+    it('cors and the quote show nothing', async () => {
+      const { checks } = await run(only(variant => Boolean(variant.headers?.Origin) || Boolean(variant.url?.includes('%27'))), { url: 'https://api.example.com/orders?page=1' });
+      const by = Object.fromEntries(checks.map(check => [check.id, check]));
+      expect(by['cors-any-origin'].shown).toBeUndefined();
+      expect(by['cors-any-origin'].outcome).toBe(status === 0 || status === 429 || status >= 500 ? 'unclear' : 'passed');
+      expect(by['quote-in-parameter'].shown).toBe(status === 400 ? true : undefined);
+      expect(by['quote-in-parameter'].outcome).toBe(status >= 500 ? 'found' : status === 0 || status === 429 ? 'unclear' : 'passed');
+    });
+  });
+
+  it.each<[string, Omit<ProbeExchange, 'sent'>, string, true | undefined]>([
+    ['https on the same host', answer(308, '', [['Location', 'https://api.example.com/orders']]), 'passed', true],
+    ['https on another host', answer(301, '', [['Location', 'https://www.example.com/orders']]), 'passed', undefined],
+    ['http again', answer(302, '', [['Location', '/login']]), 'unclear', undefined],
+    ['nothing listening', { ...answer(0), error: "Couldn't connect to server" }, 'passed', undefined],
+    ['no answer in time', { ...answer(0), error: 'Timeout was reached' }, 'unclear', undefined],
+    ['a refusal, so it does listen', answer(401), 'unclear', undefined],
+    ['an outage', answer(503), 'unclear', undefined],
+  ])('over plain http, %s', async (_name, plain, outcome, shown) => {
+    const { checks } = await run((variant, sent) => variant.url?.startsWith('http:') ? plain : careful(variant, sent));
+    const check = checks.find(({ id }) => id === 'answers-plain-http');
+    expect([check?.outcome, check?.shown]).toEqual([outcome, shown]);
+  });
+
+  it('shows a rate limit by a 429, and only passes one that its headers tell of', async () => {
+    const headers = await run(careful);
+    expect(headers.checks.find(({ id }) => id === 'rate-limit')).toEqual(expect.not.objectContaining({ shown: true }));
+    let plain = 0;
+    const limited = await run((variant, sent) => sent.has('authorization') && !Object.keys(variant).length && ++plain > 3 ? answer(429) : { ...careful(variant, sent), headers: [] }, { only: 'rate-limit' });
+    expect(limited.checks[1]).toMatchObject({ outcome: 'passed', shown: true });
+    // (an outage says when to come back too)
+    const down = await run((variant, sent) => !Object.keys(variant).length && ++plain > 9 ? answer(503, '', [['Retry-After', '60']]) : { ...careful(variant, sent), headers: [] }, { only: 'rate-limit' });
+    expect(down.checks[1].outcome).toBe('unclear');
   });
 
   it('goes on past a test that could not be sent, and stops when asked to', async () => {
