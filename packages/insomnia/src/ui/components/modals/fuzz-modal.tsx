@@ -1,6 +1,7 @@
-import React, { type FC, Fragment, memo, useEffect, useMemo, useRef, useState } from 'react';
+import React, { type FC, Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { OverlayContainer } from 'react-aria';
 
+import { keptFinding } from '../../../common/findings';
 import { customPayloads, FUZZ_LISTS, type FuzzMode, fuzzPlanSize, type FuzzPoint } from '../../../common/fuzz';
 import { t } from '../../../common/i18n';
 import { isSafeToRepeat } from '../../../common/security-tests';
@@ -11,6 +12,7 @@ import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
 import { ModalFooter } from '../base/modal-footer';
 import { ModalHeader } from '../base/modal-header';
+import { useKeeping } from '../keep-finding';
 import { TestHostsField, useTestHosts } from '../test-hosts-field';
 
 interface Props {
@@ -28,7 +30,10 @@ const shown = (payload: string) => payload.length > 80 ? `${payload.slice(0, 77)
 // attempts arriving in a burst are shown together, this often
 const SHOW_ATTEMPTS_EVERY = 100;
 
-const AttemptRow: FC<{ attempt: FuzzAttemptResult }> = memo(({ attempt }) => {
+// two attempts are of one finding when the same kind of payload went in the same place
+const partOf = ({ pointId, payload }: FuzzAttemptResult) => `${pointId} ${FUZZ_LISTS.find(({ payloads }) => payloads.some(({ value }) => value === payload))?.id || 'custom'}`;
+
+const AttemptRow: FC<{ attempt: FuzzAttemptResult; isKept: boolean; onKeep: (attempt: FuzzAttemptResult) => void }> = memo(({ attempt, isKept, onKeep }) => {
   const [open, setOpen] = useState(false);
   return (
     <Fragment>
@@ -46,11 +51,26 @@ const AttemptRow: FC<{ attempt: FuzzAttemptResult }> = memo(({ attempt }) => {
         <td className={attempt.notable ? 'warning' : 'faint'}>
           {attempt.error ? <span className="danger">{attempt.error}</span> : attempt.flags.map(({ label }) => label).join('; ')}
         </td>
+        <td>
+          <button
+            type="button"
+            className="btn btn--micro btn--outlined"
+            title={t('Keep it as a finding: what was sent and which status came back')}
+            aria-label={isKept ? t('Keep attempt {index} again', { index: attempt.index }) : t('Keep attempt {index}', { index: attempt.index })}
+            onClick={event => {
+              // (a click on the row opens it)
+              event.stopPropagation();
+              onKeep(attempt);
+            }}
+          >
+            {isKept ? t('Keep Again') : t('Keep')}
+          </button>
+        </td>
       </tr>
       {open ? (
         <tr>
           <td />
-          <td colSpan={6}>
+          <td colSpan={7}>
             <pre className="selectable txt-sm whitespace-pre-wrap break-words m-0" aria-label={t('The start of the answer to attempt {index}', { index: attempt.index })}>
               {attempt.snippet || t('(no body)')}
             </pre>
@@ -69,6 +89,9 @@ AttemptRow.displayName = 'AttemptRow';
 export const FuzzModal: FC<ModalProps & Props> = ({ request, workspaceId, environmentId, onHide, list = listFuzzPoints, run = runFuzz }) => {
   const modalRef = useRef<ModalHandle>(null);
   const [points, setPoints] = useState<FuzzPoint[]>();
+  // as it's sent, for a finding's place
+  const [url, setUrl] = useState('');
+  const { kept: findings, ask, modal } = useKeeping(workspaceId);
   const [chosenPoints, setChosenPoints] = useState<Set<string>>(new Set());
   const [chosenLists, setChosenLists] = useState<Set<string>>(new Set(['sql', 'types', 'fields']));
   const [custom, setCustom] = useState('');
@@ -97,8 +120,9 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, workspaceId, enviro
   useEffect(() => {
     modalRef.current?.show();
     list(request._id, environmentId)
-      .then(({ points: found }) => {
+      .then(({ points: found, url: rendered }) => {
         setPoints(found);
+        setUrl(rendered);
         setChosenPoints(new Set(found.filter(point => point.suggested).map(({ id }) => id)));
       })
       .catch(err => setError(err instanceof Error ? err.message : String(err)));
@@ -158,6 +182,28 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, workspaceId, enviro
     }
     setRunning(false);
   };
+
+  const { _id: requestId, name: requestName, method } = request;
+  const keep = useCallback((attempt: FuzzAttemptResult) => {
+    const { position, payload, statusCode, error: failure, flags } = attempt;
+    const labels = flags.map(({ label }) => label).join('; ');
+    ask({
+      request: { _id: requestId, name: requestName, method },
+      finding: {
+        id: '',
+        severity: 'medium',
+        title: `Fuzzing ${position}: ${labels || failure || `answered ${statusCode}`}`,
+        detail: 'A payload in place of a value got an answer worth a look. That is a place to look, not a proven fault.',
+        owasp: '',
+        evidence: `${position}, with ${payload.slice(0, 200)}`,
+      },
+      source: 'fuzz',
+      part: partOf(attempt),
+      environmentId,
+      evidence: () => ({ url, said: labels, exchange: { method, url, statusCode, headers: [], body: '', ...(failure ? { error: failure } : {}) } }),
+      knownSecrets: null,
+    });
+  }, [ask, requestId, requestName, method, environmentId, url]);
 
   const save = async (kind: 'csv' | 'json') => {
     if (!summary) {
@@ -273,10 +319,11 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, workspaceId, enviro
                     <th>{t('Bytes')}</th>
                     <th>ms</th>
                     <th>{t('What it showed')}</th>
+                    <th><span className="sr-only">{t('Keep')}</span></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {visible.map(attempt => <AttemptRow key={attempt.index} attempt={attempt} />)}
+                  {visible.map(attempt => <AttemptRow key={attempt.index} attempt={attempt} isKept={Boolean(keptFinding(findings, request._id, 'fuzz', '', partOf(attempt)))} onKeep={keep} />)}
                 </tbody>
               </table>
               {summary ? (
@@ -312,6 +359,7 @@ export const FuzzModal: FC<ModalProps & Props> = ({ request, workspaceId, enviro
             )}
         </ModalFooter>
       </Modal>
+      {modal}
     </OverlayContainer>
   );
 };

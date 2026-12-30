@@ -266,6 +266,27 @@ describe('a run', () => {
     expect(onHide).not.toHaveBeenCalled();
   });
 
+  it('keeps who was let in where they should not be, without the answer, and stays where it was', async () => {
+    const { at, start, findByTestId, getByRole, getAllByRole, queryByTestId, onHide } = await open();
+    await start();
+    await findByTestId('access-matrix-summary');
+    fireEvent.click(at(0, 2));
+    fireEvent.keyDown(at(0, 2), { key: 'Enter' });
+    await findByTestId('access-answers');
+    // the other user's cell is as expected: nothing to keep of it
+    expect(getAllByRole('button', { name: 'Keep as Finding…' })).toHaveLength(1);
+    fireEvent.click(getByRole('button', { name: 'Keep as Finding…' }));
+    await findByTestId('keep-finding-preview');
+    fireEvent.click(getByRole('button', { name: 'Keep' }));
+    await waitFor(() => expect(queryByTestId('keep-finding-preview')).toBeNull());
+    expect(await models.securityFinding.findByWorkspaceId(workspaceId)).toEqual([expect.objectContaining({
+      requestId: 'req_open', source: 'matrix', ruleId: '', severity: 'high', title: 'open is allowed for someone signed out, and should be refused', userEnvironmentId: '',
+      exchange: expect.objectContaining({ statusCode: 200, headers: [], body: '' }),
+    })]);
+    await waitFor(() => expect(getByRole('button', { name: 'Keep Again' })).toBeTruthy());
+    expect(onHide).not.toHaveBeenCalled();
+  });
+
   it('locks what is expected and the other tab while it runs, and stops when the window closes', async () => {
     let signal: AbortSignal | undefined;
     const { at, start, getByRole, unmount } = await open(options => new Promise(() => {

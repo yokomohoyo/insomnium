@@ -6,13 +6,16 @@ import { getAppVersion } from '../../../common/constants';
 import { t } from '../../../common/i18n';
 import type { AuditSeverity } from '../../../common/response-audit';
 import { ignoredRules } from '../../../common/security-rules';
-import { isSafeToRepeat, RATE_LIMIT_MOST, RATE_LIMIT_REQUESTS, rateLimitBurst, type SecurityCheckOutcome } from '../../../common/security-tests';
+import { isSafeToRepeat, RATE_LIMIT_MOST, RATE_LIMIT_REQUESTS, rateLimitBurst } from '../../../common/security-tests';
 import { isEventStreamRequest } from '../../../models/request';
 import { matrixRequestIds, matrixRows, matrixUsers, type runAccessMatrix } from '../../../network/access-matrix-run';
+import { collectionSecrets } from '../../../network/finding-secrets';
+import { requestAsSent } from '../../../network/request-as-written';
 import { listRunnableRequests, type RunnableRequest } from '../../../network/runner';
 import { securityJsonReport, securityMarkdownReport, securitySarifReport } from '../../../network/security-report';
 import { securityHtmlReport } from '../../../network/security-report-html';
 import { runSecurityChecks, type SecurityRunItem, securityRunMaxRequests, type SecurityRunSummary } from '../../../network/security-run';
+import { runRequestSecurityTests } from '../../../network/security-tests';
 import { requestPath } from '../../routes/paths';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
 import { saveReport } from '../../save-report';
@@ -21,8 +24,10 @@ import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
 import { ModalFooter } from '../base/modal-footer';
 import { ModalHeader } from '../base/modal-header';
+import { keepActions, type KeepContext, type Keeping, useKeeping } from '../keep-finding';
 import { TestHostsField, useTestHosts } from '../test-hosts-field';
 import { SecurityFindingList } from '../viewers/response-security-viewer';
+import { SecurityCheckList } from '../viewers/security-check-list';
 
 // what a finished run saves as: a page to read, the run as it is, or results
 // for a tool that takes code scanning's
@@ -36,14 +41,6 @@ const REPORTS = {
 const SEVERITIES: AuditSeverity[] = ['high', 'medium', 'low', 'info'];
 const SEVERITY_CLASSES: Record<AuditSeverity, string> = { high: 'danger', medium: 'warning', low: 'info', info: 'faint' };
 const severityLabel = (severity: AuditSeverity) => ({ high: t('high'), medium: t('medium'), low: t('low'), info: t('info') })[severity];
-const OUTCOME_ICONS: Record<SecurityCheckOutcome, string> = {
-  found: 'fa-circle-exclamation warning',
-  passed: 'fa-circle-check success',
-  skipped: 'fa-circle-minus faint',
-  unclear: 'fa-circle-question info',
-};
-const outcomeLabel = (outcome: SecurityCheckOutcome) => ({ found: t('Found'), passed: t('Passed'), skipped: t('Not run'), unclear: t('Unclear') })[outcome];
-
 interface Props {
   // a folder's id, or the collection's
   parentId: string;
@@ -61,7 +58,8 @@ type Tab = 'checks' | 'access';
 const TABS: Tab[] = ['checks', 'access'];
 const tabLabel = (tab: Tab) => tab === 'checks' ? t('Checks') : t('Access');
 
-const ItemRow: FC<{ item: SecurityRunItem; onOpen: (requestId: string) => void }> = ({ item, onOpen }) => {
+// sentWith: the environments of this run, which the ones chosen now may not be
+const ItemRow: FC<{ item: SecurityRunItem; onOpen: (requestId: string) => void; keeping: Keeping; asSentOf: (requestId: string) => string; sentWith?: Pick<KeepContext, 'environmentId' | 'otherEnvironmentId' | 'lowerEnvironmentId' | 'ranAt'> }> = ({ item, onOpen, keeping, asSentOf, sentWith }) => {
   const worst = SEVERITIES.find(severity => item.findings.some(finding => finding.severity === severity));
   return (
     <li className="py-2 border-b border-solid border-[--hl-sm]" data-testid={`security-run-item-${item.requestId}`}>
@@ -91,20 +89,19 @@ const ItemRow: FC<{ item: SecurityRunItem; onOpen: (requestId: string) => void }
         </summary>
         <div className="pad-left">
           {item.note ? <p className="txt-sm faint">{item.note}</p> : null}
-          {item.findings.length ? <SecurityFindingList findings={item.findings} label={t('Findings for {name}', { name: item.name })} /> : null}
+          {item.findings.length ? <SecurityFindingList
+            findings={item.findings}
+            label={t('Findings for {name}', { name: item.name })}
+            {...(sentWith ? keepActions(keeping, {
+                request: { _id: item.requestId, name: item.name, method: item.method },
+                ...sentWith,
+                // (a run of many requests has no exchanges, nor the credentials that went)
+                evidenceOf: ({ id }) => ({ url: item.url, asSent: asSentOf(item.requestId), said: item.checks.find(check => check.id === id)?.note }),
+                knownSecrets: null,
+              }) : {})}
+          /> : null}
           {item.checks.length ? (
-            <ul aria-label={t('Tests run on {name}', { name: item.name })} className="list-none m-0 p-0">
-              {item.checks.map(check => (
-                <li key={check.id} className="flex items-start gap-2 py-1 txt-sm">
-                  <i className={`fa ${OUTCOME_ICONS[check.outcome]}`} aria-hidden />
-                  <div className="selectable">
-                    <strong>{check.title}</strong>
-                    <span className="faint margin-left-sm">{outcomeLabel(check.outcome)}</span>
-                    <div className="faint">{check.note}</div>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <SecurityCheckList checks={item.checks} label={t('Tests run on {name}', { name: item.name })} />
           ) : null}
         </div>
       </details>
@@ -126,6 +123,8 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
   const [lowerEnvironmentId, setLowerEnvironmentId] = useState('');
   const [rateLimitRequests, setRateLimitRequests] = useState(RATE_LIMIT_REQUESTS);
   const [items, setItems] = useState<SecurityRunItem[]>([]);
+  const [sentWith, setSentWith] = useState<Pick<KeepContext, 'environmentId' | 'otherEnvironmentId' | 'lowerEnvironmentId' | 'ranAt'>>();
+  const keeping = useKeeping(workspaceId);
   const [summary, setSummary] = useState<SecurityRunSummary>();
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
@@ -135,6 +134,9 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
   const [isAccessRunning, setIsAccessRunning] = useState(false);
   const tabList = useRef<HTMLDivElement>(null);
   const controller = useRef<AbortController>();
+  // what went for each, as a digest: the exchanges aren't kept
+  const sentDigests = useRef(new Map<string, string>());
+  const asSentOf = useCallback((requestId: string) => sentDigests.current.get(requestId) || '', []);
   // a stable dependency for the effect, though the array is new each render
   const folderKey = JSON.stringify(folders);
 
@@ -170,6 +172,8 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
   const start = async () => {
     controller.current = new AbortController();
     setItems([]);
+    sentDigests.current = new Map();
+    setSentWith({ environmentId: activeEnvironment._id, otherEnvironmentId, lowerEnvironmentId, ranAt: Date.now() });
     setSummary(undefined);
     setError('');
     setRunning(true);
@@ -189,6 +193,15 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
         checkUrl,
         pause,
         signal: controller.current.signal,
+        test: async (requestId, options) => {
+          const tested = await runRequestSecurityTests(requestId, options);
+          try {
+            sentDigests.current.set(requestId, await requestAsSent(requestId, tested.baseline, [...tested.knownSecrets, ...await collectionSecrets(workspaceId, requestId)]));
+          } catch (err) {
+            console.warn("Failed to note what was sent: a retest can't tell that a finding of it is fixed", err);
+          }
+          return tested;
+        },
         onItem: item => setItems(done => [...done, item]),
       }));
     } catch (err) {
@@ -342,7 +355,7 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
                   : t('Checking: {done} of {total}', { done: items.length, total: requests?.length || 0 })}
               </p>
               <ul aria-label={t('Security check results')} className="list-none m-0 p-0">
-                {items.map(item => <ItemRow key={item.requestId} item={item} onOpen={openRequest} />)}
+                {items.map(item => <ItemRow key={item.requestId} item={item} onOpen={openRequest} keeping={keeping} asSentOf={asSentOf} sentWith={sentWith} />)}
               </ul>
               {summary?.restrictedUntried ? (
                 <p className="notice warning txt-sm margin-top-sm" data-testid="security-run-restricted">
@@ -390,6 +403,7 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
         </ModalFooter>
         </div>
       </Modal>
+      {keeping.modal}
     </OverlayContainer>
   );
 };

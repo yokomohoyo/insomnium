@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 
 import { globalBeforeEach } from '../../../../__jest__/before-each';
@@ -13,7 +13,7 @@ jest.mock('react-aria', () => ({
   OverlayContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 const hostsOf = jest.fn<(...args: unknown[]) => Promise<{ hosts: string[]; unknown: [] }>>();
-jest.mock('../../../../network/test-send', () => ({ hostsOf: (...args: unknown[]) => hostsOf(...args) }));
+jest.mock('../../../../network/test-send', () => ({ ...(jest.requireActual('../../../../network/test-send') as object), hostsOf: (...args: unknown[]) => hostsOf(...args) }));
 
 let workspaceId: string;
 beforeEach(async () => {
@@ -46,7 +46,7 @@ let nextId = 0;
 // (a request of its own for each test: a request's last run is remembered)
 const panel = (props: Partial<React.ComponentProps<typeof SecurityTestsPanel>> = {}) => {
   const run = jest.fn<RunTests>().mockResolvedValue(RESULT);
-  const request = { _id: `req_${++nextId}`, method: 'GET' };
+  const request = { _id: `req_${++nextId}`, name: 'Orders', method: 'GET' };
   const view = render(<SecurityTestsPanel request={request} environments={ENVIRONMENTS} run={run} workspaceId={workspaceId} environmentId="env_ana" {...props} />);
   return { ...view, run, request };
 };
@@ -57,7 +57,7 @@ describe('<SecurityTestsPanel />', () => {
 
     fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
 
-    expect(getByText(/sends the request again up to 111 times/)).toBeTruthy();
+    expect(getByText(/sends the request again up to 119 times/)).toBeTruthy();
     expect(await screen.findByLabelText('shop.example.com', { exact: false })).toBeTruthy();
     expect(hostsOf).toHaveBeenCalledWith([request._id], ['env_ana']);
     fireEvent.click(getByRole('button', { name: 'Cancel' }));
@@ -93,6 +93,41 @@ describe('<SecurityTestsPanel />', () => {
     expect(getByTestId('security-check-no-credentials').textContent).toContain('Found');
     expect(getByTestId('security-check-other-user').textContent).toContain('Not run');
     expect(container.textContent).toContain('9 requests were sent.');
+  });
+
+  it('keeps a finding as the user it was found with, masked, and only while its answers are in memory', async () => {
+    const exchange = { method: 'GET', url: 'https://shop.example.com/orders', sent: new Map([['x-key', 'canary-session-1']]), statusCode: 200, headers: [], body: '{"id":1}' };
+    const run = jest.fn<RunTests>().mockResolvedValue({ ...RESULT, evidence: new Map([['no-credentials', exchange]]), baseline: exchange, knownSecrets: ['canary-session-1'] } as SecurityTestResult);
+    const { rerender, request } = panel({ run });
+    await models.request.create({ _id: request._id, parentId: workspaceId, url: exchange.url });
+    await runTests();
+    await screen.findByLabelText('Security tests run');
+    const keep = async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Keep It answers the same/ }));
+      const dialog = await screen.findByRole('dialog', { name: /^Keep Finding/ });
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Keep' })).toHaveProperty('disabled', false));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Keep' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Keep Finding/ })).toBeNull());
+      return (await models.securityFinding.findByWorkspaceId(workspaceId))[0];
+    };
+    // (another environment is active by now)
+    rerender(<SecurityTestsPanel request={request} environments={ENVIRONMENTS} run={run} workspaceId={workspaceId} environmentId="env_other" />);
+    const kept = await keep();
+    expect(kept).toMatchObject({ source: 'test', ruleId: 'no-credentials', environmentId: 'env_ana', said: RESULT.checks[1].note, exchange: { statusCode: 200, sent: [expect.objectContaining({ name: 'x-key' })] } });
+    // (what a retest compares the request with)
+    expect(kept.asWritten).not.toBe('');
+    expect(kept.asSent).not.toBe('');
+    expect(JSON.stringify(kept)).not.toContain('canary');
+    await models.securityFinding.remove(kept);
+
+    // the answers of the last ten runs are in memory
+    for (let each = 0; each < 10; each++) {
+      rerender(<SecurityTestsPanel request={{ ...request, _id: `req_later_${each}` }} environments={ENVIRONMENTS} run={run} workspaceId={workspaceId} environmentId="env_ana" />);
+      await runTests();
+      await screen.findByLabelText('Security tests run');
+    }
+    rerender(<SecurityTestsPanel request={request} environments={ENVIRONMENTS} run={run} workspaceId={workspaceId} environmentId="env_ana" />);
+    expect(await keep()).toMatchObject({ exchange: null, baseline: null });
   });
 
   it('drops what was found once the request is edited', async () => {
@@ -200,10 +235,18 @@ describe('<SecurityTestsPanel />', () => {
     expect(await findByText('The tests could not run: The pre-request script failed: boom')).toBeTruthy();
   });
 
-  it("doesn't offer to test a request that changes things", () => {
-    const { queryByRole, container } = panel({ request: { _id: 'req_post', method: 'POST' } });
+  it.each(['Check Token', 'Check Sign-Out'])('opens %s, and closes it with Escape', async name => {
+    const { getByRole, findByRole, queryByRole } = panel();
+    fireEvent.click(getByRole('button', { name }));
+    const dialog = await findByRole('dialog', { name });
+    fireEvent.keyDown(dialog, { key: 'Escape', code: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(queryByRole('dialog', { name })).toBeNull());
+  });
 
-    expect(queryByRole('button', { name: 'Run Security Tests' })).toBeNull();
+  it("doesn't offer to test a request that changes things", () => {
+    const { queryByRole, container } = panel({ request: { _id: 'req_post', name: 'Create', method: 'POST' } });
+
+    expect(['Run Security Tests', 'Check Token', 'Check Sign-Out'].filter(name => queryByRole('button', { name }))).toEqual([]);
     expect(container.textContent).toContain('Only a GET or HEAD request is tested: a POST would change things once more for every test.');
   });
 });

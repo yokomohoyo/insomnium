@@ -23,6 +23,7 @@ import { showAlert, showError, showModal, showPrompt } from '../modals';
 import { AskModal } from '../modals/ask-modal';
 import { CaptureModal } from '../modals/capture-modal';
 import { ExportRequestsModal } from '../modals/export-requests-modal';
+import { FindingsModal } from '../modals/findings-modal';
 import { configGenerators } from '../modals/generate-config-modal';
 import { ImportModal } from '../modals/import-modal';
 import { MockServerModal } from '../modals/mock-server-modal';
@@ -40,6 +41,7 @@ export const WorkspaceDropdown: FC = () => {
     activeWorkspace,
     activeWorkspaceMeta,
     activeProject,
+    activeEnvironment,
     clientCertificates,
     caCertificate,
     projects,
@@ -51,6 +53,7 @@ export const WorkspaceDropdown: FC = () => {
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isRunnerOpen, setIsRunnerOpen] = useState(false);
   const [isSecurityRunOpen, setIsSecurityRunOpen] = useState(false);
+  const [isFindingsOpen, setIsFindingsOpen] = useState(false);
   const [isMockServerOpen, setIsMockServerOpen] = useState(false);
   const [isCaptureOpen, setIsCaptureOpen] = useState(false);
   const workspaceName = activeWorkspace.name;
@@ -268,6 +271,14 @@ export const WorkspaceDropdown: FC = () => {
             />
           </DropdownItem>
 
+          <DropdownItem aria-label={t('Security Findings')}>
+            <ItemContent
+              icon="bookmark"
+              label={t('Security Findings')}
+              onClick={() => setIsFindingsOpen(true)}
+            />
+          </DropdownItem>
+
           <DropdownItem aria-label={t('Mock Server')}>
             <ItemContent
               icon="server"
@@ -397,6 +408,14 @@ export const WorkspaceDropdown: FC = () => {
           parentId={activeWorkspace._id}
           name={activeWorkspaceName}
           onHide={() => setIsSecurityRunOpen(false)}
+        />
+      )}
+      {isFindingsOpen && (
+        <FindingsModal
+          workspaceId={activeWorkspace._id}
+          name={activeWorkspaceName}
+          environmentId={activeEnvironment._id}
+          onHide={() => setIsFindingsOpen(false)}
         />
       )}
       {isDuplicateModalOpen && (
