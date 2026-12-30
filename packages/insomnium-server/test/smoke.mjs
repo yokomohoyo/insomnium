@@ -296,8 +296,8 @@ try {
   check(said.every((text, index) => index === 1 || text.includes('Customer')) && !said.some(text => /-password|sid=|s-admin|only for looking at/.test(text)), 'security --matrix writes no password, cookie or body in its reports');
   const holds = await matrix('matrix-holds.yaml');
   check(holds.status === 0, `security --matrix exits 0 when every expectation holds ${outputOf(holds)}`);
-  const wrongPassword = await matrix('matrix-holds.yaml', { INSOMNIUM_USER_CUSTOMER_VAR_password: 'wrong' });
-  check(wrongPassword.status === 1 && /Could not be tested: Cas \(Customer\)/.test(wrongPassword.stdout), `security --matrix fails when a user can't sign in ${outputOf(wrongPassword)}`);
+  const notSignedIn = await matrix('matrix-holds.yaml', { INSOMNIUM_USER_CUSTOMER_VAR_password: 'wrong' });
+  check(notSignedIn.status === 1 && /Could not be tested: Cas \(Customer\)/.test(notSignedIn.stdout), `security --matrix fails when a user can't sign in ${outputOf(notSignedIn)}`);
   const hostRefused = await matrix('matrix-holds.yaml', { INSOMNIUM_ALLOWED_HOSTS: 'api.example.com' });
   check(hostRefused.status === 1 && /INSOMNIUM_ALLOWED_HOSTS/.test(hostRefused.stdout), `security --matrix sends to no host that isn't allowed ${outputOf(hostRefused)}`);
   const noUsers = await matrix('collection.yaml');
