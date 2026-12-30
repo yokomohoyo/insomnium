@@ -64,7 +64,7 @@ describe('<TestHostsField />', () => {
     read.mockResolvedValue({ hosts: ['shop.example.com'], unknown: [] });
     render(<Run />);
 
-    const covered = await box(/^shop\.example\.com/);
+    const covered = await box(/^shop\.example\.com covered by an entry below$/);
     expect([covered.checked, covered.disabled, isReady()]).toEqual([true, true, true]);
     fireEvent.click(await box(/^old\.test/));
     fireEvent.click(screen.getByRole('button', { name: 'Run' }));

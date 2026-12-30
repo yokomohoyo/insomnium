@@ -144,7 +144,7 @@ describe('<FuzzModal />', () => {
   it('sends nothing until its host is ticked, then only to that host, and remembers it', async () => {
     await models.workspaceMeta.updateByParentId(workspaceId, { testHosts: [] });
     const { findByRole, findByLabelText, run } = open();
-    const host = await findByLabelText(/^shop\.example\.com/) as HTMLInputElement;
+    const host = await findByLabelText('shop.example.com', { exact: false }) as HTMLInputElement;
     const send = await findByRole('button', { name: 'Send 40 Requests' }) as HTMLButtonElement;
     expect([host.checked, send.disabled]).toEqual([false, true]);
 

@@ -62,9 +62,9 @@ describe('the reports of an access matrix', () => {
   });
 
   it('escapes what came from the collection or an answer', () => {
-    expect(reports.html).not.toMatch(/<script|<img|<co>|<i>|<b>/);
+    expect(reports.html).not.toMatch(/<script|<img|<co>|<i>|<b>/i);
     expect(reports.html).toContain('Ann &lt;script&gt;');
-    expect(reports.markdown).not.toMatch(/<(script|img|co|i|b)/);
+    expect(reports.markdown).not.toMatch(/<(script|img|co|i|b)/i);
     expect(reports.markdown).not.toMatch(/(^|[^\\])\[open\\?\]\(/);
     // each row of the table has its own line, and as many cells as the heading
     const table = reports.markdown.split('\n').filter(line => line.startsWith('|'));

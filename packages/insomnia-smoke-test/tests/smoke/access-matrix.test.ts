@@ -97,7 +97,7 @@ test('the access matrix finds the page left open to a normal user @ci', async ({
     await importIntoProject(app, page, collection(shop.host), 'Shop');
     const requestPane = page.getByTestId('request-pane');
     const responsePane = page.getByTestId('response-pane');
-    const hostBox = new RegExp(`^${shop.host.replace(/\./g, '\\.')}`);
+    const hostBox = new RegExp(`^${shop.host.replace(/[\\.:]/g, '\\$&')}`);
 
     // each user signs in, into cookies of its own
     for (const [name, role] of [['Ann', 'Admin'], ['Ben', 'Customer']]) {

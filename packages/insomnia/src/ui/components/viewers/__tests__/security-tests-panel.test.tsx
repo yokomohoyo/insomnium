@@ -58,7 +58,7 @@ describe('<SecurityTestsPanel />', () => {
     fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
 
     expect(getByText(/sends the request again up to 111 times/)).toBeTruthy();
-    expect(await screen.findByLabelText(/^shop\.example\.com/)).toBeTruthy();
+    expect(await screen.findByLabelText('shop.example.com', { exact: false })).toBeTruthy();
     expect(hostsOf).toHaveBeenCalledWith([request._id], ['env_ana']);
     fireEvent.click(getByRole('button', { name: 'Cancel' }));
     expect(run).not.toHaveBeenCalled();
@@ -69,7 +69,7 @@ describe('<SecurityTestsPanel />', () => {
     const { getByRole, getByLabelText, run } = panel();
     fireEvent.change(getByLabelText('As another user:'), { target: { value: 'env_ben' } });
     fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
-    const host = await screen.findByLabelText(/^shop\.example\.com/) as HTMLInputElement;
+    const host = await screen.findByLabelText('shop.example.com', { exact: false }) as HTMLInputElement;
     expect([host.checked, (getByRole('button', { name: 'Run the Tests' }) as HTMLButtonElement).disabled]).toEqual([false, true]);
     // (the other user's hosts are asked about too)
     expect(hostsOf).toHaveBeenLastCalledWith([expect.any(String)], ['env_ana', 'env_ben']);

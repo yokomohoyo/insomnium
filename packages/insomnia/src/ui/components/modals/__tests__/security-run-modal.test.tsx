@@ -201,7 +201,7 @@ describe('<SecurityRunModal />', () => {
     const meta = await models.workspaceMeta.getOrCreateByParentId('wrk_1');
     await models.workspaceMeta.update(meta, { testHosts: [] });
     const { findByRole, findByLabelText, getByLabelText, run } = open();
-    const host = await findByLabelText(/^shop\.example\.com/) as HTMLInputElement;
+    const host = await findByLabelText('shop.example.com', { exact: false }) as HTMLInputElement;
     const start = await findByRole('button', { name: 'Run the Checks (up to 222 requests)' }) as HTMLButtonElement;
     expect(host.checked).toBe(false);
     expect(start.disabled).toBe(true);

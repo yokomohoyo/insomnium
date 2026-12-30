@@ -4,7 +4,6 @@
 // from a collection or an API's answers, so none of it is markup.
 import type { CellState, MatrixCell } from '../common/access-matrix';
 import type { AccessMatrixSummary } from './access-matrix-run';
-import { cell as tableCell } from './security-report';
 import { STYLE, text } from './security-report-html';
 import { shownUrl } from './security-run';
 
@@ -60,7 +59,7 @@ export const matrixJsonReport = (parts: MatrixReportPart[], generated = new Date
 }, null, 2);
 
 // one line of Markdown, with nothing in it that Markdown or HTML would read
-const plain = (value: string) => tableCell(value).replace(/[[\]`*_]/g, '\\$&').replace(/</g, '&lt;');
+const plain = (value: string) => value.replace(/[\\|[\]`*_]/g, '\\$&').replace(/\s*\n\s*/g, ' ').replace(/</g, '&lt;');
 
 export const matrixMarkdownReport = (parts: MatrixReportPart[], generated = new Date()) => {
   const lines = [];

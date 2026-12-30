@@ -82,7 +82,10 @@ export interface TestExchange {
 
 const GONE = "The test user's environment was deleted, or is no longer marked as one";
 const remove = (path?: string) => path ? fs.promises.rm(path, { force: true }).catch(() => undefined) : undefined;
-const hash = (text: string) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+// (only held against each other, in memory: with a key of this run of the app
+// alone, one tells nothing of what it's of)
+const HASH_KEY = crypto.randomBytes(32);
+const hash = (text: string) => crypto.createHmac('sha256', HASH_KEY).update(text).digest('hex').slice(0, 16);
 const parse = (url: string, from?: string) => {
   try {
     return new URL(url, from);
