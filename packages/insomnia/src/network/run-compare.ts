@@ -23,7 +23,7 @@ export interface Baseline {
 export interface RequestComparison {
   requestId: string;
   name: string;
-  // missing when the baseline didn't run this request
+  // missing when the baseline didn't run this request, or has no time for it
   before?: { p50: number; p95: number };
   now: { p50: number; p95: number };
   // the p95's change, as a share of the baseline's (0.25 is 25% slower)
@@ -87,7 +87,8 @@ export function compareRuns(now: RequestRunStats[], baseline: Baseline, { maxSlo
   }
   const requests = now.map(row => {
     const before = befores.get(row);
-    if (!before) {
+    // (a p95 of 0: every send of it failed, then or now, so there's no time to compare)
+    if (!before?.p95 || !row.p95) {
       return { requestId: row.requestId, name: row.name, now: { p50: row.p50, p95: row.p95 }, slower: false, faster: false };
     }
     const delta = row.p95 - before.p95;

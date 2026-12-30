@@ -104,6 +104,20 @@ describe('runLoadTest()', () => {
     expect(summary.statusCodes).toMatchObject({ 404: expects404.count + unchecked.count, 500: disabled.count });
   });
 
+  it("sends each collection's requests with its own environment", async () => {
+    const collection = async (name: string) => {
+      const workspace = await models.workspace.create({ name });
+      const base = await models.environment.getOrCreateForParentId(workspace._id);
+      await models.environment.update(base, { data: { host: `http://${name}.localhost` } });
+      await models.request.create({ parentId: workspace._id, name, url: '{{ host }}/', assertions: [{ id: 'u1', source: 'body', operator: 'contains', value: `http://${name}.localhost` }] });
+      return listRunnableRequests(workspace._id);
+    };
+
+    const summary = await runLoadTest([...await collection('first'), ...await collection('second')], { virtualUsers: 1, durationMs: 1000, thinkTimeMs: 5 });
+
+    expect(summary.byRequest.map(({ name, failed }) => ({ name, failed }))).toEqual([{ name: 'first', failed: 0 }, { name: 'second', failed: 0 }]);
+  });
+
   it('stops when asked', async () => {
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 300);

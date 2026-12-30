@@ -129,6 +129,19 @@ const credentialsSent = (exchange: ProbeExchange) => [
   ...(exchange.sentInUrl ? [exchange.sentInUrl] : []),
 ].join('\n');
 
+// why another identity's answer says nothing: it went with no credential the
+// first one's didn't have
+const noneOfItsOwn = (answer: ProbeExchange, baseline: ProbeExchange, environment: string) => {
+  if (!answer.statusCode) {
+    return null;
+  }
+  const [sent, first] = [answer, baseline].map(exchange => credentialsSent(exchange).split('\n').filter(Boolean));
+  if (sent.some(credential => !first.includes(credential))) {
+    return null;
+  }
+  return sent.length ? `${environment} sends the same credentials as this one.` : `${environment} has no credentials of its own, and the first user's cookies aren't sent with it.`;
+};
+
 const parse = (url: string) => {
   try {
     return new URL(url);
@@ -292,8 +305,9 @@ export async function runSecurityTests({ method, url, credentialInQuery, hasOthe
       return skipped("No other environment was chosen to send it as. Choose one that holds another user's credentials.");
     }
     const answer = await sendOne({ asOther: true });
-    if (credentialsSent(answer) === credentialsSent(baseline)) {
-      return skipped('The other environment sends the same credentials as this one.');
+    const none = noneOfItsOwn(answer, baseline, 'The other environment');
+    if (none) {
+      return skipped(none);
     }
     if (sameAnswer(answer, baseline)) {
       return {
@@ -319,8 +333,9 @@ export async function runSecurityTests({ method, url, credentialInQuery, hasOthe
       return skipped('No environment with less privilege was chosen. Choose one for a request that only some users may make: an admin\'s, say.');
     }
     const answer = await sendOne({ asLower: true });
-    if (credentialsSent(answer) === credentialsSent(baseline)) {
-      return skipped('The environment with less privilege sends the same credentials as this one.');
+    const none = noneOfItsOwn(answer, baseline, 'The environment with less privilege');
+    if (none) {
+      return skipped(none);
     }
     if (!ok(answer.statusCode)) {
       return { outcome: 'passed', note: answered(answer) };

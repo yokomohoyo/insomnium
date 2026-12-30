@@ -95,7 +95,7 @@ Keep the token secret and serve it over TLS when it leaves a private network: fr
 
 ## Run a collection in CI
 
-`run` is the collection runner. It sends a collection's HTTP requests in order, as Send does in the app, and checks each request's assertions (the Assertions tab). It exits 1 when a request can't be sent or an assertion fails, and 2 when the run can't start. Responses are kept while it runs, so cookies and `{% response %}` tags chain from one request to the next.
+`run` is the collection runner. It sends a collection's HTTP requests in order, as Send does in the app, and checks each request's assertions (the Assertions tab). It exits 1 when a request can't be sent or an assertion fails, and 2 when the run can't start. Responses are kept while it runs, so cookies and `{% response %}` tags chain from one request to the next. They're written to a temporary folder that goes when the command ends, or to `INSOMNIA_DATA_PATH` if you set it, which is left as it is. The reports mask the credentials in a URL: a password, or a query parameter such as `api_key`.
 
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
@@ -130,7 +130,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
 | `--json <file>` | Write the results as JSON, with each send's phases and each request's numbers over the run. |
 | `--html <file>` | Write an HTML report: each request's percentiles, cold start, size and where its time goes, then the failures. One page, no scripts. |
 | `--csv <file>` | Write a row per request sent: status, time, phases (DNS, connect, TLS, wait, download), size and failures. |
-| `--baseline <file>` | Compare with an earlier run's `--json` report: print what got slower or faster, add the comparison to the JSON and HTML reports, and exit 1 when a request's p95 grew by more than `--max-slowdown` allows. Requests match by id, then by name. |
+| `--baseline <file>` | Compare with an earlier run's `--json` report: print what got slower or faster, add the comparison to the JSON and HTML reports, and exit 1 when a request's p95 grew by more than `--max-slowdown` allows. Sends that got no answer have no time to compare, unless they timed out. Requests match by id, then by name. |
 | `--max-slowdown <percent>` | How much a request's p95 may grow over the baseline's (default 20). Changes of 5 ms or less don't count, so fast requests don't fail on noise. |
 
 `INSOMNIUM_VAR_<name>`, `INSOMNIUM_VALIDATE_SSL`, `INSOMNIUM_ALLOWED_ENV` and the proxy variables work as they do for the server. `INSOMNIUM_ALLOWED_HOSTS` is optional here: a run sends to any host by default, but still refuses cloud metadata addresses unless they're listed. The `file` template tag is off here too.
@@ -201,7 +201,7 @@ Against the baseline: 1 new, 1 known, 1 no longer found
 Failed: a new finding is high or worse (--fail-on high)
 ```
 
-A finding is the baseline's when it's the same rule on the same request. A request is the same one when its method, its name and the folders it's in are, so the findings of a request that is renamed or moved count as new. To accept the run's findings as the new baseline, write the report again with `--json` and commit it: a run with `--baseline` and `--json` writes a report that is itself a baseline. The Markdown report marks each finding new or known, and SARIF results carry `baselineState`.
+A finding is the baseline's when it's the same rule on the same request, and no more severe than it was then: one that got worse counts as new. (A baseline written without severities takes a finding of any.) A request is the same one when its method, its name and the folders it's in are, so the findings of a request that is renamed or moved count as new. To accept the run's findings as the new baseline, write the report again with `--json` and commit it: a run with `--baseline` and `--json` writes a report that is itself a baseline. The Markdown report marks each finding new or known, and SARIF results carry `baselineState`.
 
 A baseline that can't be read stops the run (exit 2).
 

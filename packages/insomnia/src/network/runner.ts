@@ -1,3 +1,5 @@
+import fs from 'fs';
+
 import { RENDER_PURPOSE_SEND } from '../common/render';
 import { metaSortKeySort } from '../common/sorting';
 import * as models from '../models';
@@ -147,7 +149,8 @@ export const untilStopped = <T>(promise: Promise<T>, signal: AbortSignal | undef
   })
   : promise;
 
-export async function sendForRun(request: Request, { environmentId, iterationData, iteration }: { environmentId?: string; iterationData?: Record<string, unknown>; iteration?: number }) {
+// Once its signal aborts, nothing more is sent, nor stored: it throws Stopped
+export async function sendForRun(request: Request, { environmentId, iterationData, iteration, signal }: { environmentId?: string; iterationData?: Record<string, unknown>; iteration?: number; signal?: AbortSignal }) {
   const unsupported = notRunnable(request);
   if (unsupported) {
     throw new Error(unsupported);
@@ -157,7 +160,16 @@ export async function sendForRun(request: Request, { environmentId, iterationDat
   const scripted = await runPreRequestScript(request, { environmentId: envId, iterationData, iteration });
   const renderResult = await tryToInterpolateRequest(scripted.request, envId, RENDER_PURPOSE_SEND, undefined, { ...iterationData, ...scripted.variables });
   const renderedRequest = await tryToTransformRequestWithPlugins(renderResult);
-  const response = await sendCurlAndWriteTimeline(renderedRequest, clientCertificates, caCert, settings);
+  // cancelling can only reach a send that has begun
+  if (signal?.aborted) {
+    throw new Stopped();
+  }
+  const response = await sendCurlAndWriteTimeline(renderedRequest, clientCertificates, caCert, settings, signal);
+  if (signal?.aborted) {
+    const files = [response.timelinePath, 'bodyPath' in response ? response.bodyPath : undefined];
+    await Promise.all(files.map(file => file && fs.promises.rm(file, { force: true }).catch(() => undefined)));
+    throw new Stopped();
+  }
   const patch = await responseTransform(response, envId, renderedRequest, renderResult.context, { preRequestLogs: scripted.logs, iterationData, iteration });
   const stored = await models.response.create(patch, settings.maxHistoryResponses);
   await models.requestMeta.updateOrCreateByParentId(request._id, { activeResponseId: stored._id });
@@ -183,7 +195,7 @@ export async function runRequests(requests: RunnableRequest[], options: RunOptio
       const base = { iteration, requestId: request._id, name: request.name, folders, method: request.method };
       let result: RunResult;
       try {
-        const { stored, url } = await untilStopped(sendForRun(request, { environmentId, iterationData, iteration }), signal, () => cancelCurlAndWriteTimeline(request._id));
+        const { stored, url } = await untilStopped(sendForRun(request, { environmentId, iterationData, iteration, signal }), signal, () => cancelCurlAndWriteTimeline(request._id));
         const assertions = stored.assertionResults || [];
         result = {
           ...base,

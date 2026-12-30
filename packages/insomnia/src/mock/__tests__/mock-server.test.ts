@@ -109,6 +109,44 @@ describe('startMockServer()', () => {
     expect(elsewhere.headers.get('access-control-allow-origin')).toBeNull();
   });
 
+  const answerWith = async (path: string, example: Partial<ResponseExample>) => {
+    const [workspace] = await models.workspace.all();
+    const request = await models.request.create({ parentId: workspace._id, name: path, method: 'GET', url: `{{ base_url }}${path}` });
+    await models.responseExample.create({ parentId: request._id, name: 'Saved', statusCode: 200, body: 'saved', ...example });
+  };
+
+  it("says itself who may read an answer, not the example's own CORS headers", async () => {
+    await answerWith('/open', { headers: [
+      { name: 'access-control-allow-origin', value: '*' },
+      { name: 'Access-Control-Allow-Credentials', value: 'true' },
+      { name: 'vary', value: 'Accept-Encoding' },
+      { name: 'X-Kept', value: 'yes' },
+    ] });
+    await answerWith('/capitals', { headers: [{ name: 'Access-Control-Allow-Origin', value: '*' }] });
+    for (const path of ['/open', '/capitals']) {
+      const elsewhere = await fetch(`${server.url}${path}`, { headers: { Origin: 'https://elsewhere.example.com' } });
+      expect([elsewhere.status, elsewhere.headers.get('access-control-allow-origin')]).toEqual([200, null]);
+      const local = await fetch(`${server.url}${path}`, { headers: { Origin: 'http://localhost:3000' } });
+      expect(local.headers.get('access-control-allow-origin')).toBe('http://localhost:3000');
+    }
+    const { headers } = await fetch(`${server.url}/open`);
+    expect([headers.get('access-control-allow-credentials'), headers.get('vary'), headers.get('x-kept')]).toEqual([null, 'Origin, Accept-Encoding', 'yes']);
+  });
+
+  it("answers though an example's status text, status or header can't be sent", async () => {
+    const answer = (path: string) => fetch(`${server.url}${path}`, { signal: AbortSignal.timeout(5000) });
+    await answerWith('/text', { statusCode: 201, statusMessage: '\u6210\u529f' });
+    const text = await answer('/text');
+    expect([text.status, text.statusText, await text.text()]).toEqual([201, 'Created', 'saved']);
+    // with a text that can't be sent as well
+    await answerWith('/header', { statusMessage: '\u6210\u529f', headers: [{ name: 'X-Title', value: '\u6210\u529f' }] });
+    expect((await answer('/header')).status).toBe(500);
+    await answerWith('/status', { statusCode: 100, statusMessage: 'Continue' });
+    expect((await answer('/status')).status).toBe(500);
+    // and goes on
+    expect((await answer('/pets/7')).status).toBe(200);
+  });
+
   it('refuses a request for another host, as a DNS-rebinding page would send', async () => {
     const status = await new Promise(resolve => {
       http.get(`${server.url}/pets/7`, { headers: { Host: 'evil.example.com' } }, response => {

@@ -20,13 +20,13 @@ jest.mock('../../common/security-tests', () => ({
 
 // what the mocked libcurl was given for a variant: it answers with its options
 const sentFor = async (requestId: string, variant: ProbeVariant, options: Parameters<typeof runRequestSecurityTests>[1] = {}) => {
-  let wire: { URL: string; HTTPHEADER: string[] } | undefined;
+  let wire: { URL: string; HTTPHEADER: string[]; COOKIELIST?: string | string[] } | undefined;
   engine.mockImplementationOnce(async ({ send }) => {
     wire = JSON.parse((await send(variant)).body).options;
     return { checks: [], findings: [], requests: 1 };
   });
   await runRequestSecurityTests(requestId, options);
-  return { url: wire!.URL, headers: wire!.HTTPHEADER };
+  return { url: wire!.URL, headers: wire!.HTTPHEADER, cookies: [wire!.COOKIELIST ?? []].flat() };
 };
 
 describe('runRequestSecurityTests()', () => {
@@ -103,6 +103,27 @@ describe('runRequestSecurityTests()', () => {
     expect(url).toBe('http://localhost/users/ana/orders?page=2');
     expect(headers).toContain('Authorization: Bearer viewer-token');
     expect(engine).toHaveBeenLastCalledWith(expect.objectContaining({ hasLower: true, hasOther: false }));
+  });
+
+  it("doesn't send the first user's cookies with another's credentials", async () => {
+    const base = await models.environment.getOrCreateForParentId(workspaceId);
+    await models.environment.update(base, { data: { token: 'ana-token', user: 'ana', session: 'ana-session' } });
+    const ben = await models.environment.create({ parentId: base._id, name: 'Ben', data: { token: 'ben-token', session: 'ben-session' } });
+    const jar = await models.cookieJar.getOrCreateForParentId(workspaceId);
+    const cookie = { domain: 'localhost', path: '/', secure: false, httpOnly: false, hostOnly: true };
+    await models.cookieJar.update(jar, { cookies: [{ ...cookie, id: '1', key: 'sid', value: 'ana-sid' }, { ...cookie, id: '2', key: 'session', value: '{{ _.session }}' }] as any });
+    const request = await models.request.getById(requestId);
+    await models.request.update(request!, { headers: [{ name: 'Cookie', value: 'typed=ana' }] });
+
+    const options = { otherEnvironmentId: ben._id, lowerEnvironmentId: ben._id };
+    const first = await sentFor(requestId, {}, options);
+    expect(first.cookies.join('\n')).toMatch(/ana-sid[^]*ana-session/);
+    expect(first.headers).toContain('Cookie: typed=ana');
+    for (const variant of [{ asOther: true }, { asLower: true }]) {
+      const { headers, cookies } = await sentFor(requestId, variant, options);
+      expect(cookies.join('\n')).toContain('ben-session');
+      expect(`${headers.join('\n')}${cookies.join('\n')}`).not.toMatch(/ana/);
+    }
   });
 
   it("sends another identity's credentials where they're in the URL, and says what was sent there", async () => {

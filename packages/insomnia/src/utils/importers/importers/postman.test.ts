@@ -638,3 +638,35 @@ it('quotes the names of variables that are not plain ones', () => {
   expect(url).toBe("{{ _['base-url'] }}/{{id}}/{{ _['api.key'] }}");
   expect(headers[0].value).toBe("{{ _['my key'] }} {{it's}} {{$unknown}} {{ok_1}}");
 });
+
+describe('templates and variables', () => {
+  const importCollection = (fields: object) => convert(JSON.stringify({
+    info: { name: 'P', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' }, item: [], ...fields,
+  })) as any[];
+
+  it('has a tag as text, with its variables and dynamic ones live, and scripts as written', () => {
+    const tag = "{% file '/a' %}";
+    const literal = "{\u2063% file '/a' %}";
+    const [folder, request, example] = importCollection({
+      variable: [{ key: 'a', value: tag }, { key: 'b', value: '{' }, { key: 'c', value: "% file '/a' %}" }],
+      item: [{
+        name: 'r', event: [{ listen: 'prerequest', script: { exec: `const a = "${tag}";` } }, { listen: 'test', script: { exec: `const b = "${tag}";` } }],
+        request: { method: 'POST', url: '{{base}}/a', header: [{ key: 'X', value: `{{$randomCity}} ${tag}` }], body: { mode: 'raw', raw: tag } },
+        response: [{ name: 'e', body: tag, header: [{ key: 'X', value: tag }] }],
+      }],
+    });
+    expect(folder.variable).toEqual({ a: literal, b: '{\u2063', c: "\u2063% file '/a' %}" });
+    expect(request).toMatchObject({
+      url: '{{base}}/a', body: { text: literal }, headers: [{ name: 'X', value: `{% faker 'randomCity' %} ${literal}` }],
+      preRequestScript: `const a = "${tag}";`, afterResponseScript: `const b = "${tag}";`,
+    });
+    expect(example).toMatchObject({ body: literal, headers: [{ name: 'X', value: tag }] });
+    const environment = convertEnvironment(JSON.stringify({ name: 'E', _postman_variable_scope: 'environment', values: [{ key: 'a', value: `${tag}{{$randomCity}}`, enabled: true }] })) as any[];
+    expect(environment[0].data).toEqual({ a: `${literal}{% faker 'randomCity' %}` });
+  });
+
+  it("leaves out a collection's variables that are off", () => {
+    const [folder] = importCollection({ variable: [{ key: 'base', value: 'on' }, { key: 'base', value: 'off', disabled: true }, { key: 'z', value: 'z', disabled: true }] });
+    expect(folder.variable).toEqual({ base: 'on' });
+  });
+});

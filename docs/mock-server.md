@@ -10,7 +10,7 @@ A collection's mock server answers as its requests would, with their [examples](
 
 - A request matches a saved request by **method** and **path**. The saved URL's scheme, host, and any `{{ base_url }}` in front are ignored. `:id` path parameters and `{{ variables }}` match any one segment, and a path with more fixed segments wins: `/pets/mine` over `/pets/:id`.
 - The **example** it answers with is the first success (2xx), or the first one if none is. A request can ask for another with Postman's headers: `x-mock-response-name: Not found`, or `x-mock-response-code: 404`.
-- It answers with the example's status, headers and body. [Template tags](template-tags.md) in the body, `{{ variables }}` from the base environment and `{% faker %}` among them, are rendered on each answer, so imported Postman examples with `{{$randomEmail}}` vary.
+- It answers with the example's status, headers and body, but not its CORS headers (see below). [Template tags](template-tags.md) in the body, `{{ variables }}` from the base environment and `{% faker %}` among them, are rendered on each answer, so imported Postman examples with `{{$randomEmail}}` vary.
 - Pages on this computer (`localhost` or `127.0.0.1`, any port), such as a front end's dev server, may call it from the browser: it answers their CORS preflight requests and allows their origin. Other websites can't read its answers, since examples saved from real responses can hold real data. On `127.0.0.1` it also refuses requests that name another host, as a DNS-rebinding page would.
 - When nothing matches, it answers 404 with a JSON body saying why.
 

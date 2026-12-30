@@ -17,10 +17,15 @@ export interface BaselineEntry {
   // the rule
   id: string;
   evidence?: string;
+  // (a report without it: any severity is the baseline's)
+  severity?: AuditSeverity;
   title: string;
   // "Orders / List": the request as the earlier report named it
   request: string;
 }
+
+// least severe first
+const SEVERITIES: AuditSeverity[] = ['info', 'low', 'medium', 'high'];
 
 export interface BaselineComparison {
   // findings the baseline had too
@@ -54,7 +59,7 @@ export const readBaseline = (text: string): BaselineEntry[] => {
     const key = requestKey({ method, folders: path, name });
     return findings
       .filter(finding => finding && typeof finding.id === 'string')
-      .map(({ id, evidence, title }) => ({ key, id, ...(evidence ? { evidence } : {}), title: title || id, request }));
+      .map(({ id, evidence, severity, title }) => ({ key, id, ...(evidence ? { evidence } : {}), ...(SEVERITIES.includes(severity) ? { severity } : {}), title: title || id, request }));
   });
 };
 
@@ -64,8 +69,10 @@ export const readBaseline = (text: string): BaselineEntry[] => {
 // A finding is the baseline's when the rule and the request are the same, and
 // the evidence too where a baseline finding has the same; failing that, one of
 // the same rule on the same request whose evidence changed (a burst of another
-// size, a header's new value). Each baseline finding answers for one finding,
-// so a second cookie with the fault the first one had is new.
+// size, a header's new value). One that is more severe than the baseline's got
+// worse since it was accepted: it's new, and the baseline's isn't gone. Each
+// baseline finding answers for one finding, so a second cookie with the fault
+// the first one had is new.
 export const baselineMatcher = (baseline: BaselineEntry[]) => {
   const left = baseline.map(entry => ({ entry, used: false }));
   const fresh: Record<AuditSeverity, number> = { high: 0, medium: 0, low: 0, info: 0 };
@@ -74,9 +81,10 @@ export const baselineMatcher = (baseline: BaselineEntry[]) => {
   const looked = new Set<string>();
   let known = 0;
 
-  const take = (key: string, finding: AuditFinding) => {
-    const same = left.filter(({ entry, used }) => !used && entry.key === key && entry.id === finding.id);
-    const match = same.find(({ entry }) => (entry.evidence || '') === (finding.evidence || '')) || same[0];
+  const noWorse = (finding: AuditFinding, { severity }: BaselineEntry) => !severity || SEVERITIES.indexOf(finding.severity) <= SEVERITIES.indexOf(severity);
+
+  const take = (key: string, finding: AuditFinding, accepts: (entry: BaselineEntry) => boolean) => {
+    const match = left.find(({ entry, used }) => !used && entry.key === key && entry.id === finding.id && accepts(entry));
     if (match) {
       match.used = true;
     }
@@ -91,21 +99,17 @@ export const baselineMatcher = (baseline: BaselineEntry[]) => {
       }
       // exact matches first, so a finding whose evidence changed can't take
       // the baseline's entry for one that hasn't
-      const exact = item.findings.map(finding => {
-        const match = left.find(({ entry, used }) => !used && entry.key === key && entry.id === finding.id && (entry.evidence || '') === (finding.evidence || ''));
-        if (match) {
-          match.used = true;
-        }
-        return Boolean(match);
-      });
+      const exact = item.findings.map(finding => take(key, finding, entry => (entry.evidence || '') === (finding.evidence || '') && noWorse(finding, entry)));
       item.findings = item.findings.map((finding, index) => {
-        if (exact[index] || take(key, finding)) {
+        if (exact[index] || take(key, finding, entry => noWorse(finding, entry))) {
           known++;
           return { ...finding, known: true };
         }
         fresh[finding.severity]++;
         return finding;
       });
+      // what's left of the baseline's got worse, if a new finding has its rule
+      item.findings.filter(finding => !finding.known).forEach(finding => take(key, finding, () => true));
     },
     result: (): BaselineComparison => ({
       known,

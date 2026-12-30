@@ -1,71 +1,35 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
 
 import { globalBeforeEach } from '../../__jest__/before-each';
+import { database as db } from '../../common/database';
 import * as models from '../index';
 import { WorkspaceScopeKeys } from '../workspace';
 
 describe('migrate()', () => {
   beforeEach(globalBeforeEach);
 
-  it('migrates client certificates properly', async () => {
-    const workspace = await models.workspace.create({
-      name: 'My Workspace',
-      certificates: [
-        {
-          key: 'key',
-          passphrase: 'mypass',
-        },
-        {
-          disabled: true,
-          cert: 'cert',
-        },
-      ],
-    });
-    const migratedWorkspace = await models.workspace.migrate(workspace);
-    const certs = await models.clientCertificate.findByParentId(workspace._id);
+  it('takes the client certificates out of a workspace an old version stored', async () => {
+    const workspace = await models.workspace.create({ name: 'My Workspace' });
+    const certificates = [{ key: 'key', passphrase: 'mypass' }, { disabled: true, cert: 'cert' }];
+    // (as it is in the database, before anything reads it)
+    await db.insert({ ...workspace, _id: 'wrk_old', certificates }, false, false);
 
-    // Delete modified and created so we can assert them
-    for (const cert of certs) {
-      expect(typeof cert.modified).toBe('number');
-      expect(typeof cert.created).toBe('number');
-      // @ts-expect-error delete in order to test
-      delete cert.modified;
-      // @ts-expect-error delete in order to test
-      delete cert.created;
-    }
+    expect(await models.workspace.getById('wrk_old')).not.toHaveProperty('certificates');
+    const kept = { parentId: 'wrk_old', host: '', disabled: false, isPrivate: false, pfx: null };
+    const certs = await models.clientCertificate.findByParentId('wrk_old');
+    expect(certs).toHaveLength(2);
+    expect(certs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ ...kept, cert: null, key: 'key', passphrase: 'mypass' }),
+      expect.objectContaining({ ...kept, cert: 'cert', key: null, passphrase: null }),
+    ]));
+  });
 
-    expect(certs.length).toBe(2);
-    expect(certs.sort((c1, c2) => (c1._id > c2._id ? -1 : 1))).toEqual([
-      {
-        _id: 'crt_e3e96e5fdd6842298b66dee1f0940f3d',
-        cert: 'cert',
-        disabled: false,
-        isPrivate: false,
-        host: '',
-        key: null,
-        parentId: 'wrk_cc1dd2ca4275747aa88199e8efd42403',
-        passphrase: null,
-        pfx: null,
-        type: 'ClientCertificate',
-      },
-      {
-        _id: 'crt_dd2ccc1a2745477a881a9e8ef9d42403',
-        cert: null,
-        disabled: false,
-        isPrivate: false,
-        host: '',
-        key: 'key',
-        parentId: 'wrk_cc1dd2ca4275747aa88199e8efd42403',
-        passphrase: 'mypass',
-        pfx: null,
-        type: 'ClientCertificate',
-      },
-    ]);
-    expect(migratedWorkspace.certificates).toBeUndefined();
-    // Make sure we don't create new certs if we migrate again
-    await models.workspace.migrate(migratedWorkspace);
-    const certsAgain = await models.clientCertificate.findByParentId(workspace._id);
-    expect(certsAgain.length).toBe(2);
+  it("doesn't take client certificates from a document that comes from elsewhere", async () => {
+    const workspace = await models.workspace.create({ name: 'My Workspace', certificates: [{ host: '*', cert: 'cert' }] });
+    await db.upsert({ ...workspace, certificates: [{ host: '*', cert: 'cert' }] });
+
+    expect(await models.workspace.getById(workspace._id)).not.toHaveProperty('certificates');
+    expect(await models.clientCertificate.all()).toEqual([]);
   });
 
   it('translates the scope correctly', async () => {

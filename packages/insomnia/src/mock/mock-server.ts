@@ -26,6 +26,9 @@ const SKIPPED_HEADERS = new Set(['content-length', 'transfer-encoding', 'content
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\]|::1)$/i;
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
+// what a status text may hold: writeHead throws for anything else
+const VALID_STATUS_TEXT = /^[\t\x20-\x7e\x80-\xff]*$/;
+
 // CORS headers for a page on this computer, and none for anything else
 const corsHeaders = (origin: string | undefined): Record<string, string> => origin && LOCAL_ORIGIN.test(origin) ? {
   'Access-Control-Allow-Origin': origin,
@@ -123,17 +126,26 @@ export async function startMockServer({ workspaceIds, port = 0, host = '127.0.0.
         log({ status: 404, requestName: route?.request.name, note });
         return;
       }
+      // (a client takes a 1xx for a sign that the answer is still to come)
+      if (example.statusCode && example.statusCode < 200) {
+        throw new Error(`the example's status, ${example.statusCode}, isn't one an answer can have`);
+      }
       const headers: Record<string, string> = { ...CORS_HEADERS };
       for (const { name, value } of example.headers) {
-        if (name && !SKIPPED_HEADERS.has(name.toLowerCase())) {
+        const lowerName = name?.toLowerCase();
+        if (lowerName === 'vary') {
+          headers.Vary += `, ${value}`;
+        } else if (name && !SKIPPED_HEADERS.has(lowerName) && !lowerName.startsWith('access-control-')) {
+          // (who may read the answer is for corsHeaders to say, not the example)
           headers[name] = value;
         }
       }
       const body = method === 'HEAD' ? undefined : await renderedBody(route, example.body);
-      res.writeHead(example.statusCode || 200, example.statusMessage || undefined, headers).end(body);
+      res.writeHead(example.statusCode || 200, VALID_STATUS_TEXT.test(example.statusMessage) && example.statusMessage || undefined, headers).end(body);
       log({ status: example.statusCode || 200, requestName: route.request.name, exampleName: example.name });
     } catch (err) {
-      res.writeHead(500, { 'Content-Type': 'application/json', ...CORS_HEADERS }).end(JSON.stringify({ error: `Insomnium mock: ${(err as Error).message}` }));
+      // (its own text: one set before the error may be what caused it)
+      res.writeHead(500, 'Internal Server Error', { 'Content-Type': 'application/json', ...CORS_HEADERS }).end(JSON.stringify({ error: `Insomnium mock: ${(err as Error).message}` }));
       log({ status: 500, note: (err as Error).message });
     }
   });

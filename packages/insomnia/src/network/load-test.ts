@@ -55,7 +55,7 @@ async function loadSend(request: Request, data: RequestData, environmentId: stri
     if (signal?.aborted) {
       throw new Stopped();
     }
-    const response = await sendCurlAndWriteTimeline(rendered, data.clientCertificates, data.caCert, data.settings);
+    const response = await sendCurlAndWriteTimeline(rendered, data.clientCertificates, data.caCert, data.settings, signal);
     files.push(response.timelinePath, ('bodyPath' in response && response.bodyPath) || '');
     const checked = await transformedResponse(response, environmentId, rendered, renderResult.context, { preRequestLogs: scripted.logs, iteration });
     files.push(checked.bodyPath || '');
@@ -106,7 +106,8 @@ export async function runLoadTest(requests: RunnableRequest[], options: LoadOpti
       await models.cookieJar.getOrCreateForParentId(workspace._id);
     }
   }
-  const environmentId = options.environmentId ?? data.get(requests[0].request._id)!.environment._id;
+  // each collection's own: its values mustn't go to another's API
+  const environmentOf = (requestId: string) => options.environmentId ?? data.get(requestId)!.environment._id;
 
   const started = Date.now();
   const ends = started + durationMs;
@@ -153,7 +154,7 @@ export async function runLoadTest(requests: RunnableRequest[], options: LoadOpti
           try {
             // Stop doesn't wait for the answer (nor for a prompt's)
             record(await untilStopped(
-              loadSend(request, data.get(request._id)!, environmentId, iteration, prompts, signal),
+              loadSend(request, data.get(request._id)!, environmentOf(request._id), iteration, prompts, signal),
               signal,
               () => cancelCurlAndWriteTimeline(request._id),
             ));

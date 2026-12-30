@@ -54,6 +54,24 @@ describe('bruno', () => {
     expect((await request({})).authentication).toEqual({});
   });
 
+  it('has a tag as text, with its variables and those the import makes tags of live', async () => {
+    const { url, headers, body } = await request({
+      url: '{{base}}/{{part}}', vars: { req: [{ name: 'part', value: "{% file '/a' %}" }] },
+      headers: [{ name: 'X', value: '{{process.env.HOME}} {{$randomCity}}' }], body: { mode: 'json', json: "{% file '/b' %}" },
+    });
+    expect(url).toBe("{{base}}/{\u2063% file '/a' %}");
+    expect(headers[0].value).toBe("{% env 'HOME' %} {% faker 'randomCity' %}");
+    expect(body.text).toBe("{\u2063% file '/b' %}");
+  });
+
+  it("reads an assertion on a path, and at once one that isn't", async () => {
+    const assertionsOf = async (name: string) => (await request({ assertions: [{ name, value: 'eq 1' }] })).assertions;
+    expect(await assertionsOf('res.body[\'a.b\']["c\'d"][0].e')).toMatchObject([{ source: 'jsonpath', property: '$[\'a.b\']["c\'d"][0].e' }]);
+    const began = Date.now();
+    expect(await assertionsOf(`res.body${"['a']".repeat(28)}x`)).toBeUndefined();
+    expect(Date.now() - began).toBeLessThan(500);
+  });
+
   it('sends a file body, and GraphQL whose variables are JSON only once rendered with them as text', async () => {
     expect((await request({ body: { mode: 'file', file: [{ filePath: '/a.bin', contentType: 'image/png', selected: false }, { filePath: '/b.bin', selected: true }] } })).body)
       .toEqual({ mimeType: 'application/octet-stream', fileName: '/b.bin' });

@@ -1,3 +1,4 @@
+import { redactUrl } from '../main/mcp/tools/util';
 import { canonicalHost, isMetadataHost } from '../network/metadata-hosts';
 
 /**
@@ -12,10 +13,10 @@ export const makeHostPolicy = (allowedHosts: string[]) => (url: string) => {
   try {
     parsed = new URL(url);
   } catch {
-    throw new Error(`Refusing to send to '${url}': not a valid URL`);
+    throw new Error(`Refusing to send to '${redactUrl(url)}': not a valid URL`);
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`Refusing to send to '${url}': only http and https are allowed`);
+    throw new Error(`Refusing to send to '${redactUrl(url)}': only http and https are allowed`);
   }
   const host = canonicalHost(parsed.hostname);
   const listed = allowedHosts.some(pattern => pattern === host || (pattern.startsWith('*.') && host.endsWith(pattern.slice(1))));

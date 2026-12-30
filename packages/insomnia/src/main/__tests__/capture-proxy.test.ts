@@ -153,6 +153,26 @@ describe('CaptureProxy', () => {
     }
   });
 
+  it("answers when the server's status line can't be passed on as it is", async () => {
+    const answering = async (statusLine: string) => {
+      const odd = net.createServer(socket => {
+        socket.on('error', () => {});
+        socket.once('data', () => socket.end(`HTTP/1.1 ${statusLine}\r\nContent-Length: 2\r\n\r\nhi`));
+      });
+      await new Promise<void>(resolve => odd.listen(0, '127.0.0.1', resolve));
+      try {
+        return await viaProxy(proxyPort, `http://127.0.0.1:${(odd.address() as AddressInfo).port}/`);
+      } finally {
+        odd.close();
+      }
+    };
+
+    expect(await answering('200 \u0001bad')).toEqual({ status: 200, body: 'hi' });
+    expect(proxy.exchanges[0]).toMatchObject({ statusCode: 200, responseBody: 'hi' });
+    expect((await answering('099 Odd')).status).toBe(502);
+    expect(proxy.exchanges[1]).toMatchObject({ error: expect.stringContaining("can't be passed on"), elapsedMs: expect.any(Number) });
+  });
+
   it('lets go of the server when the client goes away', async () => {
     let arrived: () => void;
     let left: () => void;

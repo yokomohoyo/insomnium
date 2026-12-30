@@ -7,6 +7,7 @@ import type {
   ImportRequest,
   Parameter,
 } from '../entities';
+import { withTagsAsText } from '../utils';
 
 export const id = 'hoppscotch-2';
 export const name = 'Hoppscotch v2';
@@ -164,6 +165,19 @@ const importHoppscotchParams = (
   }));
 };
 
+// without the spaces and quotes around it
+const trimQuoted = (text: string) => {
+  let start = 0;
+  let end = text.length;
+  while (start < end && ' "'.includes(text[start])) {
+    start++;
+  }
+  while (end > start && ' "'.includes(text[end - 1])) {
+    end--;
+  }
+  return text.slice(start, end);
+};
+
 const importHoppscotchBody = (body: HoppscotchRequestBody): Body => {
   switch (body.contentType) {
     case 'multipart/form-data':
@@ -182,10 +196,11 @@ const importHoppscotchBody = (body: HoppscotchRequestBody): Body => {
           .split('\n')
           ?.map((line) => {
             // (one with a # in front is off)
-            const matches = /^[ "]*([^:#\s"][^:]*?)[ "]*:[ "]*(.*?)[ "]*\r?$/.exec(line);
-            return matches && {
-              name: replaceHoppscotchTokens(matches[1]),
-              value: replaceHoppscotchTokens(matches[2]),
+            const colon = line.indexOf(':');
+            const name = colon === -1 ? '' : trimQuoted(line.slice(0, colon));
+            return /^[^#\s]/.test(name) && {
+              name: replaceHoppscotchTokens(name),
+              value: replaceHoppscotchTokens(trimQuoted(line.slice(colon + 1).replace(/\r$/, ''))),
             };
           })
           .filter(Boolean) as Parameter[];
@@ -343,9 +358,9 @@ export const convert: Converter = (rawData) => {
     return null;
   }
 
-  return importHoppscotchFolderRecursive(
+  return withTagsAsText(importHoppscotchFolderRecursive(
     data,
     [] as ImportRequest[],
     {} as HoppscotchFolder
-  );
+  ));
 };

@@ -113,7 +113,7 @@ export async function runFuzz(requestId: string, { environmentId, pointIds, payl
     if (signal?.aborted) {
       throw new Error('Stopped');
     }
-    const response = await sendCurlAndWriteTimeline(rendered, clientCertificates, caCert, settings);
+    const response = await sendCurlAndWriteTimeline(rendered, clientCertificates, caCert, settings, signal);
     try {
       const failed = 'error' in response && response.error ? response.error : undefined;
       const answer = response as { statusCode?: number; bodyPath?: string; bodyCompression?: 'zip' | null; elapsedTime?: number; bytesRead?: number; bytesContent?: number };

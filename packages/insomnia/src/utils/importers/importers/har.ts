@@ -52,7 +52,11 @@ const importPostData = (postData?: PostData): Body => {
 
   const { params, mimeType = '', text = '' } = postData;
 
-  if (params && params.length) {
+  if (/^application\/x-www-form-urlencoded/i.test(mimeType) && text) {
+    // a form is sent from its params. The text is what was sent: Chrome writes
+    // the params beside it still encoded
+    return { mimeType: 'application/x-www-form-urlencoded', params: formParams(text) };
+  } else if (params && params.length) {
     return {
       // without its charset, or a boundary, which is made anew on send
       mimeType: mimeType.split(';')[0].trim() || 'application/x-www-form-urlencoded',
@@ -61,9 +65,6 @@ const importPostData = (postData?: PostData): Body => {
         ...(fileName ? { type: 'file', fileName } : { value }),
       })),
     };
-  } else if (/^application\/x-www-form-urlencoded/i.test(mimeType) && text) {
-    // a form is sent from its params
-    return { mimeType: 'application/x-www-form-urlencoded', params: formParams(text) };
   } else {
     return {
       mimeType,

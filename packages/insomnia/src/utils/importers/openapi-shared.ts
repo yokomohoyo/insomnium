@@ -1,24 +1,68 @@
 // What the OpenAPI 3 and Swagger 2.0 importers share: example values from
 // schemas, a path's parameters over its operations', and variables in a path.
 
+import { asLiteralField, unmarked } from '../../templating/literal';
+
 type Doc = Record<string, any>;
 
 export const isObject = (value: unknown): value is Doc => !!value && typeof value === 'object' && !Array.isArray(value);
 
-// A local $ref, followed. A document that passes validation comes with its
-// $refs resolved, except circular ones; one that doesn't keeps them all.
-export const resolveRef = (value: any, document?: Doc, depth = 0): any => {
+// A parsed specification, changed so that nothing in it is a template: a {{ }}
+// or {% %} in one is text, and the importers add variables of their own.
+// (each object once: YAML's aliases can share them, or make a loop)
+export const asLiteralDocument = (document: Doc) => {
+  const nodes = new Set<Doc>([document]);
+  for (const node of nodes) {
+    for (const [key, value] of Object.entries(node)) {
+      const literalKey = asLiteralField(key);
+      if (literalKey !== key) {
+        delete node[key];
+        node[literalKey] = value;
+      }
+      if (typeof value === 'string') {
+        node[literalKey] = asLiteralField(value);
+      } else if (value && typeof value === 'object') {
+        nodes.add(value);
+      }
+    }
+  }
+};
+
+const decodePointer = (part: string) => {
+  let decoded = part;
+  try {
+    decoded = decodeURIComponent(part);
+  } catch {
+    // (a % that encodes nothing)
+  }
+  return decoded.replace(/~1/g, '/').replace(/~0/g, '~');
+};
+
+// what each $ref was found to mean, so that it's the same object each time
+const resolvedRefs = new WeakMap<object, unknown>();
+
+// A local $ref, followed, with what's written beside it. The importers follow
+// each as they come to it: with all of them resolved at once, schemas that refer
+// to each other grow without end. One to a file or a URL never is.
+export const resolveRef = (value: any, document?: Doc): any => {
   if (!isObject(value) || typeof value.$ref !== 'string') {
     return value;
   }
-  if (!document || !value.$ref.startsWith('#/') || depth > 8) {
+  if (!document || !value.$ref.startsWith('#/')) {
     return undefined;
   }
-  const target = value.$ref.slice(2).split('/').reduce<any>((node, part) => {
-    const key = part.replace(/~1/g, '/').replace(/~0/g, '~');
-    return isObject(node) && Object.prototype.hasOwnProperty.call(node, key) ? node[key] : undefined;
-  }, document);
-  return resolveRef(target, document, depth + 1);
+  if (!resolvedRefs.has(value)) {
+    // (until it's known: one that leads back to itself means nothing)
+    resolvedRefs.set(value, undefined);
+    const { $ref, ...beside } = value;
+    const target = resolveRef($ref.slice(2).split('/').reduce((node: any, part: string) => {
+      const parent = resolveRef(node, document);
+      const key = decodePointer(part);
+      return parent && typeof parent === 'object' && Object.prototype.hasOwnProperty.call(parent, key) ? parent[key] : undefined;
+    }, document), document);
+    resolvedRefs.set(value, isObject(target) && Object.keys(beside).length ? { ...target, ...beside } : target);
+  }
+  return resolvedRefs.get(value);
 };
 
 const TYPE_EXAMPLES: Record<string, () => unknown> = {
@@ -34,6 +78,25 @@ const TYPE_EXAMPLES: Record<string, () => unknown> = {
 // a schema can expand to far more than itself, so an example has this many
 // values at most
 const MAX_VALUES = 2000;
+
+// An example as it's given, with its own $refs followed, as far as that goes
+export const givenValue = (given: unknown, document?: Doc): unknown => {
+  let values = 0;
+  const next = (value: unknown, followed: unknown[]): unknown => {
+    if (!value || typeof value !== 'object' || ++values > MAX_VALUES) {
+      return value;
+    }
+    if (Array.isArray(value)) {
+      return value.map(item => next(item, followed));
+    }
+    const target = resolveRef(value, document);
+    if (target !== value) {
+      return target === undefined || followed.includes(target) ? value : next(target, [...followed, target]);
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, next(item, followed)]));
+  };
+  return next(given, []);
+};
 
 interface ExampleOptions {
   document?: Doc;
@@ -65,7 +128,7 @@ export const exampleOfSchema = (root: unknown, { document, skipReadOnly }: Examp
     const given = [schema.example, Array.isArray(schema.examples) ? schema.examples[0] : undefined, schema.const, schema.default]
       .find(value => value !== undefined && value !== null);
     if (given !== undefined) {
-      return given;
+      return givenValue(given, document);
     }
     if (Array.isArray(schema.enum) && schema.enum.length) {
       return schema.enum.find((value: unknown) => value !== null) ?? null;
@@ -95,7 +158,7 @@ export const exampleOfSchema = (root: unknown, { document, skipReadOnly }: Examp
 
   const ownExample = (schema: Doc, type: string | undefined, inside: unknown[]): unknown => {
     if (type === 'object') {
-      return Object.fromEntries(Object.entries(isObject(schema.properties) ? schema.properties : {})
+      return Object.fromEntries(Object.entries(resolveRef(schema.properties, document) || {})
         .map(([name, property]) => [name, next(property, inside)]));
     }
     if (type === 'array') {
@@ -126,7 +189,7 @@ export const propertiesOf = (unresolved: unknown, document?: Doc, seen = new Set
     ...[schema.oneOf, schema.anyOf].flatMap(options => Array.isArray(options) ? options.slice(0, 1) : []),
   ].map(part => propertiesOf(part, document, seen));
   return {
-    properties: Object.assign({}, ...parts.map(part => part.properties), isObject(schema.properties) ? schema.properties : {}),
+    properties: Object.assign({}, ...parts.map(part => part.properties), resolveRef(schema.properties, document) || {}),
     required: [...parts.flatMap(part => part.required), ...(Array.isArray(schema.required) ? schema.required : [])],
   };
 };
@@ -145,7 +208,7 @@ export const parametersOf = (pathItem: Doc, operation: Doc, document?: Doc): any
 // "/foo/{bar}" => "/foo/{{ _.bar }}"; a name that isn't an identifier needs
 // brackets, or {{ _.user-id }} would be a subtraction
 export const pathWithParamsAsVariables = (path = '') =>
-  path.replace(/{([^}]+)}/g, (_match, name: string) => /^[A-Za-z_$][\w$]*$/.test(name) ? `{{ _.${name} }}` : `{{ _['${name.replace(/['\\]/g, '\\$&')}'] }}`);
+  path.replace(/{([^}]+)}/g, (_match, name: string) => /^[A-Za-z_$][\w$]*$/.test(name) ? `{{ _.${name} }}` : `{{ _['${unmarked(name).replace(/['\\]/g, '\\$&')}'] }}`);
 
 // a specification's extension, x-anything, where it lists paths or methods
 export const isSpecExtension = (key: string) => key.startsWith('x-');

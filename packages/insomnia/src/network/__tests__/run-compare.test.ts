@@ -48,6 +48,12 @@ describe('comparing a run with a baseline', () => {
     expect(compareRuns([stats('req_b', 'Create', 10, 14)], baseline, { minChangeMs: 1 }).slower).toBe(1);
   });
 
+  it("doesn't call a request slower or faster when every send of it failed, then or now", () => {
+    const failing = { byRequest: [{ requestId: 'req_a', name: 'List', p50: 0, p95: 0 }] };
+    expect(compareRuns([stats('req_a', 'List', 180, 200)], failing)).toMatchObject({ slower: 0, missing: [], requests: [{ slower: false, faster: false }] });
+    expect(compareRuns([stats('req_a', 'List', 0, 0)], baseline).requests[0]).toMatchObject({ slower: false, faster: false });
+  });
+
   it('shows in the reports, and the console says what changed', () => {
     const summary: RunSummary = {
       iterations: 1, requests: { total: 1, failed: 0 }, assertions: { total: 0, failed: 0 }, elapsedTime: 10, bailed: false, stopped: false,

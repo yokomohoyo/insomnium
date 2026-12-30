@@ -8,7 +8,8 @@ import { renameWithRetry } from '../common/rename-with-retry';
 
 // Holds the version that last ran, so a launch can tell the app was upgraded
 const LAST_VERSION_FILE = 'last-run-version';
-// Inside a backup, holds the version whose first launch took the copy
+// Inside a backup, holds the version whose first launch took the copy, until
+// that launch has recorded itself: a later upgrade takes a new one
 const COPIED_BEFORE_FILE = '.copied-before';
 const BACKUPS_TO_KEEP = 3;
 // A backup is copied into a folder with this prefix, then renamed into place
@@ -127,6 +128,7 @@ export async function backupDataIfVersionChanged() {
       console.log('[backup] Backed up data to', backupPath);
     }
     await recordVersion(dataPath);
+    await rm(path.join(backupPath, COPIED_BEFORE_FILE), { force: true });
     await pruneBackups(backupsPath, name);
   } catch (err) {
     console.error('[backup] Failed to back up data', err);

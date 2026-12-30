@@ -53,7 +53,6 @@ export const init = (): BaseWorkspace => ({
 
 export function migrate(doc: Workspace) {
   try {
-    doc = _migrateExtractClientCertificates(doc);
     doc = _migrateEnsureName(doc);
     doc = _migrateScope(doc);
     doc = _migrateIntoDefaultProject(doc);
@@ -110,16 +109,16 @@ export async function removeWithGitRepositories(doc: BaseModel, workspaces: Work
   }
 }
 
-function _migrateExtractClientCertificates(workspace: Workspace) {
-  const certificates = workspace.certificates || null;
-
-  if (!Array.isArray(certificates)) {
-    // Already migrated
-    return workspace;
+// Client certificates were once kept in the workspace. Only for a workspace read
+// from this computer's own database (database.ts): certificates stay on the
+// computer they were added on, so a list in a document from a repository, a
+// synced folder or a file isn't taken.
+export async function extractClientCertificates(workspace: Workspace) {
+  if (!Array.isArray(workspace.certificates)) {
+    return;
   }
-
-  for (const cert of certificates) {
-    models.clientCertificate.create({
+  for (const cert of workspace.certificates) {
+    await models.clientCertificate.create({
       parentId: workspace._id,
       host: cert.host || '',
       passphrase: cert.passphrase || null,
@@ -129,11 +128,6 @@ function _migrateExtractClientCertificates(workspace: Workspace) {
       isPrivate: false,
     });
   }
-
-  delete workspace.certificates;
-  // This will remove the now-missing `certificates` property
-  // NOTE: Using db.update so we don't change things like modified time
-  return workspace;
 }
 
 /**

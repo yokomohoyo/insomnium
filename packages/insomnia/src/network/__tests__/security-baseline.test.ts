@@ -20,8 +20,8 @@ const reportOf = (items: SecurityRunItem[]) => securityJsonReport(summary(items)
 describe('readBaseline()', () => {
   it("reads an earlier JSON report's findings", () => {
     expect(readBaseline(reportOf([item('list', [finding('no-credentials', 'high'), finding('cookie-flags', 'low', 'sid')]), item('get', [])]))).toEqual([
-      { key: 'GET Orders / list', id: 'no-credentials', title: 'Title of no-credentials', request: 'Orders / list' },
-      { key: 'GET Orders / list', id: 'cookie-flags', evidence: 'sid', title: 'Title of cookie-flags', request: 'Orders / list' },
+      { key: 'GET Orders / list', id: 'no-credentials', severity: 'high', title: 'Title of no-credentials', request: 'Orders / list' },
+      { key: 'GET Orders / list', id: 'cookie-flags', evidence: 'sid', severity: 'low', title: 'Title of cookie-flags', request: 'Orders / list' },
     ]);
   });
 
@@ -57,7 +57,7 @@ describe('compareWithBaseline()', () => {
       known: 1,
       fresh: { high: 0, medium: 0, low: 0, info: 0 },
       // not the request another folder holds, nor the one that couldn't be tested: neither was looked at
-      fixed: [{ key: 'GET Orders / list', id: 'no-credentials', title: 'Title of no-credentials', request: 'Orders / list' }],
+      fixed: [{ key: 'GET Orders / list', id: 'no-credentials', severity: 'high', title: 'Title of no-credentials', request: 'Orders / list' }],
     });
   });
 
@@ -72,6 +72,23 @@ describe('compareWithBaseline()', () => {
 
     expect(compareWithBaseline(run, baseline)).toMatchObject({ known: 2, fresh: { low: 1 }, fixed: [] });
     expect(run.items[0].findings.map(({ evidence, known }) => [evidence, Boolean(known)])).toEqual([['100 requests in a row', true], ['cart', false], ['sid', true]]);
+  });
+
+  it('counts a finding that got more severe as new, and one that got less so as known', () => {
+    const baseline = readBaseline(reportOf([item('list', [finding('quote-in-parameter', 'low', 'id'), finding('lower-privilege', 'high')])]));
+    const run = summary([item('list', [finding('quote-in-parameter', 'high', 'id'), finding('lower-privilege', 'medium')])]);
+
+    // the milder one isn't gone: it's what got worse
+    expect(compareWithBaseline(run, baseline)).toEqual({ known: 1, fresh: { high: 1, medium: 0, low: 0, info: 0 }, fixed: [] });
+    expect(run.items[0].findings.map(({ id, known }) => [id, Boolean(known)])).toEqual([['quote-in-parameter', false], ['lower-privilege', true]]);
+  });
+
+  it('knows a finding of any severity from a baseline that has none', () => {
+    const report = JSON.parse(reportOf([item('list', [finding('quote-in-parameter', 'low', 'id')])]));
+    delete report.items[0].findings[0].severity;
+    const run = summary([item('list', [finding('quote-in-parameter', 'high', 'id')])]);
+
+    expect(compareWithBaseline(run, readBaseline(JSON.stringify(report)))).toMatchObject({ known: 1, fresh: { high: 0 }, fixed: [] });
   });
 
   it('can be told of each request as the run goes', () => {
@@ -105,7 +122,7 @@ describe('the reports, against a baseline', () => {
   it('says so in JSON, in a report that is itself a baseline', () => {
     const json = securityJsonReport(run, 'Shop', new Date(0), comparison);
 
-    expect(JSON.parse(json).baseline).toEqual({ new: { high: 1, medium: 0, low: 0, info: 0 }, known: 1, fixed: [{ key: 'GET Orders / list', id: 'hsts-missing', title: 'Title of hsts-missing', request: 'Orders / list' }] });
+    expect(JSON.parse(json).baseline).toEqual({ new: { high: 1, medium: 0, low: 0, info: 0 }, known: 1, fixed: [{ key: 'GET Orders / list', id: 'hsts-missing', severity: 'low', title: 'Title of hsts-missing', request: 'Orders / list' }] });
     expect(readBaseline(json).map(({ id }) => id)).toEqual(['no-credentials', 'token-unsigned']);
     expect(JSON.parse(securityJsonReport(run, 'Shop', new Date(0)))).not.toHaveProperty('baseline');
   });

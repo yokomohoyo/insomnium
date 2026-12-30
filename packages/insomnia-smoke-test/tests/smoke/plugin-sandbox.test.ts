@@ -24,9 +24,14 @@ const plugins = {
   `,
 };
 
+// (Insomnium's own format: in another app's, a tag is only text)
 const collection = JSON.stringify({
-  info: { name: 'Sandboxed plugins', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
-  item: [{ name: 'pet from a plugin', request: { method: 'GET', url: "http://127.0.0.1:4010/pets/{% sandboxGreeting 'kim' %}" } }],
+  _type: 'export',
+  __export_format: 4,
+  resources: [
+    { _id: 'wrk_tag', _type: 'workspace', parentId: null, name: 'Sandboxed plugins', scope: 'collection' },
+    { _id: 'req_tag', _type: 'request', parentId: 'wrk_tag', name: 'pet from a plugin', method: 'GET', url: "http://127.0.0.1:4010/pets/{% sandboxGreeting 'kim' %}" },
+  ],
 });
 
 test('a plugin runs in its sandbox, without Node.js or the network, unless it has full access @ci', async ({ app, page }) => {

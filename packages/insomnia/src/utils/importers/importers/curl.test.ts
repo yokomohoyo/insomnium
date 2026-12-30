@@ -267,6 +267,92 @@ describe('curl', () => {
     });
   });
 
+  describe('what -u is for', () => {
+    const authOf = (options: string) => importOne(`curl ${options} https://example.com`).authentication;
+    const user = "-u 'kim:pa:ss'";
+
+    it.each([
+      ['--digest', 'digest'], ['--ntlm', 'ntlm'], ['--basic', 'basic'],
+      // the last says, but for one that was taken back
+      ['--digest --basic', 'basic'], ['--basic --ntlm', 'ntlm'], ['--digest --no-digest', 'basic'],
+    ])('%s is %s auth', (flags, type) => {
+      expect(authOf(`${flags} ${user}`)).toEqual({ type, username: 'kim', password: 'pa:ss' });
+    });
+
+    it('--aws-sigv4 is AWS auth, in its region and service if it says them', () => {
+      const keys = { type: 'iam', accessKeyId: 'kim', secretAccessKey: 'pa:ss', sessionToken: '' };
+      expect(authOf(`--aws-sigv4 aws:amz:us-east-1:s3 ${user}`)).toEqual({ ...keys, region: 'us-east-1', service: 's3' });
+      expect(authOf(`${user} --aws-sigv4 aws:amz`)).toEqual({ ...keys, region: '', service: '' });
+    });
+
+    it.each(['--negotiate', '--anyauth', '--ntlm-wb', '--basic --negotiate'])('%s keeps it, but off', flags => {
+      expect(authOf(`${flags} ${user}`)).toEqual({ type: 'basic', username: 'kim', password: 'pa:ss', disabled: true });
+    });
+
+    it('is the last one given, and --oauth2-bearer a token', () => {
+      expect(authOf('-u a:1 --user b:2')).toMatchObject({ username: 'b', password: '2' });
+      expect(authOf('--oauth2-bearer abc')).toEqual({ type: 'bearer', token: 'abc' });
+      expect(authOf('--negotiate -u :')).toEqual({});
+    });
+  });
+
+  it('-T sends a file, with its name on a URL that ends with a folder', () => {
+    expect(importOne('curl -T "a/my file.txt" https://example.com/b/c')).toMatchObject({ method: 'PUT', url: 'https://example.com/b/c', body: { fileName: 'a/my file.txt' } });
+    expect(importOne('curl --upload-file "a/my file.txt" https://example.com/b/').url).toBe('https://example.com/b/my%20file.txt');
+    expect(importOne('curl -T a.txt https://example.com').url).toBe('https://example.com/a.txt');
+    expect(importOne('curl -X POST -T - https://example.com/b/')).toMatchObject({ method: 'POST', url: 'https://example.com/b/', body: {} });
+  });
+
+  it('--form-string is a field as it is, and -F one without its type', () => {
+    expect(importOne("curl https://example.com -F 'meta={\"a\":1};type=application/json' --form-string 'b=@c;type=d' -F 'e=f;g'")).toMatchObject({
+      method: 'POST',
+      body: { mimeType: 'multipart/form-data', params: [
+        { name: 'meta', value: '{"a":1}', multiline: 'application/json' }, { name: 'b', value: '@c;type=d', type: 'text' }, { name: 'e', value: 'f;g' },
+      ] },
+    });
+  });
+
+  it('--url-query is a parameter, whatever is sent', () => {
+    expect(importOne("curl 'https://example.com/a?x=1' --url-query 'q=a b&c' --url-query '+r=%20' -d y=2")).toMatchObject({
+      method: 'POST', url: 'https://example.com/a',
+      parameters: [{ name: 'x', value: '1' }, { name: 'q', value: 'a b&c' }, { name: 'r', value: ' ' }],
+      body: { params: [{ name: 'y', value: '2' }] },
+    });
+  });
+
+  it('-b is cookies, not the file they are in', () => {
+    expect(importOne('curl https://example.com -b cookies.txt').headers).toEqual([]);
+    expect(importOne("curl https://example.com -b cookies.txt -b 'a=1; b=2'").headers).toEqual([{ name: 'Cookie', value: 'a=1; b=2' }]);
+  });
+
+  it('--next is another request, and so is another URL', () => {
+    const requests = (command: string) => (convert(command) as ImportRequest[]).map(({ _id, method, url, body }) => [_id, method, url, (body as any).params?.[0].name]);
+    expect(requests('curl https://a.test --next -d b=1 https://b.test/b -: https://c.test')).toEqual([
+      ['__REQ_1__', 'GET', 'https://a.test', undefined], ['__REQ_2__', 'POST', 'https://b.test/b', 'b'], ['__REQ_3__', 'GET', 'https://c.test', undefined],
+    ]);
+    expect(requests('curl -d a=1 https://a.test b.test/b --url https://c.test')).toEqual([
+      ['__REQ_1__', 'POST', 'https://a.test', 'a'], ['__REQ_2__', 'POST', 'http://b.test/b', 'a'], ['__REQ_3__', 'POST', 'https://c.test', 'a'],
+    ]);
+    // not a stray word, or a value that reads like the option
+    expect(requests('curl ^ https://a.test ^ -H Accept: application/json')).toHaveLength(1);
+    expect(requests('curl https://a.test -A --next')).toHaveLength(1);
+  });
+
+  it('has a tag as text, and a variable live', () => {
+    const request = importOne('curl "https://example.com/{{ id }}/{% now %}?q={% now %}" -H "X: {{ x }}" -H \'Content-Type: text/plain\' -d "{% file \'/a\' %}{{ y }}"');
+    expect(request).toMatchObject({
+      url: 'https://example.com/{{ id }}/{\u2063% now %}', parameters: [{ name: 'q', value: '{\u2063% now %}' }],
+      headers: [{ name: 'X', value: '{{ x }}' }, {}], body: { text: "{\u2063% file '/a' %}{{ y }}" },
+    });
+  });
+
+  it('is read at once with a long run of blank lines', () => {
+    const blank = '\n'.repeat(60_000);
+    const began = Date.now();
+    expect(convert(`curl https://a.test${blank}-# -A x${blank}$ curl https://b.test${blank}`)).toMatchObject([{ url: 'https://a.test' }, { url: 'https://b.test' }]);
+    expect(Date.now() - began).toBeLessThan(1000);
+  });
+
   it.each([
     ['example.com/a?b=1', 'http://example.com/a'],
     ['localhost:3000/a', 'http://localhost:3000/a'],

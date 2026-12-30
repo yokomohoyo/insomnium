@@ -40,6 +40,11 @@ describe('makeHostPolicy()', () => {
     expect(() => makeHostPolicy(['169.254.169.254'])('http://169.254.169.254/')).not.toThrow();
   });
 
+  it('masks the credentials in a URL it refuses', () => {
+    expect(() => makeHostPolicy(['*'])('ftp://kim:hunter2@files.example.com/a?token=s3cret'))
+      .toThrow("Refusing to send to 'ftp://files.example.com/a?token=***REDACTED***': only http and https are allowed");
+  });
+
   it('allows any other host with *', () => {
     expect(() => makeHostPolicy(['*'])('https://anything.example.net/')).not.toThrow();
   });

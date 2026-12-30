@@ -133,7 +133,7 @@ describe('toOpenApi()', () => {
     expect(requests.map((request: any) => `${request.method} ${request.url}`)).toEqual([
       'POST {{ _.base_url }}/orders/{{ _.shop }}',
       'POST {{ _.base_url }}/session',
-      'GET {{ _.base_url }}/health',
+      'GET https://status.example.com/health',
     ]);
     expect(requests.map((request: any) => request.name)).toEqual(['Create order', 'Sign in', 'Health']);
   });
