@@ -4,9 +4,11 @@ Folder Sync keeps a collection in a folder of your own as readable YAML files, a
 
 ## Sync a collection
 
-In the collection's menu, choose **Sync to a Folder…** and pick a folder. An empty folder gets the collection's files. A folder that already has this collection's files (from a clone, or from before) brings in what changed there. A folder with another collection's files is refused.
+In the collection's menu, choose **Sync to a Folder…** and pick a folder. An empty folder gets the collection's files. A folder that already has this collection's files (from a clone, or from before) brings in what changed there, once you say yes: a folder's scripts and requests are only as safe as whoever wrote them. A folder with another collection's files is refused.
 
 While a collection is synced, the menu has **Show the Synced Folder** and **Stop Syncing to the Folder**. Stopping leaves the files where they are, and so does deleting the collection. The sync carries on when the app opens again, and takes in what changed in the folder while it was closed.
+
+When something can't be kept in step, such as a file that doesn't read or a folder that's gone, the menu has **Folder Sync Problems…**, which lists each one and why.
 
 Keep the collection in a folder of its own, such as `api/` in a repository: Insomnium reads every `.yaml` file under the folder you pick.
 

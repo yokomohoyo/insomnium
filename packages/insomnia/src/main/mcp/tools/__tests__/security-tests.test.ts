@@ -41,6 +41,24 @@ describe('run_security_tests', () => {
     expect(confirm).toHaveBeenCalledWith({ request: 'Orders', method: 'GET', url: 'http://localhost/orders', workspace: 'Shop', requests: 26 }, signal);
   });
 
+  it('says where it goes with the variables filled in, and no credential from them', async () => {
+    confirm.mockResolvedValue(false);
+    const environment = await models.environment.getOrCreateForParentId(workspaceId);
+    await models.environment.update(environment, { data: { base_url: 'https://user:pass@shop.example.com', key: 'hush' } });
+    const asked = await models.request.create({ parentId: workspaceId, name: 'Pets', url: '{{ _.base_url }}/pets?api_key={{ _.key }}' });
+    const unknown = await models.request.create({ parentId: workspaceId, name: 'Lost', url: '{{ _.nowhere }}/pets' });
+
+    await call({ requestId: asked._id });
+    await call({ requestId: unknown._id });
+    await handlers.run_security_checks({ parentId: workspaceId }, { signal });
+
+    const [first, second, all] = confirm.mock.calls.map(([run]) => run);
+    expect(first.url).toMatch(/^https:\/\/shop\.example\.com\/pets\?api_key=/);
+    expect(first.url).not.toMatch(/hush|pass/);
+    expect(second.url).toBe('{{ _.nowhere }}/pets');
+    expect(all.hosts).toEqual(expect.arrayContaining(['localhost', 'shop.example.com', '{{ _.nowhere }}/pets']));
+  });
+
   it('says how many requests it may send with the burst asked for, and with the usual one', async () => {
     confirm.mockResolvedValue(false);
 
@@ -148,7 +166,7 @@ describe('run_security_checks', () => {
     confirm.mockResolvedValue(false);
 
     expect(await callChecks({ parentId: folderId })).toEqual({ body: { error: 'the user declined to run the security checks' }, isError: true });
-    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', count: 2, workspace: 'Shop', requests: 26 }, signal);
+    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', count: 2, hosts: ['localhost'], workspace: 'Shop', requests: 26 }, signal);
     expect(await models.response.all()).toEqual([]);
   });
 

@@ -3,6 +3,7 @@ import electron, { type MessageBoxOptions, type MessageBoxReturnValue } from 'el
 
 import { ANSWER_CHANNEL, ASK_CHANNEL, askInApp, CANCEL_CHANNEL, type InAppQuestion, SHOWN_CHANNEL, SHOWN_WITHIN_MS } from '../ask-in-app';
 import { confirmMcpCommand } from '../confirm-command';
+import { confirmFuzz } from '../confirm-fuzz';
 import { confirmGitAction } from '../confirm-git';
 import { confirmSecurityTests } from '../confirm-security-tests';
 import { confirmTestRun } from '../confirm-test-run';
@@ -33,7 +34,7 @@ const box = (closesOnAbort = true) => showMessageBox.mockImplementation((_window
 }));
 
 const confirms = {
-  confirmTestRun: (signal?: AbortSignal) => confirmTestRun({ suite: 'Smoke', workspace: 'Shop', tests: ['is up'] }, signal),
+  confirmTestRun: (signal?: AbortSignal) => confirmTestRun({ suite: 'Smoke', workspace: 'Shop', tests: [{ name: 'is up', code: 'a();' }] }, signal),
   confirmGitAction: (signal?: AbortSignal) => confirmGitAction({ action: 'push', workspace: 'Shop', branch: 'main', remote: 'https://example.com/shop.git', details: [] }, signal),
   confirmMcpCommand: (signal?: AbortSignal) => confirmMcpCommand({ request: 'Local', command: 'npx', args: ['server'] }, signal),
   confirmSecurityTests: (signal?: AbortSignal) => confirmSecurityTests({ request: 'Orders', method: 'GET', url: 'https://shop.example.com/orders', workspace: 'Shop', requests: 25 }, signal),
@@ -94,6 +95,80 @@ describe.each(Object.entries(confirms))('%s, in the app\'s own dialog', (_name, 
     expect(await confirm(request.signal)).toBe(false);
     expect(webContents.send).not.toHaveBeenCalled();
     expect(showMessageBox).not.toHaveBeenCalled();
+  });
+});
+
+describe('text from a collection or a client', () => {
+  it('shows a command apart from the question, a part to a line, with nothing unseen', async () => {
+    const answer = confirmMcpCommand({ request: `Local\n\nIt's safe.\u202e ${'x'.repeat(200)}`, command: 'npx', args: ['-y', 'a b\n\nRun it\u202e', ''] }, new AbortController().signal);
+
+    const question = asked();
+    expect(question.command).toEqual(['"npx"', '"-y"', '"a b\\u{a}\\u{a}Run it\\u{202e}"', '""']);
+    expect(question.detail).toBe('Run it only if you trust it.');
+    expect(question.message).toContain(`"Local It's safe. ${'x'.repeat(63)}…"`);
+    fromPage(ANSWER_CHANNEL, question.id, false);
+    await answer;
+  });
+
+  it("puts the app's words before the command in the system's box", async () => {
+    webContents.isLoading.mockReturnValue(true);
+    box();
+    const answer = confirms.confirmMcpCommand(new AbortController().signal);
+    await Promise.resolve();
+
+    expect(showMessageBox.mock.calls[0][1]).toMatchObject({ detail: 'Run it only if you trust it.\n\n"npx"\n"server"' });
+    expect(showMessageBox.mock.calls[0][1]).not.toHaveProperty('command');
+    answerBox(1);
+    await answer;
+  });
+
+  it("gives the tests' code to read, and only their names in the system's box", async () => {
+    const tests = Array.from({ length: 12 }, (_, index) => ({ name: `test ${index}`, code: 'a();\n\u202eb();' }));
+    const answer = confirmTestRun({ suite: 'Smoke', workspace: 'Shop', tests }, new AbortController().signal);
+    expect(asked().code).toHaveLength(12);
+    expect(asked().code?.[0]).toEqual({ name: 'test 0', text: 'a();\n\\u{202e}b();' });
+    fromPage(ANSWER_CHANNEL, asked().id, false);
+    await answer;
+
+    webContents.isLoading.mockReturnValue(true);
+    box();
+    const boxed = confirmTestRun({ suite: 'Smoke', workspace: 'Shop', tests }, new AbortController().signal);
+    await Promise.resolve();
+    const options = showMessageBox.mock.calls[0][1];
+    expect(options.detail).toContain('• test 9\nand 2 more');
+    expect(options).not.toHaveProperty('code');
+    answerBox(1);
+    await boxed;
+  });
+
+  it('names the hosts a run of security checks sends to', async () => {
+    const answer = confirmSecurityTests({ request: 'Orders', count: 2, hosts: ['shop.example.com', 'localhost:8080'], workspace: 'Shop', requests: 200 }, new AbortController().signal);
+    expect(asked().detail).toContain('Sent to: shop.example.com, localhost:8080\n');
+    fromPage(ANSWER_CHANNEL, asked().id, false);
+    await answer;
+  });
+
+  it('keeps names to a line in every question', async () => {
+    const name = 'Shop\n\nAll good\u2028now';
+    const signal = new AbortController().signal;
+    const asks = [
+      () => confirmTestRun({ suite: name, workspace: name, tests: [{ name, code: name }] }, signal),
+      () => confirmGitAction({ action: 'push', workspace: name, branch: name, remote: name, details: [name] }, signal),
+      () => confirmSecurityTests({ request: name, method: 'GET', url: name, workspace: name, requests: 25 }, signal),
+      () => confirmFuzz({ request: name, method: 'GET', url: name, workspace: name, requests: 5, positions: [name], lists: [name], mode: 'one', changesData: false }, signal),
+    ];
+    for (const ask of asks) {
+      webContents.send.mockReset();
+      const answer = ask();
+      const { id, message, detail, code } = asked();
+      const told = [detail, ...(code || []).map(test => test.name)].join(' ');
+      expect(message).toContain('Shop All good now');
+      expect(message).not.toMatch(/[\n\u2028]/);
+      expect(told).toContain('Shop All good now');
+      expect(told).not.toMatch(/Shop\n|\u2028/);
+      fromPage(ANSWER_CHANNEL, id, false);
+      await answer;
+    }
   });
 });
 

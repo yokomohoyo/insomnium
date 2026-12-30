@@ -551,8 +551,8 @@ export interface HeaderResult {
   reason: string;
 }
 export function _parseHeaders(buffer: Buffer): HeaderResult[] {
-  // split on two new lines
-  const blocks = buffer.toString('utf8').split(/\r?\n\r?\n|\r\r/g).filter(block => !!block.trim());
+  // split on two new lines (a CR alone ends no line: it's in a header's value)
+  const blocks = buffer.toString('utf8').split(/\r?\n\r?\n/g).filter(block => !!block.trim());
   // a block without a status line is the trailers of the response before it
   const responses = blocks.reduce<string[]>((all, block) => {
     if (all.length && !/^\s*HTTP\//i.test(block)) {
@@ -564,9 +564,9 @@ export function _parseHeaders(buffer: Buffer): HeaderResult[] {
   }, []);
   return responses.map(redirect => {
     // split on one new line
-    const [first, ...rest] = redirect.split(/\r?\n|\r/g);
+    const [first, ...rest] = redirect.split(/\r?\n/g);
     // the space after the colon, and the value, may be left out
-    const headers = rest.map(line => /^([^:]*)(?::[ \t]*(.*))?$/.exec(line) || [line, line])
+    const headers = rest.map(line => /^([^:]*)(?::[ \t]*([^]*))?$/.exec(line) || [line, line])
       .filter(([, name]) => !!name)
       .map(([, name, value = '']) => ({ name, value }));
 

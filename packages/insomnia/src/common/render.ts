@@ -566,6 +566,10 @@ export async function getRenderedRequestAndContext(
   );
   const renderedRequest = renderResult._request;
   const renderedCookieJar = renderResult._cookieJar;
+  // a body that isn't rendered has no marks to keep it from being
+  if (request.settingDisableRenderRequestBody && !literal) {
+    renderedRequest.body = unmarked(renderedRequest.body);
+  }
   // GraphQL variables that were only JSON once rendered ({"id": {{ id }}}) are
   // kept as text, and sent as the object they now are
   if (!literal && renderedRequest.body?.mimeType === CONTENT_TYPE_GRAPHQL && renderedRequest.body.text) {
