@@ -54,6 +54,10 @@ interface RequestUsedHere {
   cookieJar: any;
   cookies: { name: string; value: string }[];
   suppressUserAgent: boolean;
+  // on a connection of its own, closed after it: libcurl sends a request again
+  // by itself when a connection it reuses was dropped, and one behind a load
+  // balancer leads to the same server each time
+  freshConnection?: boolean;
 }
 interface SettingsUsedHere {
   preferredHttpVersion: string;
@@ -364,6 +368,10 @@ export const createConfiguredCurlInstance = ({
   const debugTimeline: ResponseTimelineEntry[] = [];
   const curl = new Curl();
   curl.setOpt(Curl.option.URL, finalUrl);
+  if (req.freshConnection) {
+    curl.setOpt(Curl.option.FRESH_CONNECT, true);
+    curl.setOpt(Curl.option.FORBID_REUSE, true);
+  }
   // each connection's address, before anything is sent on it: so neither a
   // name that resolves there nor a redirect reaches a cloud metadata address
   let refusedAddress: string | undefined;

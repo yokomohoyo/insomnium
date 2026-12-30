@@ -13,9 +13,11 @@ import { AUTH_API_KEY, AUTH_OAUTH_2 } from '../common/constants';
 import { jarFromCookies } from '../common/cookies';
 import { withSecretValues } from '../common/environment-secrets';
 import { withFolderSettings } from '../common/folder-inheritance';
+import { getGlobalEnvironments } from '../common/global-environments';
 import { getRenderContextAncestors, getRenderedRequestAndContext, KEEP_ON_ERROR, RENDER_PURPOSE_GENERAL, RENDER_PURPOSE_SEND, type RenderedRequest, type SendScope } from '../common/render';
 import { SECRET_PARAM, sentRequest } from '../common/response-audit';
-import { CREDENTIAL_HEADER, isSafeToRepeat } from '../common/security-tests';
+import { isSafeToRepeat } from '../common/security-tests';
+import { BALANCER_COOKIE } from '../common/sent-secrets';
 import { testHostOf } from '../common/test-hosts';
 import { isTestUserOf, testUserOf } from '../common/test-users';
 import * as models from '../models';
@@ -179,6 +181,10 @@ const HARMLESS_HEADER = /^(accept(-(charset|encoding|language))?|cache-control|c
 
 // Takes out what says who sends. A value every user sends alike, such as a
 // gateway's key, isn't a user's and stays, or the answer would be the gateway's.
+// Only the best known: any other header is told by comparing what each user
+// sends, which says more than its name
+const CREDENTIAL_HEADER = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|apikey|x-auth-token|x-access-token|x-csrf-token|x-xsrf-token)$/i;
+
 class SignedOut {
   removed = new Set<string>();
 
@@ -273,9 +279,6 @@ class SignedOut {
     rendered.settingStoreCookies = false;
   }
 }
-
-// (a load balancer's or a firewall's, which says nothing of who sends)
-const BALANCER_COOKIE = /^(aws(alb|elb)|arraffinity|bigipserver|gclb$|serverid$|__cf|cf_|incap_|visid_incap_)/i;
 
 // What went with a login and may be why it's refused as well: values other
 // users have differently, and which aren't another each time. `full` is the
@@ -415,7 +418,7 @@ async function exchange({ request, environmentId, column, scope: { checkUrl, sig
   // signed out, it's rendered as somebody signed in, so that its tags have what
   // they need, and what's theirs is taken out
   const cookieJar = isSignedOut ? clone(await models.cookieJar.getForSending(workspace._id, environmentId)) : column.jar;
-  const sendScope: SendScope = { checkUrl, signal, cookieJar };
+  const sendScope: SendScope = { checkUrl, signal, cookieJar, freshConnection: true };
   const files: (string | undefined)[] = [];
   const stop = () => {
     cancelCurlAndWriteTimeline(request._id).catch(() => undefined);
@@ -610,11 +613,58 @@ export const signInTestUser = async (environmentId: string, scope: TestScope, co
 };
 
 // the requests that a request's response tags may send again, or read from
-const requestsInTags = (text: string) => [...text.matchAll(/{%-?\s*response\b([^%]*?)\b(req_\w+)([^%]*)/g)].map(([, before, id, after]) => ({
-  id,
-  // (one whose trigger can't be told may send it)
-  isSent: !/(['"])never\1/.test(before + after) || /(['"])(always|no-history|when-expired)\1/.test(before + after),
-}));
+const requestsInTags = (text: string) => [...text.matchAll(/{%-?\s*response\b/g)].map(({ index, 0: start }) => {
+  const [, id, , trigger] = tagArguments(text, index + start.length);
+  return {
+    // null: it's worked out as the tag is rendered
+    id: id ?? null,
+    // (one whose trigger can't be told may send it)
+    isSent: trigger?.toLowerCase() !== 'never',
+  };
+});
+
+// what a tag is given, from where its name ends: each text as it's written, and
+// null for anything else (a variable, an expression)
+const tagArguments = (text: string, from: number) => {
+  const found: (string | null)[] = [];
+  let written = '';
+  const done = () => {
+    // (in a script's own text the quotes can be escaped)
+    const [, quote, value] = /^\s*(\\?["'`])(.*)\1\s*$/s.exec(written) || [];
+    found.push(quote && !/["'`\\]/.test(value) ? value : null);
+    written = '';
+  };
+  let open = '';
+  let depth = 0;
+  for (let at = from; at < text.length; at++) {
+    const escaped = text[at] === '\\';
+    const token = escaped ? text.slice(at, at + 2) : text[at];
+    at += token.length - 1;
+    if (open) {
+      open = token === open ? '' : open;
+    } else if (/["'`]$/.test(token)) {
+      open = token;
+    } else if (token === '%' && /^%}|^-%}/.test(text.slice(at, at + 3))) {
+      break;
+    } else if (token === ',' && !depth) {
+      done();
+      continue;
+    } else {
+      depth += '([{'.includes(token) ? 1 : ')]}'.includes(token) ? -1 : 0;
+    }
+    written += token;
+  }
+  // (a "-" before the end is the tag's)
+  written = written.replace(/-\s*$/, '');
+  done();
+  return found;
+};
+
+// every text a tag of the request's can be in: its own, its folders', its environments'
+const textsOf = async (request: Request, base: Environment, environments: (Environment | null)[]) => {
+  const ancestors = await getRenderContextAncestors(request);
+  return [withFolderSettings(request, ancestors), ancestors.filter(isRequestGroup).map(({ environment }) => environment), base.data, environments.map(environment => environment?.data)].flatMap(textsIn);
+};
 
 const hasTagInHost = (url: string) => /{[{%]/.test(url.replace(/^([^/]*\/\/[^/?#]*).*$/s, '$1'));
 
@@ -626,6 +676,37 @@ export interface ChangingRequest {
   // without the values in its query
   url: string;
 }
+
+/**
+ * The requests this one's response tags would send, or may, and theirs in turn.
+ * Nothing is sent to find out. isUntold: there's a tag whose request can't be
+ * told from its text, or can't be told not to be sent.
+ */
+export const requestsSentFor = async (requestId: string, environmentId: string): Promise<{ ids: Set<string>; isUntold: boolean }> => {
+  const sent = new Set<string>();
+  let isUntold = false;
+  const queue = [requestId];
+  const environment = await withSecretValues(await models.environment.getById(environmentId));
+  for (const id of queue) {
+    const request = await models.request.getById(id);
+    if (request && isRequest(request)) {
+      const { workspace } = await fetchRequestData(id);
+      const base = await withSecretValues(await models.environment.getOrCreateForParentId(workspace._id));
+      const globals = await getGlobalEnvironments(workspace.parentId, workspace._id);
+      const { cookies } = await models.cookieJar.getForSending(workspace._id, environmentId);
+      const others = [environment, await withSecretValues(globals.base), await withSecretValues(globals.active)];
+      for (const each of [...await textsOf(request, base, others), ...textsIn(cookies)].flatMap(requestsInTags)) {
+        if (each.isSent && each.id === null) {
+          isUntold = true;
+        } else if (each.isSent && each.id !== null && !sent.has(each.id)) {
+          sent.add(each.id);
+          queue.push(each.id);
+        }
+      }
+    }
+  }
+  return { ids: sent, isUntold };
+};
 
 /**
  * The hosts these requests would go to, with each of these environments: their
@@ -672,9 +753,10 @@ export const hostsOf = async (requestIds: string[], environmentIds: string[]): P
           .forEach(url => add(setDefaultProtocol(url)));
       }
     }
-    const ancestors = await getRenderContextAncestors(request);
-    const texts = [withFolderSettings(request, ancestors), ancestors.filter(isRequestGroup).map(({ environment }) => environment), base.data, environments.map(({ data }) => data)];
-    for (const { id, isSent } of requestsInTags(texts.flatMap(textsIn).join('\n'))) {
+    for (const { id, isSent } of requestsInTags((await textsOf(request, base, environments)).join('\n'))) {
+      if (id === null) {
+        continue;
+      }
       if (isSent) {
         sentByTags.add(id);
       }

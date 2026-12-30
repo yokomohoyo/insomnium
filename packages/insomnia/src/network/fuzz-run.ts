@@ -11,6 +11,7 @@ import clone from 'clone';
 
 import { type FuzzExchange, type FuzzFlag, type FuzzMode, type FuzzPayload, fuzzPlan, type FuzzPoint, fuzzPoints, judgeAttempt, withPayloads } from '../common/fuzz';
 import { getRenderedRequestAndContext, KEEP_ON_ERROR, RENDER_PURPOSE_GENERAL, RENDER_PURPOSE_SEND, type SendScope } from '../common/render';
+import { isSafeToRepeat } from '../common/security-tests';
 import { testUserGuard } from '../common/test-users';
 import { isRequest } from '../models/request';
 import { getBoundedBodyBuffer } from '../models/response';
@@ -92,7 +93,7 @@ export async function listFuzzPoints(requestId: string, environmentId?: string |
 
 export async function runFuzz(requestId: string, { environmentId, pointIds, payloads, mode = 'one', delay = 0, onAttempt, signal, checkUrl }: FuzzOptions): Promise<FuzzRunSummary> {
   const { request, workspace, settings, clientCertificates, caCert, envId } = await load(requestId, environmentId);
-  const scope: SendScope | undefined = checkUrl && { checkUrl, signal };
+  const scope: SendScope | undefined = checkUrl && { checkUrl, signal, freshConnection: true };
   const checkUser = await testUserGuard(workspace._id, envId);
 
   // one exchange: the request as it is, or with payloads in their positions.
@@ -114,6 +115,10 @@ export async function runFuzz(requestId: string, { environmentId, pointIds, payl
     const rendered = await tryToTransformRequestWithPlugins(renderResult);
     // nothing kept from it
     rendered.settingStoreCookies = false;
+    // libcurl sends again when a connection it reuses was dropped, so what may
+    // change something gets one of its own. Not a GET: over https each attempt
+    // would take two to three times as long
+    rendered.freshConnection = !isSafeToRepeat(rendered.method);
     if (signal?.aborted) {
       throw new Error('Stopped');
     }

@@ -3,12 +3,15 @@
 // tested (security-tests.ts) and its answer looked at while it's there; any
 // other request is never sent, so it gets what its last kept response showed.
 // Nothing sent here is kept.
+import { maskText } from '../common/mask-exchange';
 import { type AuditFinding, type AuditSeverity, auditStoredResponse, mostSevereFirst } from '../common/response-audit';
 import { withoutIgnored } from '../common/security-rules';
-import { isSafeToRepeat, type SecurityCheck, securityTestMaxRequests } from '../common/security-tests';
+import { isSafeToRepeat, reportedCheck, type SecurityCheck, securityTestMaxRequests } from '../common/security-tests';
 import { compareWithSpec, notInSpecFinding } from '../common/spec-inventory';
 import * as models from '../models';
 import { isEventStreamRequest } from '../models/request';
+import { collectionSecrets } from './finding-secrets';
+import { fetchRequestData } from './network';
 import { type RunnableRequest, sleep } from './runner';
 import { runRequestSecurityTests, type SecurityTestOptions, type SecurityTestRun } from './security-tests';
 
@@ -90,6 +93,22 @@ export const shownUrl = (url: string) => {
   }
 };
 
+// for what leaves the app (a report, an AI client's answer): the API may echo
+// what it was sent, and a secret can be in the path
+const maskedUrl = (url: string, secrets: string[]) => {
+  const [, address = '', rest = ''] = /^([^?#]*)(.*)$/s.exec(shownUrl(url)) || [];
+  // (the values are gone from the rest, and a name can be a secret as well)
+  return maskText(address, secrets) + rest.split(/([?&#]|=…)/).map(part => part && maskText(part, secrets)).join('');
+};
+export const maskedCheck = (check: SecurityCheck, secrets: string[]): SecurityCheck => ({ ...check, note: maskText(check.note, secrets) });
+export const maskedFinding = (finding: AuditFinding, secrets: string[]): AuditFinding => ({
+  ...finding,
+  detail: maskText(finding.detail, secrets),
+  ...(finding.evidence === undefined ? {} : { evidence: maskText(finding.evidence, secrets) }),
+});
+
+const secretsOf = async (requestId: string) => collectionSecrets((await fetchRequestData(requestId)).workspace._id, requestId);
+
 const count = (items: SecurityRunItem[]) => {
   const findings: Record<AuditSeverity, number> = { high: 0, medium: 0, low: 0, info: 0 };
   items.forEach(item => item.findings.forEach(({ severity }) => findings[severity]++));
@@ -139,30 +158,34 @@ export async function runSecurityChecks(requests: RunnableRequest[], { ignored =
         sentAny = true;
         const run = await test(request._id, { ...options, ...options.environmentsOf?.(request._id), ...(marked && !restricted ? { lowerEnvironmentId: null } : {}), signal });
         item.outcome = 'tested';
-        item.url = shownUrl(run.url);
-        item.checks = run.checks;
+        // the API may echo what it was sent, and a secret can be in the path
+        const masked = (text: string) => maskText(text, run.knownSecrets);
+        item.url = maskedUrl(run.url, run.knownSecrets);
+        item.checks = run.checks.map(check => maskedCheck(reportedCheck(check), run.knownSecrets));
         item.requests = run.requests;
-        item.findings = mostSevereFirst(withoutIgnored([...run.responseFindings, ...run.findings], ignored));
+        item.findings = mostSevereFirst(withoutIgnored([...run.responseFindings, ...run.findings], ignored)).map(finding => maskedFinding(finding, run.knownSecrets));
         // no successful answer to compare with (the API is down, the token has
         // expired): none of the tests ran, which mustn't pass for finding nothing
         const baseline = run.checks.find(({ id }) => id === 'baseline');
         if (baseline?.outcome === 'unclear' && !signal?.aborted) {
           item.outcome = 'skipped';
           item.failed = true;
-          item.note = `It could not be tested: ${baseline.note}`;
+          item.note = `It could not be tested: ${masked(baseline.note)}`;
         }
       } catch (err) {
         item.failed = true;
-        item.note = `It could not be tested: ${err instanceof Error ? err.message : String(err)}`;
+        item.note = maskText(`It could not be tested: ${err instanceof Error ? err.message : String(err)}`, await secretsOf(request._id));
       }
     } else {
       // never sent: it would change things. What its last kept response showed, if it has one
       const [latest] = (await models.response.findByParentId(request._id)).sort((a, b) => b.created - a.created);
       if (latest && !latest.error && latest.statusCode) {
         item.outcome = 'audited';
-        item.url = shownUrl(latest.url);
+        // (what it was sent with isn't at hand: what the collection has)
+        const secrets = await secretsOf(request._id);
+        item.url = maskedUrl(latest.url, secrets);
         item.note = `A ${request.method} isn't sent again: this is from its last response.`;
-        item.findings = withoutIgnored(await auditStoredResponse(latest), ignored);
+        item.findings = withoutIgnored(await auditStoredResponse(latest), ignored).map(finding => maskedFinding(finding, secrets));
       } else {
         item.note = `A ${request.method} isn't sent again, and it has no response to look at: send it first.`;
       }

@@ -8,7 +8,7 @@ export const JWS_KEY_ALGORITHMS = ['RS256', 'RS384', 'RS512', 'PS256', 'PS384', 
 
 const base64Url = (input: Buffer | string) => Buffer.from(input).toString('base64url');
 
-export function signJws(header: Record<string, unknown>, claims: Record<string, unknown>, key: string | Buffer): string {
+export function signJws(header: Record<string, unknown>, claims: Record<string, unknown>, key: string | Buffer | crypto.KeyObject): string {
   const algorithm = String(header.alg);
   if (![...JWS_SECRET_ALGORITHMS, ...JWS_KEY_ALGORITHMS].includes(algorithm)) {
     throw new Error(`A JWT can't be signed with ${algorithm}: use one of ${[...JWS_SECRET_ALGORITHMS, ...JWS_KEY_ALGORITHMS].join(', ')}`);
@@ -18,7 +18,7 @@ export function signJws(header: Record<string, unknown>, claims: Record<string, 
   if (algorithm.startsWith('HS')) {
     return `${signingInput}.${base64Url(crypto.createHmac(hash, key).update(signingInput).digest())}`;
   }
-  const privateKey = crypto.createPrivateKey(key);
+  const privateKey = key instanceof crypto.KeyObject ? key : crypto.createPrivateKey(key);
   const signature = crypto.sign(hash, Buffer.from(signingInput), algorithm.startsWith('ES')
     ? { key: privateKey, dsaEncoding: 'ieee-p1363' }
     : algorithm.startsWith('PS')

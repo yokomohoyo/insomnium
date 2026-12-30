@@ -27,7 +27,7 @@ window.app = electron.app;
 jest.mock('uuid', () => ({ v4: () => (jest.requireActual('node:crypto') as typeof import('node:crypto')).randomUUID() }));
 
 // an API in place of libcurl: each hop is one call to it
-interface Hop { url: string; method: string; headers: Record<string, string>; cookies: Record<string, string>; certificates: number }
+interface Hop { url: string; method: string; headers: Record<string, string>; cookies: Record<string, string>; certificates: number; fresh: boolean }
 interface Answer { status?: number; headers?: [string, string][]; body?: string }
 let api: (hop: Hop) => Answer | Promise<Answer>;
 let hops: Hop[];
@@ -36,7 +36,7 @@ const mockCurl = async ({ finalUrl, req, certificates }: any) => {
   const host = new URL(finalUrl).hostname;
   const jar = req.settingSendCookies ? req.cookieJar.cookies.filter(({ domain }: any) => domain === host) : [];
   const hop: Hop = {
-    url: finalUrl, method: req.method, certificates: certificates.length,
+    url: finalUrl, method: req.method, certificates: certificates.length, fresh: !!req.freshConnection,
     headers: Object.fromEntries(req.headers.map(({ name, value }: any) => [name.toLowerCase(), value])),
     cookies: Object.fromEntries(jar.map(({ key, value }: any) => [key, value])),
   };
@@ -104,6 +104,15 @@ describe('sending as test users', () => {
     sendAsTestUser(requestId, await openTestUser(workspaceId, environmentId), { checkUrl: onlyApi }, options);
 
   describe('signing in', () => {
+    it('goes on a connection of its own, as does all that is sent for a user', async () => {
+      await signInTestUser(ana._id, { checkUrl: onlyApi });
+      const usual = api;
+      api = hop => new URL(hop.url).pathname === '/token' ? { body: '{"access_token":"made-token-0001"}', headers: [['Content-Type', 'application/json']] } : usual(hop);
+      const orders = await request({ authentication: { type: 'oauth2', grantType: 'client_credentials', accessTokenUrl: `${HOST}/token`, clientId: 'app', clientSecret: 's' } });
+      await send(orders._id, ana._id);
+      expect(hops.map(({ url, fresh }) => [new URL(url).pathname, fresh])).toEqual([['/login', true], ['/home', true], ['/token', true], ['/orders', true]]);
+    });
+
     it("keeps each user's cookies apart, and the collection's alone", async () => {
       expect(await signInTestUser(ana._id, { checkUrl: onlyApi })).toMatchObject({ statusCode: 200, url: `${HOST}/login`, method: 'POST' });
       await signInTestUser(ben._id, {});
@@ -567,7 +576,8 @@ describe('sending as test users', () => {
       const orders = await request({ preRequestScript: "insomnia.request.headers.add({ key: 'X-Auth-Token', value: insomnia.environment.get('token') });" });
       api = () => ({ body: '{"orders":[1,2,3]}' });
       await runRequestSecurityTests(orders._id, { environmentId: ana._id, otherEnvironmentId: ben._id, rateLimitRequests: 0 });
-      expect(new Set(hops.map(({ headers }) => headers['x-auth-token']))).toEqual(new Set(['Ana-token-1', 'Ben-token-1']));
+      // (and once without)
+      expect(new Set(hops.map(({ headers }) => headers['x-auth-token']).filter(Boolean))).toEqual(new Set(['Ana-token-1', 'Ben-token-1']));
     });
   });
 

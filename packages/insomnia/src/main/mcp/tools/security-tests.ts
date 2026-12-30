@@ -3,12 +3,12 @@ import { z } from 'zod';
 
 import { getRenderContext, KEEP_ON_ERROR, render, RENDER_PURPOSE_GENERAL } from '../../../common/render';
 import { ignoredRules } from '../../../common/security-rules';
-import { isSafeToRepeat, RATE_LIMIT_MOST, RATE_LIMIT_REQUESTS, securityTestMaxRequests } from '../../../common/security-tests';
+import { isSafeToRepeat, RATE_LIMIT_MOST, RATE_LIMIT_REQUESTS, reportedCheck, securityTestMaxRequests } from '../../../common/security-tests';
 import * as models from '../../../models';
 import { isEventStreamRequest, isRequest, type Request } from '../../../models/request';
 import { fetchRequestData } from '../../../network/network';
 import { listRunnableRequests } from '../../../network/runner';
-import { runSecurityChecks, securityRunMaxRequests } from '../../../network/security-run';
+import { maskedCheck, maskedFinding, runSecurityChecks, securityRunMaxRequests } from '../../../network/security-run';
 import { runRequestSecurityTests } from '../../../network/security-tests';
 import { checkAskedHosts, hostsToAsk, testPauseOf } from './run-hosts';
 import { CHANGED_WHILE_ASKED, fail, findWorkspaceForRequest, foreignEnvironment, json, notFound, redactUrl, sendStateOf, withoutIgnoredSecurityRules } from './util';
@@ -103,7 +103,7 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
         return fail(CHANGED_WHILE_ASKED);
       }
       try {
-        const { checks, findings, requests } = await runRequestSecurityTests(requestId, {
+        const { checks, findings, requests, knownSecrets } = await runRequestSecurityTests(requestId, {
           ...(environmentId === undefined ? {} : { environmentId }),
           otherEnvironmentId,
           lowerEnvironmentId,
@@ -112,7 +112,7 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
           pause: await testPauseOf(workspace?._id),
           checkUrl: checkAskedHosts(goesTo.hosts),
         });
-        return json({ requestId, checks, requests, ...await withoutIgnoredSecurityRules(requestId, findings) });
+        return json({ requestId, checks: checks.map(check => maskedCheck(reportedCheck(check), knownSecrets)), requests, ...await withoutIgnoredSecurityRules(requestId, findings.map(finding => maskedFinding(finding, knownSecrets))) });
       } catch (err) {
         return fail(`the security tests could not run: ${(err as Error).message}`);
       }

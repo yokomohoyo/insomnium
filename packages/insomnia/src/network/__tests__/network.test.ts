@@ -157,6 +157,26 @@ describe('sendCurlAndWriteTimeline()', () => {
     });
   });
 
+  it('keeps its connections, but for a send that asks for one of its own', async () => {
+    const workspace = await models.workspace.create();
+    const settings = await models.settings.getOrCreate();
+    const renderedRequest = await getRenderedRequest({ request: newRequest({ _id: 'req_fresh', parentId: workspace._id, url: 'http://localhost' }) });
+    const optionsOf = async (patch: object) =>
+      JSON.parse(String(bodyOf(await networkUtils.sendCurlAndWriteTimeline({ ...renderedRequest, ...patch }, [], null, settings)))).options;
+
+    const usual = await optionsOf({});
+    expect(Object.keys(usual)).not.toEqual(expect.arrayContaining(['FRESH_CONNECT']));
+    expect(Object.keys(usual)).not.toEqual(expect.arrayContaining(['FORBID_REUSE']));
+    expect(await optionsOf({ freshConnection: false })).toEqual(usual);
+    expect(await optionsOf({ freshConnection: true })).toEqual({ ...usual, FRESH_CONNECT: true, FORBID_REUSE: true });
+
+    // what's sent for a test (a token request, a tag's) too, unless it says otherwise
+    const inScope = async (patch: object) => JSON.parse(String(bodyOf(
+      await networkUtils.sendCurlAndWriteTimeline({ ...renderedRequest, ...patch }, [], null, settings, undefined, { freshConnection: true })))).options;
+    expect(await inScope({})).toMatchObject({ FRESH_CONNECT: true });
+    expect(await inScope({ freshConnection: false })).toEqual(usual);
+  });
+
   it('sends a urlencoded', async () => {
     const workspace = await models.workspace.create();
     const settings = await models.settings.getOrCreate();

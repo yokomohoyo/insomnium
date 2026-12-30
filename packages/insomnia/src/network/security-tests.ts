@@ -2,24 +2,18 @@
 // send and what the answers mean): renders the request as Send does, then
 // sends each variant of it. Nothing sent here is kept: no response in the
 // history, no cookie in the jar.
-import fs from 'node:fs';
-
 import clone from 'clone';
 
-import { RENDER_PURPOSE_SEND, type RenderedRequest, type SendScope } from '../common/render';
-import { type AuditFinding, auditResponse, sentRequest } from '../common/response-audit';
-import { CREDENTIAL_HEADER, type ProbeExchange, type ProbeVariant, runSecurityTests, type SecurityTestResult, urlCredentials, withUrlCredentialsOf } from '../common/security-tests';
-import { testUserGuard } from '../common/test-users';
+import { refusalTextOf } from '../common/access-matrix';
+import type { RenderedRequest, SendScope } from '../common/render';
+import { type AuditFinding, auditResponse } from '../common/response-audit';
+import { type ProbeVariant, runSecurityTests, type SecurityTestEvidence, type SecurityTestResult, type SentExchange, withUrlCredentialsOf } from '../common/security-tests';
+import * as models from '../models';
 import type { Cookie } from '../models/cookie-jar';
 import { isRequest } from '../models/request';
-import { getBoundedBodyBuffer } from '../models/response';
-import { runPreRequestScript } from '../scripting/request-scripts';
 import { authHeaderNames, getAuthHeaders, getAuthQueryParamsList } from './authentication';
-import { cancelCurlAndWriteTimeline, fetchRequestData, sendCurlAndWriteTimeline, transformUrl, tryToInterpolateRequest, tryToTransformRequestWithPlugins } from './network';
-import { sleep } from './runner';
-
-// as much of each answer as is compared
-const BODY_BYTES = 256 * 1024;
+import { cancelOn, environmentSecrets, freeze, renderForTest, signsEachSend, TestSender, withoutCredentials } from './frozen-send';
+import { fetchRequestData, transformUrl } from './network';
 
 export interface SecurityTestOptions {
   // in place of the workspace's active environment
@@ -32,6 +26,10 @@ export interface SecurityTestOptions {
   // how many times in a row to send it, looking for a rate limit: 100 when
   // left out, 0 for none
   rateLimitRequests?: number | null;
+  // one check alone, by its id, to see whether what it found is still so
+  only?: string;
+  // of that check, the one parameter that was found
+  part?: string;
   signal?: AbortSignal;
   // milliseconds between the requests, but for those that look for a rate limit
   pause?: number;
@@ -42,7 +40,13 @@ export interface SecurityTestOptions {
 
 // A request's tests, with what its own answer showed (response-audit.ts) while
 // it was there to look at: a run over a collection reports both
-export interface SecurityTestRun extends SecurityTestResult {
+//
+// The evidence and the secrets are for keeping a finding of it, masked: what
+// passes a run on (an AI client, a report) names the fields it wants, and never
+// takes the whole.
+export interface SecurityTestRun extends SecurityTestResult, SecurityTestEvidence {
+  // the credentials that went, and their parts
+  knownSecrets: string[];
   // empty when the request itself got no answer
   responseFindings: AuditFinding[];
   // the request's URL as sent, without what its auth adds to the query
@@ -65,24 +69,18 @@ const withoutCookiesOf = (first: RenderedRequest, identity: RenderedRequest): Re
   };
 };
 
-const remove = (path?: string) => path ? fs.promises.rm(path, { force: true }).catch(() => undefined) : undefined;
-
-export async function runRequestSecurityTests(requestId: string, { environmentId, otherEnvironmentId, lowerEnvironmentId, rateLimitRequests, pause = 0, signal, checkUrl }: SecurityTestOptions = {}): Promise<SecurityTestRun> {
-  const { request, workspace, environment, settings, clientCertificates, caCert } = await fetchRequestData(requestId);
+export async function runRequestSecurityTests(requestId: string, { environmentId, otherEnvironmentId, lowerEnvironmentId, rateLimitRequests, only, part, pause = 0, signal, checkUrl }: SecurityTestOptions = {}): Promise<SecurityTestRun> {
+  const data = await fetchRequestData(requestId);
+  const { request, workspace, environment } = data;
   if (!isRequest(request)) {
     throw new Error('Only an HTTP request has security tests');
   }
   const envId = environmentId === undefined ? environment._id : environmentId || '';
-  const scope: SendScope | undefined = checkUrl && { checkUrl, signal };
-  // the pre-request script first, as Send runs it, for each user: it may sign
-  // the request with its environment's key
-  const render = async (id: string) => {
-    const checkUser = await testUserGuard(workspace._id, id);
-    const scripted = await runPreRequestScript(request, { environmentId: id || null });
-    const rendered = await tryToInterpolateRequest(scripted.request, id, RENDER_PURPOSE_SEND, undefined, scripted.variables, false, scope);
-    checkUser(rendered.request);
-    return tryToTransformRequestWithPlugins(rendered);
-  };
+  const scope: SendScope | undefined = checkUrl && { checkUrl, signal, freshConnection: true };
+  const sender = new TestSender(data, { scope, signal, pause });
+  const baseEnvironment = await models.environment.getOrCreateForParentId(workspace._id);
+  sender.know(await environmentSecrets([baseEnvironment._id, envId, otherEnvironmentId || '', lowerEnvironmentId || '']));
+  const render = (id: string) => renderForTest(request, workspace._id, id, scope);
   const base = await render(envId);
   const other = otherEnvironmentId ? withoutCookiesOf(base, await render(otherEnvironmentId)) : null;
   const lower = lowerEnvironmentId ? withoutCookiesOf(base, await render(lowerEnvironmentId)) : null;
@@ -95,23 +93,25 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
 
   // what the request's own answer shows, from the first time it's sent as it is
   let responseFindings: AuditFinding[] | undefined;
-  let sentAny = false;
-  const send = async (variant: ProbeVariant): Promise<ProbeExchange> => {
+  // and the request as it went then, for what's sent with another token
+  let first: { frozen: RenderedRequest; authHeaders: string[]; authParameters: string[] } | undefined;
+  const send = async (variant: ProbeVariant, inBurst = false): Promise<SentExchange> => {
+    if (variant.token || variant.withoutLogins) {
+      if (!first) {
+        throw new Error('the request as it is comes first');
+      }
+      const { frozen, ...auth } = first;
+      return variant.token ? sender.sendWithToken(frozen, variant.token.from, variant.token.to, auth) : sender.sendWithoutLogins(frozen, variant.withoutLogins || [], auth);
+    }
     // (another identity's credentials, for the first one's URL)
     const identity = variant.asOther && other ? other : variant.asLower && lower ? lower : base;
-    const probe: RenderedRequest = clone(identity);
+    const probe: RenderedRequest = variant.withoutCredentials ? withoutCredentials(identity) : clone(identity);
     probe.url = variant.url || (identity === base ? url : withUrlCredentialsOf(url, transformUrl(identity.url, identity.parameters, identity.segmentParams, [], identity.settingEncodeUrl).finalUrl));
     probe.parameters = [];
     probe.segmentParams = [];
     // one answer at a time, and nothing kept from it
     probe.settingFollowRedirects = 'off';
     probe.settingStoreCookies = false;
-    if (variant.withoutCredentials) {
-      probe.authentication = {};
-      probe.settingSendCookies = false;
-      probe.cookies = [];
-      probe.headers = probe.headers.filter(({ name }) => !CREDENTIAL_HEADER.test(name));
-    }
     const replaced = Object.keys(variant.headers || {}).map(name => name.toLowerCase());
     if (replaced.includes('authorization')) {
       // what the auth would send, here rather than in the send, so the
@@ -125,53 +125,34 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
       ...probe.headers.filter(({ name }) => !replaced.includes(name.toLowerCase())),
       ...Object.entries(variant.headers || {}).map(([name, value]) => ({ name, value })),
     ];
-    const { finalUrl: sentUrl } = transformUrl(probe.url, [], [], probe.authentication, probe.settingEncodeUrl);
-    // (sent as it is again: the rate limit test's)
-    if (sentAny && Object.keys(variant).length) {
-      await sleep(pause, signal);
-    }
-    sentAny = true;
+    const isPlain = !Object.keys(variant).length;
     const authHeaders = authHeaderNames(identity.authentication);
-    const sentInUrl = urlCredentials(sentUrl, getAuthQueryParamsList(identity.authentication).map(({ name }) => name));
-    if (signal?.aborted) {
-      throw new Error('Stopped');
+    const authParameters = getAuthQueryParamsList(identity.authentication).map(({ name }) => name);
+    let timeline: { name: string; value: string }[] = [];
+    let contentType: string | undefined;
+    const answer = await sender.send(probe, {
+      authHeaders,
+      authParameters,
+      // (the rate limit test's burst has none)
+      noPause: inBurst,
+      reusesConnection: inBurst,
+      // a client certificate says who sends it as well
+      withoutCertificates: variant.withoutCredentials,
+      onSent: (sent, type) => {
+        [timeline, contentType] = [sent, type];
+      },
+    });
+    if (isPlain && !first) {
+      // (its headers have the auth's now)
+      first = { frozen: await freeze(probe, scope, answer), authHeaders, authParameters };
     }
-
-    const response = await sendCurlAndWriteTimeline(probe, clientCertificates, caCert, settings, signal, scope);
-    try {
-      let timeline: { name: string; value: string }[] = [];
-      try {
-        timeline = response.timelinePath ? JSON.parse(await fs.promises.readFile(response.timelinePath, 'utf8')) : [];
-      } catch {
-        // compared without what was sent
-      }
-      const { headers: sent } = sentRequest(timeline);
-      if ('error' in response && response.error) {
-        return { statusCode: 0, headers: [], body: '', sent, authHeaders, sentInUrl, error: response.error };
-      }
-      const answer = response as { statusCode?: number; headers?: { name: string; value: string }[]; bodyPath?: string; bodyCompression?: 'zip' | null };
-      const body = answer.bodyPath ? (await getBoundedBodyBuffer(answer, BODY_BYTES)).buffer.toString('utf8') : '';
-      if (!responseFindings && !Object.keys(variant).length) {
-        responseFindings = auditResponse({
-          url: ('url' in response && response.url) || url,
-          statusCode: answer.statusCode || 0,
-          headers: answer.headers || [],
-          contentType: 'contentType' in response ? response.contentType : undefined,
-          body,
-          timeline,
-        });
-      }
-      return { statusCode: answer.statusCode || 0, headers: answer.headers || [], body, sent, authHeaders, sentInUrl };
-    } finally {
-      await remove(response.timelinePath);
-      await remove('bodyPath' in response ? response.bodyPath : undefined);
+    if (isPlain && !responseFindings && !answer.error) {
+      responseFindings = auditResponse({ url: answer.url, statusCode: answer.statusCode, headers: answer.headers, contentType, body: answer.body, timeline });
     }
+    return answer;
   };
 
-  const stop = () => {
-    cancelCurlAndWriteTimeline(base._id).catch(() => undefined);
-  };
-  signal?.addEventListener('abort', stop);
+  const done = cancelOn(signal, base._id);
   try {
     const result = await runSecurityTests({
       method: base.method,
@@ -180,11 +161,15 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
       hasOther: Boolean(other),
       hasLower: Boolean(lower),
       rateLimitRequests,
+      refusalText: refusalTextOf(workspace),
+      signedEachTime: signsEachSend(base.authentication),
+      only,
+      part,
       send,
       signal,
     });
-    return { ...result, responseFindings: responseFindings || [], url };
+    return { ...result, knownSecrets: [...sender.secrets], responseFindings: responseFindings || [], url };
   } finally {
-    signal?.removeEventListener('abort', stop);
+    done();
   }
 }

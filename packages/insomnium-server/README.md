@@ -137,7 +137,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
 
 ## Security checks in CI
 
-`security` is the app's [Security Checks](../../docs/security-checks.md#a-whole-collection) for a pipeline, by the OWASP API Security Top 10. It tests each GET and HEAD in the collection (sent again up to 111 times, changed a little each time; 100 of those are in a row, looking for a rate limit) and looks at their answers. Any other request is never sent. Nothing sent is kept.
+`security` is the app's [Security Checks](../../docs/security-checks.md#a-whole-collection) for a pipeline, by the OWASP API Security Top 10. It tests each GET and HEAD in the collection (sent again up to 119 times, changed a little each time; 100 of those are in a row, looking for a rate limit) and looks at their answers. Any other request is never sent. Nothing sent is kept.
 
 The app asks before it sends anything. A pipeline has nobody to ask, so the go-ahead is on the command line, every time: `--i-may-test-this-api`. It has no default, no other spelling, and isn't read from the environment or a collection.
 

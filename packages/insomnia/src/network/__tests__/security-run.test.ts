@@ -20,6 +20,8 @@ const tested = (patch: Partial<SecurityTestRun> = {}): SecurityTestRun => ({
   requests: 9,
   checks: [{ id: 'baseline', title: 'The request as it is', outcome: 'passed', note: 'It answered 200.' }],
   findings: [finding('no-credentials', 'high', { owasp: 'API2:2023 Broken Authentication' })],
+  evidence: new Map(),
+  knownSecrets: [],
   responseFindings: [finding('nosniff-missing', 'low'), finding('secret-in-url', 'medium', { evidence: 'token' })],
   ...patch,
 });
@@ -302,11 +304,11 @@ paths:
     const { requests } = await collection();
 
     // (the event stream is a GET too, and isn't sent)
-    expect(securityRunMaxRequests(requests)).toBe(111);
+    expect(securityRunMaxRequests(requests)).toBe(119);
     expect(securityRunMaxRequests([])).toBe(0);
     // fewer or more with another burst, none of it with 0
-    expect(securityRunMaxRequests(requests, 15)).toBe(26);
-    expect(securityRunMaxRequests(requests, 0)).toBe(11);
+    expect(securityRunMaxRequests(requests, 15)).toBe(34);
+    expect(securityRunMaxRequests(requests, 0)).toBe(19);
   });
 });
 
