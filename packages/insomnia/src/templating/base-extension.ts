@@ -1,6 +1,8 @@
 import { AUTH_OAUTH_2 } from '../common/constants';
 import { database as db } from '../common/database';
 import { withFolderSettings } from '../common/folder-inheritance';
+import type { SendScope } from '../common/render';
+import { isTestUserOf, testUserIdentity } from '../common/test-users';
 import type { BaseModel } from '../models';
 import * as models from '../models/index';
 import { getAuthStrategies } from '../models/request';
@@ -128,12 +130,16 @@ export default class BaseExtension {
         return answer;
       };
     }
+    const scope: SendScope | undefined = renderContext.getSendScope?.();
+    const environmentId: string | undefined = renderContext.getEnvironmentId?.();
+    // a test user's tags read its own cookies, tokens and responses
+    const isTestUser = () => isTestUserOf(renderMeta.workspaceId, environmentId);
     // Define a helper context with utils
     const helperContext: HelperContext = {
       ...appContext,
       // @ts-expect-error -- TSCONVERSION
       ...pluginContexts.store.init(this._plugin),
-      ...pluginContexts.network.init(renderContext.getEnvironmentId?.()),
+      ...pluginContexts.network.init(renderContext.getEnvironmentId?.(), scope),
       context: renderContext,
       meta: renderMeta,
       renderPurpose,
@@ -168,16 +174,18 @@ export default class BaseExtension {
               }
               const rendered = await Promise.all(Object.entries(auth).map(async ([key, value]) =>
                 [key, typeof value === 'string' && value.includes('{') ? await templating.render(value, { context: renderContext }) : value]));
-              return findToken(requestId, Object.fromEntries(rendered));
+              return findToken(requestId, Object.fromEntries(rendered), await isTestUser() ? await testUserIdentity(environmentId!) : undefined);
             },
           },
           cookieJar: {
-            getOrCreateForWorkspace: (workspace: any) => {
-              return models.cookieJar.getOrCreateForParentId(workspace._id);
+            getOrCreateForWorkspace: async (workspace: any) => {
+              return scope?.cookieJar ?? models.cookieJar.getForSending(workspace._id, environmentId);
             },
           },
           response: {
-            getLatestForRequestId: models.response.getLatestForRequest,
+            getLatestForRequestId: async (requestId: string, from: string | null) => await isTestUser()
+              ? models.response.getLatestForTestUser(requestId, await models.cookieJar.getForTestUser(environmentId!))
+              : models.response.getLatestForRequest(requestId, from),
             getBodyBuffer: models.response.getBodyBuffer,
           },
         },

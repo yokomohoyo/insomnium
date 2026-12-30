@@ -10,7 +10,7 @@ import { getAuthHeaders } from '../../network/authentication';
 import { parseGrpcUrl } from '../../network/grpc/parse-grpc-url';
 import { type FetchedProto, fetchProto, type ProtoFetchTokens } from '../../network/grpc/proto-fetcher';
 import { writeProtoFile } from '../../network/grpc/write-proto-file';
-import { checkRequestPolicy } from '../../network/request-policy';
+import { checkGrpcPolicy } from '../../network/request-policy';
 import { guard } from '../../utils/guard';
 import { assertGrpcAuthSupported, getGrpcCredentials } from '../network/grpc-credentials';
 import { type GrpcStatus, plainMetadata } from '../network/grpc-metadata';
@@ -85,7 +85,7 @@ export interface MethodDefs {
 }
 const getMethodsFromReflection = async (host: string, metadata: GrpcRequestHeader[], parentId?: string | null): Promise<MethodDefs[]> => {
   const { url, enableTls } = parseGrpcUrl(host);
-  checkRequestPolicy(`${enableTls ? 'https' : 'http'}://${url}`);
+  checkGrpcPolicy(url, enableTls);
   const credentials = await getGrpcCredentials(url, enableTls, parentId);
   const client = await makeGrpcClient(url, enableTls, await models.settings.getOrCreate(), options =>
     new grpcReflection.Client(url, credentials, { ...grpcOptions, ...options }, filterDisabledMetaData(metadata)));
@@ -347,7 +347,7 @@ async function buildGrpcMetadata(request: RenderedGrpcRequest): Promise<Metadata
   assertGrpcAuthSupported((request as any).authentication);
   const base = filterDisabledMetaData(request.metadata);
   const authHeaders = await getAuthHeaders(
-    { _id: request._id, method: '', body: {}, authentication: (request as any).authentication } as any,
+    { _id: request._id, method: '', body: {}, authentication: (request as any).authentication, testEnvironmentId: request.testEnvironmentId } as any,
     request.url,
   );
   for (const h of authHeaders) {

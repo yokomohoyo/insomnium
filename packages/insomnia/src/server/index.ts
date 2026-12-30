@@ -6,12 +6,16 @@
 import fs from 'node:fs';
 
 import { version } from '../../package.json';
+import { expectationFor, matrixMaxRequests, refusalTextOf, SIGNED_OUT_ROLE } from '../common/access-matrix';
 import { chooseFuzz, fuzzPlanSize } from '../common/fuzz';
 import { ignoredRules } from '../common/security-rules';
+import { listTestUsers } from '../common/test-users';
 import { redactUrl } from '../main/mcp/tools/util';
 import { loadMockRoutes, mockPathOf } from '../mock/mock-routes';
 import { startMockServer } from '../mock/mock-server';
 import * as models from '../models';
+import { matrixHtmlReport, matrixJsonReport, matrixMarkdownReport } from '../network/access-matrix-report';
+import { matrixRequestIds, matrixRows, matrixUsers, runAccessMatrix } from '../network/access-matrix-run';
 import { fuzzCsv, fuzzJson } from '../network/fuzz-report';
 import { FUZZ_MAX_ATTEMPTS, listFuzzPoints, runFuzz } from '../network/fuzz-run';
 import { loadCsvReport, loadHtmlReport, loadJsonReport } from '../network/load-report';
@@ -20,11 +24,12 @@ import { runLoadTest } from '../network/load-test';
 import { compareRuns, parseBaseline } from '../network/run-compare';
 import { csvReport, htmlReport, jsonReport, junitReport, resultName } from '../network/run-files';
 import { requestRunStats } from '../network/run-stats';
-import { runRequests } from '../network/runner';
+import { listRunnableRequests, runRequests } from '../network/runner';
 import { baselineMatcher, readBaseline } from '../network/security-baseline';
 import { securityJsonReport, securityMarkdownReport, securitySarifReport } from '../network/security-report';
 import { securityHtmlReport } from '../network/security-report-html';
 import { runSecurityChecks } from '../network/security-run';
+import { hostsOf } from '../network/test-send';
 import { parseConfig, type ServerConfig, USAGE } from './config';
 import { ownDataFolder } from './data-folder';
 import { assertMayFuzz, failsFuzz, findFuzzRequest, formatAttempt, formatFuzzSummary, FUZZ_USAGE, type FuzzConfig, parseFuzzConfig } from './fuzz';
@@ -33,7 +38,7 @@ import { formatLoadSummary, LOAD_USAGE, type LoadConfig, parseLoadConfig } from 
 import { MOCK_USAGE, type MockConfig, parseMockConfig } from './mock';
 import { formatComparison, formatResult, formatSummary } from './report';
 import { parseRunConfig, readDataFile, RUN_USAGE, type RunConfig, selectRequests } from './run';
-import { failsRun, findOtherEnvironments, formatInventory, formatItem, formatSecuritySummary, parseSecurityConfig, SECURITY_USAGE, type SecurityConfig } from './security';
+import { applyUserVariables, failsMatrix, failsRun, findOtherEnvironments, formatInventory, formatItem, formatMatrix, formatSecuritySummary, parseSecurityConfig, SECURITY_USAGE, type SecurityConfig } from './security';
 import { loadWorkspaces, startServer } from './server';
 import { team } from './team';
 
@@ -109,6 +114,65 @@ async function run(argv: string[]) {
   return summary.requests.failed || comparison?.slower ? 1 : 0;
 }
 
+// security --matrix: 0 when every expectation held, 1 when one didn't or wasn't
+// settled, 2 when there's nothing to run
+async function accessMatrix(config: SecurityConfig) {
+  const parts = [];
+  try {
+    const workspaces = await loadWorkspaces(config);
+    const chosen = new Set((await selectRequests(workspaces, config.folder)).map(({ request }) => request._id));
+    for (const workspace of workspaces) {
+      const requests = (await listRunnableRequests(workspace._id)).filter(({ request }) => chosen.has(request._id));
+      const users = matrixUsers(await listTestUsers(workspace._id));
+      if (requests.length && !users.length) {
+        console.error(`[security] ${workspace.name} has no test users, so its requests aren't tested`);
+      } else if (requests.length) {
+        parts.push({ workspace, requests, users });
+      }
+    }
+    if (!parts.length) {
+      throw new Error('Nothing to test: no collection has both test users and requests. A sub environment is marked as a test user in Manage Environments');
+    }
+    const rows = parts.map(({ requests, users }) => ({ rows: matrixRows(requests), roles: [SIGNED_OUT_ROLE, ...users.map(({ role }) => role)] }));
+    if (!rows.some(({ rows }) => rows.some(({ notSent }) => !notSent))) {
+      throw new Error('Nothing to test: only GET and HEAD requests are sent, and there are none');
+    }
+    if (!rows.some(({ rows, roles }) => rows.some(row => !row.notSent && roles.some(role => expectationFor(row, role))))) {
+      throw new Error('Nothing to test: no GET or HEAD request says who may make it. Set that in Security Checks, under Access');
+    }
+    await applyUserVariables(parts.flatMap(({ users }) => users), process.env);
+  } catch (err) {
+    console.error(`[security] ${(err as Error).message}`);
+    return 2;
+  }
+
+  const done = [];
+  for (const { workspace, requests, users } of parts) {
+    print(`[security] ${workspace.name}: up to ${matrixMaxRequests(matrixRows(requests), users) + users.filter(({ signInRequestId }) => signInRequestId).length} requests, as ${users.map(({ name, role }) => `${name} (${role})`).join(', ')} and signed out, sending to ${config.allowedHosts.includes('*') ? 'any host' : config.allowedHosts.join(', ')}`);
+    users.filter(({ signInRequestId }) => !signInRequestId).forEach(({ name }) => print(`[security] ${name} has no sign-in request, so it isn't signed in first`));
+    const refusalText = refusalTextOf(workspace);
+    if (refusalText) {
+      print(`[security] a successful answer with this text counts as a refusal: ${JSON.stringify(refusalText)}`);
+    }
+    // what else the requests' tags would have sent, which may change things
+    const { changing } = await hostsOf(matrixRequestIds(matrixRows(requests), users, true), users.map(({ environmentId }) => environmentId));
+    changing.forEach(({ name, method, url }) => print(`[security] a response tag also sends "${name}": ${method} ${redactUrl(url)}`));
+    const summary = await runAccessMatrix({ workspaceId: workspace._id, requests, users, signIn: true });
+    print(formatMatrix(summary));
+    done.push({ name: workspace.name, summary });
+  }
+  if (config.markdown) {
+    await fs.promises.writeFile(config.markdown, matrixMarkdownReport(done));
+  }
+  if (config.html) {
+    await fs.promises.writeFile(config.html, matrixHtmlReport(done));
+  }
+  if (config.json) {
+    await fs.promises.writeFile(config.json, matrixJsonReport(done));
+  }
+  return done.some(({ summary }) => failsMatrix(summary)) ? 1 : 0;
+}
+
 // 0 when nothing as severe as --fail-on was found, 1 when something was, 2
 // when the checks couldn't start (the go-ahead not given, for one)
 async function security(argv: string[]) {
@@ -125,6 +189,9 @@ async function security(argv: string[]) {
   }
 
   console.log = console.info = console.debug = () => {};
+  if (config.matrix) {
+    return accessMatrix(config);
+  }
   let prepared;
   try {
     const workspaces = await loadWorkspaces(config);

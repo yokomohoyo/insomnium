@@ -6,6 +6,8 @@ import { describeByteSize, generateId, getSetCookieHeaders } from '../../common/
 import * as models from '../../models';
 import type { Response } from '../../models/response';
 import { metadataGuarded } from '../../network/metadata-hosts';
+import { assertPlainUrl } from '../../network/plain-url';
+import { hasRequestPolicy } from '../../network/request-policy';
 import { urlMatchesCertHost } from '../../network/url-matches-cert-host';
 import { setDefaultProtocol } from '../../utils/url/protocol';
 import { getCaBundle } from './ca-bundle';
@@ -134,6 +136,9 @@ const startCurlConnection = async (options: OpenCurlRequestOptions): Promise<voi
   try {
     if (!options.url) {
       throw new Error('URL is required');
+    }
+    if ((metadataGuarded() || hasRequestPolicy()) && !options.socketPath) {
+      assertPlainUrl(options.url);
     }
     const caCert = await models.caCertificate.findByParentId(options.workspaceId);
     const caCertficatePath = caCert?.disabled === false ? caCert.path : null;

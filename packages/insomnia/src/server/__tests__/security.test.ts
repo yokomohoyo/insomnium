@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 
 import { globalBeforeEach } from '../../__jest__/before-each';
 import * as models from '../../models';
+import type { AccessMatrixSummary } from '../../network/access-matrix-run';
 import type { SecurityRunItem, SecurityRunSummary } from '../../network/security-run';
-import { ALLOW_FLAG, failsRun, findOtherEnvironments, formatBaseline, formatInventory, formatItem, formatSecuritySummary, parseSecurityConfig, SECURITY_USAGE, untested } from '../security';
+import { ALLOW_FLAG, applyUserVariables, failsMatrix, failsRun, findOtherEnvironments, formatBaseline, formatInventory, formatItem, formatMatrix, formatSecuritySummary, parseSecurityConfig, SECURITY_USAGE, untested } from '../security';
 
 const HOSTS = { INSOMNIUM_ALLOWED_HOSTS: 'api.example.com, staging.example.com' };
 const ARGS = ['--collection', 'a.yaml', ALLOW_FLAG];
@@ -216,5 +217,60 @@ describe('findOtherEnvironments()', () => {
     await models.environment.getOrCreateForParentId(bare._id);
 
     expect([...await findOtherEnvironments([shop, pets, bare], 'Ben')]).toEqual([[shop._id, ids[0]], [pets._id, ids[1]]]);
+  });
+});
+
+describe('--matrix', () => {
+  it('needs the go-ahead as well', () => {
+    expect(parseSecurityConfig([...ARGS, '--matrix', '--folder', 'Admin', '--json', 'a.json'], HOSTS)).toMatchObject({ matrix: true, folder: 'Admin', json: 'a.json' });
+    expect(() => parseSecurityConfig(['--collection', 'a.yaml', '--matrix'], HOSTS)).toThrow(ALLOW_FLAG);
+    expect(parseSecurityConfig(ARGS, HOSTS)).not.toHaveProperty('matrix');
+  });
+
+  it('refuses the options that mean nothing to it, wherever they are', () => {
+    for (const option of [['--as', 'x'], ['--as-lower', 'x'], ['--env', 'x'], ['--rate-limit-requests', '5'], ['--fail-on', 'high'], ['--ignore', 'rate-limit'], ['--baseline', 'x'], ['--sarif', 'x']]) {
+      expect(() => parseSecurityConfig([...ARGS, ...option, '--matrix'], HOSTS)).toThrow(`--matrix can't be used with ${option[0]}`);
+      expect(() => parseSecurityConfig([...ARGS, '--matrix', ...option], HOSTS)).toThrow(option[0]);
+    }
+  });
+
+  describe("a user's own variables", () => {
+    beforeEach(globalBeforeEach);
+    const userOf = async (role: string, data: Record<string, unknown> = {}) => {
+      const environment = await models.environment.create({ parentId: 'env_base', name: role, data, testUser: { role } });
+      return { environmentId: environment._id, name: role, role };
+    };
+    const dataOf = async ({ environmentId }: { environmentId: string }) => (await models.environment.getById(environmentId))!.data;
+
+    it("go in that role's environments alone", async () => {
+      const [admin, power] = [await userOf('Admin', { password: '', host: 'a' }), await userOf('Power user (EU)')];
+      await applyUserVariables([admin, power], { INSOMNIUM_USER_ADMIN_VAR_password: 'one', INSOMNIUM_USER_POWER_USER__EU__VAR_password: 'two', INSOMNIUM_VAR_password: 'x' });
+      expect(await dataOf(admin)).toEqual({ password: 'one', host: 'a' });
+      expect(await dataOf(power)).toEqual({ password: 'two' });
+    });
+
+    it('stop the run when no role takes one, or two do', async () => {
+      const users = [await userOf('Admin'), await userOf('team a'), await userOf('Team-A')];
+      await expect(applyUserVariables(users, { INSOMNIUM_USER_ADMN_VAR_password: 'secret' })).rejects.toThrow('INSOMNIUM_USER_ADMN_VAR_password is for no test user');
+      await expect(applyUserVariables(users, { INSOMNIUM_USER_TEAM_A_VAR_password: 'secret' })).rejects.toThrow('more than one role: team a, Team-A');
+      await expect(applyUserVariables(users, { INSOMNIUM_USER_ADMN_VAR_password: 'secret' })).rejects.not.toThrow('secret');
+    });
+  });
+
+  it('fails on anything that is not every expectation held', () => {
+    const none = { expected: 1, unexpected: 0, unclear: 0, untested: 0, unset: 0, unsettled: 0, withExpectation: 1 };
+    const of = (patch: Partial<AccessMatrixSummary>): AccessMatrixSummary =>
+      ({ facts: { rows: [], columns: [], answers: new Map() }, rows: [], columns: [], cells: [], counts: none, untestable: [], answered: 4, rolesWithoutUser: [], refusalText: '', kept: new Map(), bodiesLeftOut: false, ...patch });
+    expect(failsMatrix(of({}))).toBe(false);
+    // (an answer nobody expected anything of doesn't)
+    expect(failsMatrix(of({ counts: { ...none, unclear: 2, untested: 3 } }))).toBe(false);
+    // (a renamed role's expectations are held against nobody)
+    expect(failsMatrix(of({ rolesWithoutUser: ['Auditor'] }))).toBe(true);
+    expect(formatMatrix(of({ rolesWithoutUser: ['Auditor'] }))).toContain('Not tested: Auditor');
+    expect(failsMatrix(of({ counts: { ...none, unexpected: 1 } }))).toBe(true);
+    expect(failsMatrix(of({ counts: { ...none, unclear: 1, unsettled: 1 } }))).toBe(true);
+    expect(failsMatrix(of({ untestable: [{ key: 'env_1', name: 'Ann', role: 'Admin', note: 'Its sign-in failed' }] }))).toBe(true);
+    expect(failsMatrix(of({ stopped: 'The run stopped early' }))).toBe(true);
+    expect(formatMatrix(of({ stopped: 'The run stopped early' }))).toContain('Failed: stopped early');
   });
 });

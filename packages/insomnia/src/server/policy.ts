@@ -1,5 +1,7 @@
+import { coversHost } from '../common/test-hosts';
 import { redactUrl } from '../main/mcp/tools/util';
 import { canonicalHost, isMetadataHost } from '../network/metadata-hosts';
+import { isPlainUrl } from '../network/plain-url';
 
 /**
  * The headless server's request policy. Only http and https, only to the
@@ -18,8 +20,12 @@ export const makeHostPolicy = (allowedHosts: string[]) => (url: string) => {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`Refusing to send to '${redactUrl(url)}': only http and https are allowed`);
   }
+  // (this sees a URL before it's encoded, too: what's sent has to be plain as it is)
+  if (!isPlainUrl(url, { international: true })) {
+    throw new Error(`Refusing to send to '${redactUrl(url)}': its host isn't written plainly, so it can't be checked`);
+  }
   const host = canonicalHost(parsed.hostname);
-  const listed = allowedHosts.some(pattern => pattern === host || (pattern.startsWith('*.') && host.endsWith(pattern.slice(1))));
+  const listed = allowedHosts.some(pattern => coversHost(pattern, host));
   if (isMetadataHost(host) && !listed) {
     throw new Error(`Refusing to send to ${host}: cloud metadata hosts are blocked unless INSOMNIUM_ALLOWED_HOSTS lists them`);
   }

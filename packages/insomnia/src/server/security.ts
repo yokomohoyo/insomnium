@@ -1,8 +1,12 @@
+import { type MatrixRow, SIGNED_OUT_ROLE } from '../common/access-matrix';
+import { changeEnvironmentData } from '../common/environment-secrets';
 import type { AuditSeverity } from '../common/response-audit';
 import { SECURITY_RULES } from '../common/security-rules';
 import { RATE_LIMIT_MOST, RATE_LIMIT_REQUESTS, securityTestMaxRequests } from '../common/security-tests';
 import * as models from '../models';
 import type { Workspace } from '../models/workspace';
+import { describeCell, notableCells, noteOf } from '../network/access-matrix-report';
+import type { AccessMatrixSummary, MatrixUser } from '../network/access-matrix-run';
 import type { BaselineComparison } from '../network/security-baseline';
 import type { SecurityRunItem, SecurityRunSummary } from '../network/security-run';
 import { sendingEnvironment } from './run';
@@ -26,6 +30,8 @@ export type FailOn = AuditSeverity | 'none';
 export interface SecurityConfig extends Sources {
   // the go-ahead: the flag was given
   allowed: boolean;
+  // the access matrix in place of the checks: who may make which request
+  matrix?: true;
   environment?: string;
   // a sub environment with another user's credentials, by name
   otherEnvironment?: string;
@@ -63,10 +69,21 @@ Exits 1 when a finding is as severe as --fail-on, or a request that should have
 been tested couldn't be (it got no successful answer to compare with, say); 2 when the run can't start. With --baseline, only a
 finding the baseline doesn't have fails the run.
 
+With --matrix, it compares who may make which request instead: each GET and HEAD
+is sent as each of the collection's test users, and signed out, and the answers are
+held against what the requests say each role may do. No other request is sent,
+but those a GET's response tag asks for: they're listed first. A user with a sign-in request
+is signed in first. Exits 1 when an answer isn't as expected, a user or a request
+with an expectation couldn't be tested or was unclear, a role with an expectation
+has no test user, or the run stopped early; 2 when it can't start, or nothing
+has an expectation. It takes --folder, --markdown,
+--html and --json, and none of the other options below.
+
 Run it only against an API you're allowed to test. ${ALLOW_FLAG} says
 that you are: it is required on the command line, every time.
 
 ${SOURCES_USAGE}
+  --matrix      run the access matrix
   --folder      only the requests in this folder: its name, or a path like "Users/Admin"
   --env         the sub environment to send with, by name
   --as          a sub environment holding another user's credentials, by name: each
@@ -94,12 +111,17 @@ Environment:
   INSOMNIUM_ALLOWED_HOSTS  comma-separated hosts the checks may send to; any by default,
                            except cloud metadata hosts, which must be listed
   INSOMNIUM_VAR_<name>     sets <name> in the environment, for secrets
+  INSOMNIUM_USER_<ROLE>_VAR_<name>  with --matrix, sets <name> in the environments of
+                           that role's test users: the role in upper case, with _
+                           for any other character than a letter or a digit
   INSOMNIUM_VALIDATE_SSL   false to skip certificate validation
   INSOMNIUM_ALLOWED_ENV    environment variables templates may read with {% env 'NAME' %}:
                            comma-separated names, or prefixes ending in *; none by default
   INSOMNIUM_ALLOWED_SECRETS secret-manager secrets templates may read, or prefixes
                            ending in *; none by default
 ${GIT_USAGE}`;
+
+const NOT_WITH_MATRIX = ['--env', '--as', '--as-lower', '--rate-limit-requests', '--fail-on', '--ignore', '--baseline', '--sarif'];
 
 export const parseSecurityConfig = (argv: string[], env: Record<string, string | undefined>): SecurityConfig => {
   const config: SecurityConfig = {
@@ -110,8 +132,10 @@ export const parseSecurityConfig = (argv: string[], env: Record<string, string |
     ...sendingEnvironment(env),
   };
 
+  const given = new Set<string>();
   for (let index = 0; index < argv.length; index++) {
     const option = argv[index];
+    given.add(option);
     const value = () => {
       const next = argv[++index];
       if (next === undefined || next.startsWith('--')) {
@@ -125,6 +149,9 @@ export const parseSecurityConfig = (argv: string[], env: Record<string, string |
     switch (option) {
       case ALLOW_FLAG:
         config.allowed = true;
+        break;
+      case '--matrix':
+        config.matrix = true;
         break;
       case '--env':
         config.environment = value();
@@ -183,6 +210,11 @@ export const parseSecurityConfig = (argv: string[], env: Record<string, string |
     }
   }
 
+  // refused, rather than ignored: the matrix has its own users, and its own reasons to fail
+  const unused = config.matrix ? NOT_WITH_MATRIX.filter(option => given.has(option)) : [];
+  if (unused.length) {
+    throw new Error(`--matrix can't be used with ${unused.join(', ')}`);
+  }
   requireSources(config);
   // the go-ahead: asked for by name, since there's nobody to ask
   if (!config.allowed) {
@@ -266,4 +298,66 @@ export const formatSecuritySummary = (summary: SecurityRunSummary, failOn: FailO
     fails ? `Failed: a ${what} is ${failOn} or worse (--fail-on ${failOn})` : failOn === 'none' ? 'Not failing on findings (--fail-on none)' : `Nothing ${baseline ? 'new is ' : ''}${failOn} or worse`,
     'A request with nothing found had none of these problems this once; that does not show the API is secure.',
   ].join('\n');
+};
+
+// ---- --matrix ----
+
+const USER_PREFIX = 'INSOMNIUM_USER_';
+const roleKey = (role: string) => `${USER_PREFIX}${role.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_VAR_`;
+
+// Each user's own variables, from the environment, into its environment. One
+// that no role takes stops the run, as the user would be sent without it
+export async function applyUserVariables(users: MatrixUser[], env: Record<string, string | undefined>) {
+  const given = Object.entries(env).filter((entry): entry is [string, string] => entry[0].startsWith(USER_PREFIX) && entry[1] !== undefined);
+  const roles = [...new Set(users.map(({ role }) => role))];
+  for (const [variable] of given) {
+    const taking = roles.filter(role => variable.startsWith(roleKey(role)) && variable.length > roleKey(role).length);
+    if (taking.length !== 1) {
+      throw new Error(taking.length
+        ? `${variable} is for more than one role: ${taking.join(', ')}. Give them names that differ by a letter or a digit`
+        : `${variable} is for no test user. The roles are: ${roles.map(role => `${role} (${roleKey(role)}<name>)`).join(', ')}`);
+    }
+  }
+  for (const { environmentId, role } of users) {
+    const set = Object.fromEntries(given.filter(([variable]) => variable.startsWith(roleKey(role))).map(([variable, value]) => [variable.slice(roleKey(role).length), value]));
+    const environment = Object.keys(set).length ? await models.environment.getById(environmentId) : null;
+    if (environment) {
+      await changeEnvironmentData(environment, { set });
+    }
+  }
+}
+
+// a mismatch, an expectation that wasn't settled, a user that couldn't be
+// tested, a role nobody has (it may have been renamed) or a run that stopped:
+// none of these is a pass
+export const failsMatrix = ({ counts, untestable, stopped, rolesWithoutUser }: AccessMatrixSummary) =>
+  counts.unexpected > 0 || counts.unsettled > 0 || untestable.length > 0 || rolesWithoutUser.length > 0 || Boolean(stopped);
+
+const rowName = ({ folders, name }: MatrixRow) => [...folders, name].join(' / ');
+
+export const formatMatrix = (summary: AccessMatrixSummary) => {
+  const { rows, columns, cells, counts, untestable, answered, stopped, rolesWithoutUser } = summary;
+  const nameOf = ({ key, name, role }: { key: string; name: string; role: string }) => key === SIGNED_OUT_ROLE ? name : `${name} (${role})`;
+  const lines = rows.flatMap((row, index) => [
+    `  ${rowName(row)}  ${row.method} ${row.url}`,
+    ...(row.notSent ? [`      ${row.notSent}`] : columns.map((column, at) => `      ${describeCell(cells[index][at])}  ${nameOf(column)}`)),
+  ]);
+  const notable = notableCells(summary);
+  if (notable.length) {
+    lines.push('', 'What to look at:', ...notable.map(({ row, column, cell }) => `  - ${rowName(row)}, ${nameOf(column)}: ${noteOf(cell)}`));
+  }
+  lines.push('', ...untestable.map(user => `Could not be tested: ${nameOf(user)}. ${noteOf(user)}`));
+  if (rolesWithoutUser.length) {
+    lines.push(`Not tested: ${rolesWithoutUser.join(', ')} (the requests expect something of ${rolesWithoutUser.length === 1 ? 'this role' : 'these roles'}, and no test user has ${rolesWithoutUser.length === 1 ? 'it' : 'them'})`);
+  }
+  if (stopped) {
+    lines.push(stopped);
+  }
+  lines.push(
+    `${counts.unexpected} not as expected, ${counts.expected} as expected, ${counts.unclear} unclear, ${counts.untested} not tested · ${answered} answered`,
+    failsMatrix(summary)
+      ? `Failed: ${[counts.unexpected && `${counts.unexpected} not as expected`, counts.unsettled && `${counts.unsettled} with an expectation not settled`, untestable.length && `${untestable.length} ${untestable.length === 1 ? 'user' : 'users'} not tested`, rolesWithoutUser.length && `${rolesWithoutUser.length} ${rolesWithoutUser.length === 1 ? 'role' : 'roles'} with no test user`, stopped && 'stopped early'].filter(Boolean).join(', ')}`
+      : 'Every expectation held, this once; that does not show the API is secure.',
+  );
+  return lines.join('\n');
 };

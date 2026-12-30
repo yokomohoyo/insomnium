@@ -180,6 +180,7 @@ It exits 1 when a finding is as severe as `--fail-on`, or when a request that sh
 | `--ignore` | rules to leave out, by id, comma-separated, on top of those the collection itself ignores (named at the start of the output). The ids are the bracketed names in the output |
 | `--baseline` | an earlier run's JSON report. Findings it has are known: still listed, and they don't fail the run |
 | `--markdown`, `--html`, `--json`, `--sarif` | write a report to this file |
+| `--matrix` | run [the access matrix](#the-access-matrix) instead |
 
 ### Failing on new findings only
 
@@ -206,6 +207,31 @@ A finding is the baseline's when it's the same rule on the same request, and no 
 A baseline that can't be read stops the run (exit 2).
 
 With several collections, each uses its own environment of that name; one that has none isn't tried as the other user. `--as` and `--as-lower` take their credentials from the collection: a sub environment whose values can come from `{% env 'NAME' %}` (allowed with `INSOMNIUM_ALLOWED_ENV`). `INSOMNIUM_VAR_<name>` sets a variable in the environment chosen with `--env` only.
+
+### The access matrix
+
+`--matrix` compares [who may make which request](../../docs/security-checks.md#who-may-make-which-request) in place of the checks. It sends each GET and HEAD once as each of the collection's test users and once signed out, and holds the answers against what each request says is allowed or refused. Set the test users and what's expected in the app; both are in the collection's file. The go-ahead is the same. A request with any other method isn't sent for itself, but a GET whose response tag asks for another request sends that one, whatever its method: the run names those before it starts.
+
+```sh
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
+  -e INSOMNIUM_USER_ADMIN_VAR_password="$ADMIN_PASSWORD" \
+  -e INSOMNIUM_USER_CUSTOMER_VAR_password="$CUSTOMER_PASSWORD" \
+  -e INSOMNIUM_ALLOWED_HOSTS=staging.example.com \
+  ghcr.io/yokomohoyo/insomnium-server security --matrix --collection api.yaml \
+  --i-may-test-this-api --html access.html
+```
+
+A test user that has a sign-in request is signed in with it first, whatever its method, and starts with no cookies. The run says when one has none.
+
+`INSOMNIUM_USER_<ROLE>_VAR_<name>` sets a variable for the users of one role, such as a password that isn't kept in the collection. The role is in upper case, with `_` for anything but a letter or a digit: `Read-only` is `READ_ONLY`. One that no role takes, or two do, stops the run. `INSOMNIUM_VAR_<name>` sets one for every user whose own environment doesn't set it.
+
+It exits:
+
+- 1 when an answer isn't what was expected, when something expected couldn't be settled (unclear, or not tested), when a user couldn't be tested, when no test user has a role that something is expected of, or when the run stopped early
+- 2 when it can't start, or has nothing to test: no test users, or nothing expected of any request it sends
+- 0 when every expectation held
+
+`--folder`, `--markdown`, `--html` and `--json` work as they do for the checks. The reports have no bodies and no credentials. `--env`, `--as`, `--as-lower`, `--rate-limit-requests`, `--fail-on`, `--ignore`, `--baseline` and `--sarif` don't go with it.
 
 ## Fuzz a request in CI
 

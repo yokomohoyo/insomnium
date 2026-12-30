@@ -7,7 +7,7 @@ import * as models from '../../../models';
 import { isGrpcRequest } from '../../../models/grpc-request';
 import { getAuthHeaders } from '../../../network/authentication';
 import { parseGrpcUrl } from '../../../network/grpc/parse-grpc-url';
-import { checkRequestPolicy } from '../../../network/request-policy';
+import { checkGrpcPolicy } from '../../../network/request-policy';
 import { getMethodType, getSelectedMethod } from '../../ipc/grpc';
 import { assertGrpcAuthSupported, getGrpcCredentials } from '../../network/grpc-credentials';
 import { type GrpcMetadata, plainMetadata } from '../../network/grpc-metadata';
@@ -171,7 +171,7 @@ async function sendGrpcInner({ requestId, environmentId, protoMethodName, timeou
 
   // before the method lookup, which can connect for reflection
   try {
-    checkRequestPolicy(`${enableTls ? 'https' : 'http'}://${url}`);
+    checkGrpcPolicy(url, enableTls);
     assertGrpcAuthSupported((rendered as any).authentication);
   } catch (err) {
     return fail((err as Error).message);
@@ -184,7 +184,7 @@ async function sendGrpcInner({ requestId, environmentId, protoMethodName, timeou
   // gRPC has no HTTP method/body: only header-emitting strategies work here;
   // signature-based ones (Hawk, OAuth 1) would sign garbage.
   const authHeaders = await getAuthHeaders(
-    { _id: rendered._id, method: '', body: {}, authentication: (rendered as any).authentication } as any,
+    { _id: rendered._id, method: '', body: {}, authentication: (rendered as any).authentication, testEnvironmentId: rendered.testEnvironmentId } as any,
     rendered.url,
   );
   // Mirrors buildGrpcMetadata in ipc/grpc.ts. Validate before adding so a

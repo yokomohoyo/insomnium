@@ -35,6 +35,33 @@ const echo = http.createServer((req, res) => {
 });
 await new Promise(resolve => echo.listen(0, '127.0.0.1', resolve));
 
+// an API with users, for the access matrix: signing in sets a cookie, only the
+// admin may list the users, and the report was left open to anyone signed in
+const calls = [];
+const usersApi = http.createServer((req, res) => {
+  const user = /\bsid=s-(\w+)/.exec(req.headers.cookie || '')?.[1];
+  const { pathname } = new URL(req.url, 'http://x');
+  calls.push({ method: req.method, pathname, user });
+  const answer = (status, headers = {}) => {
+    res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
+    res.end(JSON.stringify({ user, body: 'only for looking at' }));
+  };
+  if (pathname === '/login') {
+    let body = '';
+    req.on('data', data => {
+      body += data;
+    });
+    req.on('end', () => {
+      const form = new URLSearchParams(body);
+      const ok = form.get('password') === `${form.get('user')}-password`;
+      answer(ok ? 204 : 401, ok ? { 'Set-Cookie': `sid=s-${form.get('user')}; Path=/; HttpOnly` } : {});
+    });
+    return;
+  }
+  answer(!user ? 401 : pathname === '/users' && user !== 'admin' ? 403 : 200);
+});
+await new Promise(resolve => usersApi.listen(0, '127.0.0.1', resolve));
+
 // a forward proxy, for checking the runner sends through HTTP_PROXY
 const proxied = [];
 const forwardProxy = http.createServer((req, res) => {
@@ -80,6 +107,27 @@ resources:
   - { _id: req_fail, _type: request, parentId: fld_fail, name: fails, method: GET, url: '{{ base }}/run', assertions: [{ id: a1, source: status, operator: equals, value: '201' }] }
   - { _id: req_keyed, _type: request, parentId: wrk_smoke, name: keyed, method: GET, url: '{{ base }}/keyed?api_key={{ secret }}&page=1' }
 `);
+const matrixCollection = (reportAccess) => `_type: export
+__export_format: 4
+resources:
+  - { _id: wrk_users, _type: workspace, parentId: null, name: Users API, scope: collection }
+  - { _id: env_users, _type: environment, parentId: wrk_users, name: Base Environment, data: { base: '' } }
+  - { _id: env_admin, _type: environment, parentId: env_users, name: Ann, data: { user: admin, password: '' }, testUser: { role: Admin, signInRequestId: req_login, checkRequestId: req_me } }
+  - { _id: env_customer, _type: environment, parentId: env_users, name: Cas, data: { user: customer, password: '' }, testUser: { role: Customer, signInRequestId: req_login, checkRequestId: req_me } }
+  - _id: req_login
+    _type: request
+    parentId: wrk_users
+    name: Login
+    method: POST
+    url: '{{ base }}/login'
+    body: { mimeType: application/x-www-form-urlencoded, params: [{ name: user, value: '{{ user }}' }, { name: password, value: '{{ password }}' }] }
+  - { _id: req_me, _type: request, parentId: wrk_users, name: Me, method: GET, url: '{{ base }}/me', access: { '': refused, Admin: allowed, Customer: allowed } }
+  - { _id: req_users, _type: request, parentId: wrk_users, name: Users, method: GET, url: '{{ base }}/users', access: { '': refused, Admin: allowed, Customer: refused } }
+  - { _id: req_report, _type: request, parentId: wrk_users, name: Report, method: GET, url: '{{ base }}/report', access: { '': refused, Admin: allowed, Customer: ${reportAccess} } }
+  - { _id: req_reset, _type: request, parentId: wrk_users, name: Reset, method: DELETE, url: '{{ base }}/users' }
+`;
+fs.writeFileSync(path.join(dir, 'matrix.yaml'), matrixCollection('refused'));
+fs.writeFileSync(path.join(dir, 'matrix-holds.yaml'), matrixCollection('allowed'));
 fs.writeFileSync(path.join(dir, 'rows.csv'), 'row\none\ntwo\n');
 // a Git Sync checkout, as a mounted volume has it: one file per document (JSON is YAML too)
 for (const doc of [
@@ -127,6 +175,7 @@ const stop = () => {
     teamServer?.kill();
   }
   echo.close();
+  usersApi.close();
   forwardProxy.close();
 };
 // a command's exit code and output, without blocking: the echo server it
@@ -225,6 +274,34 @@ try {
     ? await command(process.execPath, [target, ...fuzzArgs(path.join(dir, 'collection.yaml'))], { ...process.env, ...fuzzEnv })
     : await command('docker', ['run', '--rm', '--network', 'host', '-v', `${dir}:/data:ro`, ...Object.entries(fuzzEnv).flatMap(([name, value]) => ['-e', `${name}=${value}`]), target, ...fuzzArgs('/data/collection.yaml')], process.env);
   check(/keyed\?api_key=\*\*\*REDACTED\*\*\*&page=1/.test(fuzzed.stdout) && !fuzzed.stdout.includes(env.INSOMNIUM_VAR_secret), `fuzz masks the credentials in the URL it prints (${fuzzed.status}: ${fuzzed.stdout}${fuzzed.stderr})`);
+  // the access matrix: each user signed in with its own password, held against what the requests say
+  const matrix = (file, extraEnv = {}, extraArgs = () => []) => {
+    const matrixEnv = {
+      INSOMNIUM_ALLOWED_HOSTS: '127.0.0.1', INSOMNIUM_VAR_base: `http://127.0.0.1:${usersApi.address().port}`,
+      INSOMNIUM_USER_ADMIN_VAR_password: 'admin-password', INSOMNIUM_USER_CUSTOMER_VAR_password: 'customer-password', ...extraEnv,
+    };
+    const matrixArgs = (data, reports) => ['security', '--matrix', '--i-may-test-this-api', '--collection', mode === '--bundle' ? path.join(data, file) : `${data}/${file}`, ...extraArgs(reports)];
+    return mode === '--bundle'
+      ? command(process.execPath, [target, ...matrixArgs(dir, out)], { ...process.env, ...matrixEnv })
+      : command('docker', ['run', '--rm', '--network', 'host', '-v', `${dir}:/data:ro`, '-v', `${out}:/out`, ...Object.entries(matrixEnv).flatMap(([name, value]) => ['-e', `${name}=${value}`]), target, ...matrixArgs('/data', '/out')], process.env);
+  };
+  const outputOf = ({ status, stdout, stderr }) => `(${status}: ${stdout}${stderr})`;
+  const leftOpen = await matrix('matrix.yaml', {}, reports => ['--json', path.posix.join(reports, 'matrix.json'), '--html', path.posix.join(reports, 'matrix.html'), '--markdown', path.posix.join(reports, 'matrix.md')]);
+  const matrixReport = name => fs.existsSync(path.join(out, name)) ? fs.readFileSync(path.join(out, name), 'utf8') : '';
+  const cells = matrixReport('matrix.json') ? Object.fromEntries(JSON.parse(matrixReport('matrix.json')).collections[0].requests.map(({ name, cells }) => [name, cells.map(({ state }) => state).join()])) : {};
+  check(leftOpen.status === 1 && cells.Report === 'expected,unexpected,expected' && cells.Users === 'expected,expected,expected' && cells.Me === 'expected,expected,expected', `security --matrix finds the request left open, and that alone ${JSON.stringify(cells)} ${outputOf(leftOpen)}`);
+  // 2 sign-ins, 2 checks each, and 3 requests as each user and as nobody
+  check(calls.length === 15 && !calls.some(({ method }) => method === 'DELETE'), `security --matrix sends as many as it says, and never a DELETE (${calls.length}: ${JSON.stringify(calls)})`);
+  const said = [leftOpen.stdout, leftOpen.stderr, ...['matrix.json', 'matrix.html', 'matrix.md'].map(matrixReport)];
+  check(said.every((text, index) => index === 1 || text.includes('Customer')) && !said.some(text => /-password|sid=|s-admin|only for looking at/.test(text)), 'security --matrix writes no password, cookie or body in its reports');
+  const holds = await matrix('matrix-holds.yaml');
+  check(holds.status === 0, `security --matrix exits 0 when every expectation holds ${outputOf(holds)}`);
+  const wrongPassword = await matrix('matrix-holds.yaml', { INSOMNIUM_USER_CUSTOMER_VAR_password: 'wrong' });
+  check(wrongPassword.status === 1 && /Could not be tested: Cas \(Customer\)/.test(wrongPassword.stdout), `security --matrix fails when a user can't sign in ${outputOf(wrongPassword)}`);
+  const hostRefused = await matrix('matrix-holds.yaml', { INSOMNIUM_ALLOWED_HOSTS: 'api.example.com' });
+  check(hostRefused.status === 1 && /INSOMNIUM_ALLOWED_HOSTS/.test(hostRefused.stdout), `security --matrix sends to no host that isn't allowed ${outputOf(hostRefused)}`);
+  const noUsers = await matrix('collection.yaml');
+  check(noUsers.status === 2, `security --matrix exits 2 without test users ${outputOf(noUsers)}`);
   const repoEnv = { INSOMNIUM_ALLOWED_HOSTS: '127.0.0.1', INSOMNIUM_VAR_base: env.INSOMNIUM_VAR_base };
   const fromRepo = mode === '--bundle'
     ? await command(process.execPath, [target, 'run', '--repo', path.join(dir, 'checkout')], { ...process.env, ...repoEnv })

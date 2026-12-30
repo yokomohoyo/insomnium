@@ -12,6 +12,7 @@ import * as models from '../../../models';
 import { resultName } from '../../../network/run-files';
 import { requestRunStats } from '../../../network/run-stats';
 import { listRunnableRequests, runRequests } from '../../../network/runner';
+import { jarFor, OF_ENVIRONMENT } from './cookie-jars';
 import { findWorkspaceForRequest, foreignEnvironment, redactUrl, text } from './util';
 
 // Whole-collection tools: folders, cookies, import and export, and the runner
@@ -32,16 +33,21 @@ export function registerCollectionTools(server: McpServer) {
 
   server.tool(
     'list_cookies',
-    "List the cookies in a workspace's cookie jar: domain, path, name, expiry. Values are left out unless showValues is true, since they're often session tokens.",
-    { workspaceId: z.string(), showValues: z.boolean().default(false) },
-    async ({ workspaceId, showValues }) => {
+    "List the cookies a send would use: domain, path, name, expiry. A test user's environment has its own, named in a line after the list; any other has the workspace's. Values are left out unless showValues is true, since they're often session tokens.",
+    { workspaceId: z.string(), environmentId: OF_ENVIRONMENT, showValues: z.boolean().default(false) },
+    async ({ workspaceId, environmentId, showValues }) => {
       if (!await models.workspace.getById(workspaceId)) {
         return text({ error: 'workspace not found' }, true);
       }
-      const jar = await models.cookieJar.getOrCreateForParentId(workspaceId);
-      return text(jar.cookies.map(({ domain, path, key, value, expires, secure, httpOnly }) => ({
+      const found = await jarFor(workspaceId, environmentId);
+      if ('error' in found) {
+        return text(found, true);
+      }
+      const { jar, owner } = found;
+      const listed = text(jar.cookies.map(({ domain, path, key, value, expires, secure, httpOnly }) => ({
         domain, path, name: key, ...(showValues ? { value } : {}), expires, secure, httpOnly,
       })));
+      return owner.testUser ? { ...listed, content: [...listed.content, ...text(`These are the cookies of ${owner.testUser}, a test user.`).content] } : listed;
     },
   );
 

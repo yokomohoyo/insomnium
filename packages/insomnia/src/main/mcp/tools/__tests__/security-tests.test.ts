@@ -38,7 +38,7 @@ describe('run_security_tests', () => {
     confirm.mockResolvedValue(false);
 
     expect(await call({ requestId })).toEqual({ body: { error: 'the user declined to run the security tests' }, isError: true });
-    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', method: 'GET', url: 'http://localhost/orders', workspace: 'Shop', requests: 26 }, signal);
+    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', method: 'GET', url: 'http://localhost/orders', hosts: ['localhost'], workspace: 'Shop', requests: 26 }, signal);
   });
 
   it('says where it goes with the variables filled in, and no credential from them', async () => {
@@ -46,17 +46,65 @@ describe('run_security_tests', () => {
     const environment = await models.environment.getOrCreateForParentId(workspaceId);
     await models.environment.update(environment, { data: { base_url: 'https://user:pass@shop.example.com', key: 'hush' } });
     const asked = await models.request.create({ parentId: workspaceId, name: 'Pets', url: '{{ _.base_url }}/pets?api_key={{ _.key }}' });
-    const unknown = await models.request.create({ parentId: workspaceId, name: 'Lost', url: '{{ _.nowhere }}/pets' });
 
     await call({ requestId: asked._id });
-    await call({ requestId: unknown._id });
     await handlers.run_security_checks({ parentId: workspaceId }, { signal });
 
-    const [first, second, all] = confirm.mock.calls.map(([run]) => run);
+    const [first, all] = confirm.mock.calls.map(([run]) => run);
     expect(first.url).toMatch(/^https:\/\/shop\.example\.com\/pets\?api_key=/);
     expect(first.url).not.toMatch(/hush|pass/);
-    expect(second.url).toBe('{{ _.nowhere }}/pets');
-    expect(all.hosts).toEqual(expect.arrayContaining(['localhost', 'shop.example.com', '{{ _.nowhere }}/pets']));
+    expect(first.hosts).toEqual(['shop.example.com']);
+    expect(all.hosts).toEqual(['localhost', 'shop.example.com']);
+
+    // a yes covers the hosts it names, so one that isn't known isn't asked about
+    confirm.mockClear();
+    const unknown = await models.request.create({ parentId: workspaceId, name: 'Lost', url: '{{ _.nowhere }}/pets' });
+    expect((await call({ requestId: unknown._id })).body.error).toContain('the host of "Lost" can\'t be worked out');
+    expect((await handlers.run_security_checks({ parentId: workspaceId }, { signal })).isError).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("asks about the other user's host too, and refuses more than the question can show", async () => {
+    confirm.mockResolvedValue(false);
+    const base = await models.environment.getOrCreateForParentId(workspaceId);
+    const user = (n: number) => models.environment.create({ parentId: base._id, name: `User ${n}`, data: { host: `shop-${n}.example.com` } });
+    const [ana, ben] = [await user(1), await user(2)];
+    const shared = await models.request.create({ parentId: workspaceId, name: 'Pets', url: 'http://{{ _.host }}/pets' });
+    await call({ requestId: shared._id, environmentId: ana._id, otherEnvironmentId: ben._id });
+    expect(confirm.mock.calls[0][0].hosts).toEqual(['shop-1.example.com', 'shop-2.example.com']);
+
+    confirm.mockClear();
+    await models.request.remove(shared);
+    for (let n = 0; n < 12; n++) {
+      await models.request.create({ parentId: workspaceId, name: `Host ${n}`, url: `http://h${n}.example.com/` });
+    }
+    const { content: [{ text }] } = await handlers.run_security_checks({ parentId: workspaceId }, { signal });
+    expect(text).toContain('it would go to 13 hosts');
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('asks about what a response tag also sends that may change something, and sends nothing when that changed meanwhile', async () => {
+    const chained = await models.request.create({ parentId: workspaceId, name: 'Close', method: 'DELETE', url: 'http://localhost/account?id=7' });
+    const tagged = await models.request.create({ parentId: workspaceId, name: 'Pets', url: 'http://localhost/pets', headers: [{ name: 'X-A', value: `{% response 'body', '${chained._id}', 'b64::JC5h::46b', 'always', 60 %}` }] });
+    confirm.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await models.request.update(chained, { url: 'http://localhost/everything' });
+      return true;
+    });
+    expect((await call({ requestId: tagged._id })).body.error).toContain('changed while the user was asked');
+    expect(confirm.mock.calls[0][0].alsoSent).toEqual(['DELETE http://localhost/account?id= (Close)']);
+  });
+
+  it("sends nothing when a test user's sign-in request changed while the user was asked", async () => {
+    const base = await models.environment.getOrCreateForParentId(workspaceId);
+    const signIn = await models.request.create({ parentId: workspaceId, name: 'Sign in', method: 'POST', url: 'http://localhost/login' });
+    await models.environment.create({ parentId: base._id, name: 'Ana', testUser: { role: 'Admin', signInRequestId: signIn._id } });
+    confirm.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await models.request.update(signIn, { url: 'http://elsewhere.test/login' });
+      return true;
+    });
+    expect((await call({ requestId })).body.error).toContain('changed while the user was asked');
   });
 
   it('says how many requests it may send with the burst asked for, and with the usual one', async () => {

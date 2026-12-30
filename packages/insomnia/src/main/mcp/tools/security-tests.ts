@@ -10,8 +10,8 @@ import { fetchRequestData } from '../../../network/network';
 import { listRunnableRequests } from '../../../network/runner';
 import { runSecurityChecks, securityRunMaxRequests } from '../../../network/security-run';
 import { runRequestSecurityTests } from '../../../network/security-tests';
-import { setDefaultProtocol } from '../../../utils/url/protocol';
-import { assertSafeRequestUrl, CHANGED_WHILE_ASKED, fail, findWorkspaceForRequest, foreignEnvironment, json, notFound, redactUrl, sendStateOf, withoutIgnoredSecurityRules } from './util';
+import { checkAskedHosts, hostsToAsk, testPauseOf } from './run-hosts';
+import { CHANGED_WHILE_ASKED, fail, findWorkspaceForRequest, foreignEnvironment, json, notFound, redactUrl, sendStateOf, withoutIgnoredSecurityRules } from './util';
 
 // What the user is asked before a run: the tests send the request again, up
 // to `requests` times, each changed to see what the API lets through, and a
@@ -25,8 +25,10 @@ export interface SecurityTestRequest {
   url?: string;
   // how many requests are checked, for a folder or collection
   count?: number;
-  // where the ones that are sent go
+  // everywhere they're sent: a yes is for these alone
   hosts?: string[];
+  // the requests that response tags send that may change something
+  alsoSent?: string[];
   workspace: string;
   // the most that may be sent
   requests: number;
@@ -50,14 +52,6 @@ async function shownUrl(request: Request, environmentId?: string | null) {
   }
   return redactUrl(url);
 }
-
-const hostOf = (url: string) => {
-  try {
-    return new URL(setDefaultProtocol(url)).host || url;
-  } catch {
-    return url;
-  }
-};
 
 // The app's only, with the app's dialog: the headless server has nobody to ask
 export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSecurityTests) {
@@ -87,10 +81,15 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
         }
       }
       const asked = await sendStateOf([requestId], workspace?._id);
+      const goesTo = await hostsToAsk([requestId], [environmentId, ...[otherEnvironmentId, lowerEnvironmentId].filter(Boolean)]);
+      if ('error' in goesTo) {
+        return fail(goesTo.error);
+      }
       const allowed = await confirm({
         request: request.name,
         method: request.method,
         url: await shownUrl(request, environmentId),
+        ...goesTo,
         workspace: workspace?.name || '',
         requests: securityTestMaxRequests(rateLimitRequests),
       }, signal);
@@ -110,8 +109,8 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
           lowerEnvironmentId,
           rateLimitRequests,
           signal,
-          // each URL the tests send to, as send_http_request checks its own
-          checkUrl: assertSafeRequestUrl,
+          pause: await testPauseOf(workspace?._id),
+          checkUrl: checkAskedHosts(goesTo.hosts),
         });
         return json({ requestId, checks, requests, ...await withoutIgnoredSecurityRules(requestId, findings) });
       } catch (err) {
@@ -147,13 +146,15 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
       }
       const ids = requests.map(({ request }) => request._id);
       const asked = await sendStateOf(ids, workspace?._id);
-      const sent = await Promise.all(requests
-        .filter(({ request }) => isSafeToRepeat(request.method) && !isEventStreamRequest(request))
-        .map(({ request }) => shownUrl(request)));
+      const sent = requests.filter(({ request }) => isSafeToRepeat(request.method) && !isEventStreamRequest(request)).map(({ request }) => request._id);
+      const goesTo = await hostsToAsk(sent, [undefined, ...[otherEnvironmentId, lowerEnvironmentId].filter(Boolean)]);
+      if ('error' in goesTo) {
+        return fail(goesTo.error);
+      }
       const allowed = await confirm({
         request: parent.name,
         count: requests.length,
-        hosts: [...new Set(sent.map(hostOf))],
+        ...goesTo,
         workspace: workspace && workspace._id !== parent._id ? workspace.name : '',
         requests: securityRunMaxRequests(requests, rateLimitRequests),
       }, signal);
@@ -169,7 +170,7 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
       const spec = workspace?.scope === 'design' ? (await models.apiSpec.getByParentId(workspace._id))?.contents : undefined;
       // (a folder's run: the rest of the document's requests cover operations too)
       const covering = spec && workspace && workspace._id !== parent._id ? await listRunnableRequests(workspace._id) : undefined;
-      const summary = await runSecurityChecks(requests, { otherEnvironmentId, lowerEnvironmentId, rateLimitRequests, ignored, spec, covering, signal, checkUrl: assertSafeRequestUrl });
+      const summary = await runSecurityChecks(requests, { otherEnvironmentId, lowerEnvironmentId, rateLimitRequests, ignored, spec, covering, signal, pause: await testPauseOf(workspace?._id), checkUrl: checkAskedHosts(goesTo.hosts) });
       return json({ parentId, ...summary, ...(ignored.length ? { ignoredRules: ignored } : {}) });
     },
   );
