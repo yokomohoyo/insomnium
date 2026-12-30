@@ -250,7 +250,7 @@ export async function sendCurlAndWriteTimeline(
   const { patch, debugTimeline, headerResults, responseBodyPath } = output;
   timeline.push(...debugTimeline);
   // transform output
-  const { set, rejectedCookies, totalSetCookies } = await extractCookies(headerResults, renderedRequest.cookieJar, finalUrl, renderedRequest.settingStoreCookies);
+  const { set, rejectedCookies, totalSetCookies } = await extractCookies(headerResults, renderedRequest.cookieJar, finalUrl, patch.url, renderedRequest.settingStoreCookies);
   rejectedCookies.forEach(errorMessage => timeline.push({ value: `Rejected cookie: ${errorMessage}`, name: 'Text', timestamp: Date.now() }));
   const saved = totalSetCookies - rejectedCookies.length;
   if (saved) {
@@ -417,7 +417,7 @@ export const transformUrl = (url: string, params: RequestParameter[], segs: Requ
   return { finalUrl: `${protocol}//${socketUrl}`, socketPath };
 };
 
-const extractCookies = async (headerResults: HeaderResult[], cookieJar: any, finalUrl: string, settingStoreCookies: boolean) => {
+const extractCookies = async (headerResults: HeaderResult[], cookieJar: any, finalUrl: string, lastUrl: string | undefined, settingStoreCookies: boolean) => {
   // add set-cookie headers to file(cookiejar) and database
   if (settingStoreCookies) {
     // Scope each hop's Set-Cookie to THAT hop's url, not the final one, else an
@@ -427,7 +427,11 @@ const extractCookies = async (headerResults: HeaderResult[], cookieJar: any, fin
     const rejectedCookies: string[] = [];
     let totalSetCookies = 0;
     const set: { setCookieStrings: string[]; currentUrl: string }[] = [];
-    for (const result of headerResults) {
+    for (const [index, result] of headerResults.entries()) {
+      // the last response is from the URL that was reached
+      if (lastUrl && index === headerResults.length - 1) {
+        hopUrl = lastUrl;
+      }
       const setCookieStrings = getSetCookiesFromResponseHeaders(result.headers);
       totalSetCookies += setCookieStrings.length;
       if (setCookieStrings.length) {
@@ -437,7 +441,8 @@ const extractCookies = async (headerResults: HeaderResult[], cookieJar: any, fin
         rejectedCookies.push(...added.rejectedCookies);
       }
       // Advance to the next hop's request url via this hop's Location header.
-      const location = getLocationHeader(result.headers);
+      // (libcurl follows it in any 3xx, and in nothing else: not a 103 or a 401)
+      const location = result.code >= 300 && result.code < 400 ? getLocationHeader(result.headers) : null;
       if (location && location.value) {
         try {
           hopUrl = new URL(location.value, hopUrl).toString();

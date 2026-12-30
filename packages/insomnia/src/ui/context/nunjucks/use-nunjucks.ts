@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { useRouteLoaderData } from 'react-router-dom';
 
-import { getRenderContext, getRenderContextAncestors, type HandleGetRenderContext, type HandleRender, render } from '../../../common/render';
+import { getRenderContext, getRenderContextAncestors, type HandleGetRenderContext, type HandleRender, render, RENDER_PURPOSE_GENERAL } from '../../../common/render';
 import { NUNJUCKS_TEMPLATE_GLOBAL_PROPERTY_NAME } from '../../../templating';
 import { getKeys } from '../../../templating/utils';
 import type { RequestLoaderData } from '../../routes/request';
@@ -33,6 +33,8 @@ export const useNunjucks = () => {
       request: requestData?.activeRequest || undefined,
       environmentId: workspaceData?.activeEnvironment._id,
       ancestors,
+      // to show, not to send
+      purpose: RENDER_PURPOSE_GENERAL,
     });
     // new functions with new data, so what shows a rendered value renders it again
     // eslint-disable-next-line react-hooks/exhaustive-deps

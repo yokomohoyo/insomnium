@@ -188,6 +188,61 @@ describe('the newer grants', () => {
     expect(sent).toHaveLength(1);
   });
 
+  describe('implicit, in the window', () => {
+    const authentication: Parameters<typeof getOAuth2Token>[1] = { type: 'oauth2', grantType: 'implicit', authorizationUrl: 'https://auth.example.com/authorize', clientId: 'app', redirectUrl: 'https://app.example.com/callback' };
+    // comes back with this fragment, given the state and nonce it was sent
+    const comesBackWith = (fragment: (state: string, nonce: string) => string) => {
+      const authorizeUserInWindow = jest.fn(async ({ url }: { url: string; urlSuccessRegex: RegExp; urlFailureRegex: RegExp }) => {
+        const { searchParams } = new URL(url);
+        return `https://app.example.com/callback#${fragment(searchParams.get('state') || '', searchParams.get('nonce') || '')}`;
+      });
+      (window as any).main = { authorizeUserInWindow };
+      return authorizeUserInWindow;
+    };
+    const idToken = (claims: object) => `e30.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.sig`;
+
+    it('takes back only a token that brings the state it sent, at the redirect URL', async () => {
+      const asked = comesBackWith(state => `access_token=at-1&state=${state}`);
+      expect(await getOAuth2Token(requestId, authentication)).toMatchObject({ accessToken: 'at-1' });
+      const { url, urlSuccessRegex, urlFailureRegex } = asked.mock.calls[0][0];
+      expect(new URL(url).searchParams.get('state')).toMatch(/^[\w-]{20,}$/);
+      expect('https://app.example.com/callback#state=s&access_token=x').toMatch(urlSuccessRegex);
+      expect('https://app.example.com/callback#error=access_denied').toMatch(urlFailureRegex);
+      expect('https://other.example.org/#access_token=x').not.toMatch(urlSuccessRegex);
+      expect('https://other.example.org/?to=https://app.example.com/callback#access_token=x').not.toMatch(urlSuccessRegex);
+      expect('https://auth.example.com/login?error=retry').not.toMatch(urlFailureRegex);
+
+      for (const [state, message] of [['', 'without the state'], ['&state=another', 'different state']]) {
+        comesBackWith(() => `access_token=at-2${state}`);
+        await expect(getOAuth2Token(requestId, authentication, true)).rejects.toThrow(message);
+      }
+      expect(await getOAuth2Token(requestId, authentication)).toMatchObject({ accessToken: 'at-1' });
+    });
+
+    it('sends the state typed in, and shows an error without keeping one that lacks it', async () => {
+      comesBackWith(state => `error=access_denied&state=${state}`);
+      expect(await getOAuth2Token(requestId, { ...authentication, state: 'mine' })).toMatchObject({ error: 'access_denied' });
+      comesBackWith(() => 'access_token=at-1&state=mine');
+      expect(await getOAuth2Token(requestId, { ...authentication, state: 'mine' }, true)).toMatchObject({ accessToken: 'at-1' });
+      comesBackWith(() => 'error=access_denied');
+      await expect(getOAuth2Token(requestId, { ...authentication, state: 'mine' }, true)).rejects.toThrow(/^OAuth 2\.0 Error access_denied$/);
+      expect(await getOAuth2Token(requestId, { ...authentication, state: 'mine' })).toMatchObject({ accessToken: 'at-1' });
+    });
+
+    it('takes back only an ID token made for the sign-in', async () => {
+      const withIdToken = { ...authentication, responseType: 'id_token' as const };
+      comesBackWith((state, nonce) => `id_token=${idToken({ sub: 'kim', nonce })}&state=${state}`);
+      expect((await getOAuth2Token(requestId, withIdToken))?.identityToken).toMatch(/^e30\./);
+      for (const token of [idToken({ sub: 'kim', nonce: 'another' }), idToken({ sub: 'kim' }), 'opaque']) {
+        comesBackWith(state => `id_token=${token}&state=${state}`);
+        await expect(getOAuth2Token(requestId, withIdToken, true)).rejects.toThrow("wasn't made for it");
+      }
+      // an encrypted one can't be read here
+      comesBackWith(state => `id_token=a.b.c.d.e&state=${state}`);
+      expect(await getOAuth2Token(requestId, withIdToken, true)).toMatchObject({ identityToken: 'a.b.c.d.e' });
+    });
+  });
+
   it('authorization code with PKCE: hashes the challenge with SHA-256, as the form shows, when no method was picked', async () => {
     const authorizeUserInWindow = jest.fn(async ({ url }: { url: string }) =>
       `https://app.example.com/callback?code=c0de&state=${new URL(url).searchParams.get('state')}`);

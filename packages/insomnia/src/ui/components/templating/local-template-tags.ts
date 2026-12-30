@@ -8,6 +8,7 @@ import { CookieJar } from 'tough-cookie';
 import * as uuid from 'uuid';
 
 import { findInJson } from '../../../common/json-path';
+import { isNetworkPath } from '../../../common/network-path';
 import { isRawNumber } from '../../../common/precise-json';
 import * as models from '../../../models';
 import type { Request, RequestParameter } from '../../../models/request';
@@ -555,12 +556,16 @@ const localTemplatePlugins: { templateTag: PluginTemplateTag }[] = [
           type: 'file',
         },
       ],
-      run(_context, path) {
+      run(context, path) {
         if (!fileTagAllowed()) {
           throw new Error("The file tag can't read files for an MCP client or the mock server");
         }
         if (!path) {
           throw new Error('No file selected');
+        }
+        // (reading it connects to another computer: not just to show the request)
+        if (context.renderPurpose === 'general' && isNetworkPath(path)) {
+          throw new Error(`${path} is on a network share, so it's read only when the request is sent`);
         }
 
         return fs.readFileSync(path, 'utf8');

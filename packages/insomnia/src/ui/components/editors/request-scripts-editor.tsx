@@ -28,8 +28,8 @@ export const RequestScriptsEditor: FC = () => {
   const request = activeRequest as Request;
 
   return (
-    <div className="tall flex flex-col">
-      <section aria-label="Pre-request script" className="flex flex-col" style={{ height: '45%' }}>
+    <div className="tall flex flex-col overflow-y-auto">
+      <section aria-label="Pre-request script" className="flex flex-col" style={{ flex: '1 0 0', minHeight: '11em' }}>
         <div className="pad-left pad-right pad-top-sm txt-sm">
           <strong>Pre-request</strong>
           <span className="faint">: can change insomnia.request, and set variables for this send</span>
@@ -45,7 +45,7 @@ export const RequestScriptsEditor: FC = () => {
           />
         </div>
       </section>
-      <section aria-label="After-response script" className="flex flex-col" style={{ height: '45%' }}>
+      <section aria-label="After-response script" className="flex flex-col" style={{ flex: '1 0 0', minHeight: '11em' }}>
         <div className="pad-left pad-right pad-top-sm txt-sm">
           <strong>After-response</strong>
           <span className="faint">: can check insomnia.response with insomnia.test and insomnia.expect</span>
@@ -61,9 +61,9 @@ export const RequestScriptsEditor: FC = () => {
           />
         </div>
       </section>
-      <p className="faint txt-sm pad-left pad-right no-margin">
+      <p className="faint txt-sm pad-left pad-right no-margin flex-shrink-0">
         Scripts run in a sandbox, apart from the app, with insomnia.environment, .baseEnvironment, .variables, .request, .response, .test and .expect.
-        pm is the same, for scripts from Postman. <Link href={docsScripts}>Scripts reference</Link>
+        pm is the same, for scripts from Postman. What a script sets can use {'{{ variables }}'} written out in the script; the rest, such as text from a response, is sent as it is. <Link href={docsScripts}>Scripts reference</Link>
       </p>
     </div>
   );

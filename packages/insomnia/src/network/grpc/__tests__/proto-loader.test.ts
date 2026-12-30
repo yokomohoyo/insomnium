@@ -123,6 +123,40 @@ describe('addFileFromPath', () => {
     expect((result as ProtoLoadResult & { success: true }).loaded[0]).toMatchObject({ name: 'main.proto', parentId: inner._id });
   });
 
+  it('takes imports only from the directories being imported', async () => {
+    const workspace = await models.workspace.create();
+    const secret = path.join(tmpDir, 'secret.txt');
+    fs.writeFileSync(secret, 'topsecretvalue');
+    const targets = [
+      secret.replace(/\\/g, '/'),
+      '../secret.txt',
+      'sub/../../secret.txt',
+      'google/protobuf/../../../secret.txt',
+      ...(process.platform === 'win32' ? ['..\\\\secret.txt', '//./insomnium-no-such-device/x.proto'] : []),
+    ];
+    for (const target of targets) {
+      const filePath = writeProto('protos/main.proto', `import "${target}";\nmessage A { string x = 1; }`);
+
+      const result = await within(addFileFromPath(filePath, workspace));
+
+      expect(result).toEqual({ success: false, errors: [expect.stringContaining('is outside the proto directory')] });
+      expect((result as ProtoLoadResult).errors[0]).toContain('Use Add Directory');
+      expect((result as ProtoLoadResult).errors[0]).not.toContain('topsecretvalue');
+    }
+    expect(await models.protoFile.all()).toHaveLength(0);
+  });
+
+  it('takes ../ and absolute imports that stay inside the directory', async () => {
+    const workspace = await models.workspace.create();
+    const outer = await models.protoDirectory.create({ name: 'root', parentId: workspace._id });
+    const inner = await models.protoDirectory.create({ name: 'pkg', parentId: outer._id });
+    writeProto('common/dep.proto', 'message Dep { string x = 1; }');
+    const other = writeProto('common/other.proto', 'message Other { string x = 1; }').replace(/\\/g, '/');
+    const filePath = writeProto('pkg/main.proto', `import "../common/dep.proto";\nimport "${other}";\nmessage A { Dep d = 1; Other o = 2; }`);
+
+    expect(await within(addFileFromPath(filePath, inner))).toMatchObject({ success: true, errors: [] });
+  });
+
   it('keeps the event loop running while a large proto is parsed', async () => {
     const workspace = await models.workspace.create();
     const filePath = path.join(tmpDir, 'big.proto');
