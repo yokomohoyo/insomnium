@@ -321,7 +321,7 @@ export const runAllTestsAction: ActionFunction = async ({
       code: t.code,
       defaultRequestId: t.requestId,
     }));
-  if (!mayRunTests(tests)) {
+  if (!await mayRunTests(tests)) {
     return null;
   }
 
@@ -447,7 +447,7 @@ export const runTestAction: ActionFunction = async ({ params }) => {
       defaultRequestId: unitTest.requestId,
     },
   ];
-  if (!mayRunTests(tests)) {
+  if (!await mayRunTests(tests)) {
     return null;
   }
   const src = generate([{ name: 'My Suite', suites: [], tests }]);

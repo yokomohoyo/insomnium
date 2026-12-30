@@ -5,6 +5,8 @@ import { Modal, type ModalHandle } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
 import { ModalFooter } from '../base/modal-footer';
 import { ModalHeader } from '../base/modal-header';
+import { CodePreview } from '../mcp/code-preview';
+import { CommandPreview } from '../mcp/command-preview';
 
 // What an MCP client needs the user's yes for (main/mcp/ask-in-app.ts): running
 // unit tests or security tests, a Git commit, pull or push, an MCP request's
@@ -78,13 +80,16 @@ export const McpConfirmModal: FC = () => {
         {question?.title}
       </ModalHeader>
       <ModalBody className="wide pad">
-        <p className="m-0"><strong>{question?.message}</strong></p>
-        {question?.detail ? <p className="selectable whitespace-pre-wrap break-words margin-top-sm" data-testid="mcp-confirm-detail">{question.detail}</p> : null}
+        <p id="mcp-confirm-message" className="m-0 break-words"><strong>{question?.message}</strong></p>
+        {question?.command ? <div className="margin-top-sm"><CommandPreview lines={question.command} /></div> : null}
+        {question?.detail ? <p id="mcp-confirm-detail" className="selectable whitespace-pre-wrap break-words margin-top-sm" data-testid="mcp-confirm-detail">{question.detail}</p> : null}
+        {question?.code ? <div className="margin-top-sm"><CodePreview code={question.code} /></div> : null}
       </ModalBody>
       <ModalFooter>
         <div>
-          {/* the default: Enter on a dialog that has just opened declines */}
-          <button className="btn" autoFocus onClick={() => Date.now() - answeredAt.current > READ_FIRST_MS && answer(false)}>
+          {/* the default: Enter on a dialog that has just opened declines. A
+              screen reader starts here, so it says what's asked. */}
+          <button className="btn" autoFocus aria-describedby="mcp-confirm-message mcp-confirm-detail" onClick={() => Date.now() - answeredAt.current > READ_FIRST_MS && answer(false)}>
             {question?.no}
           </button>
           <button className="btn" disabled={readyFor !== question?.id} onClick={() => answer(true)}>

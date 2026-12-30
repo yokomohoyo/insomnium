@@ -7,6 +7,7 @@ import { t } from '../../../common/i18n';
 import { RENDER_PURPOSE_NO_RENDER } from '../../../common/render';
 import { selectFileOrFolder } from '../../../common/select-file-or-folder';
 import { ascendingNameSort } from '../../../common/sorting';
+import type { FolderSyncStatus } from '../../../main/folder-sync';
 import * as models from '../../../models';
 import { isRequest } from '../../../models/request';
 import { isRequestGroup } from '../../../models/request-group';
@@ -125,29 +126,73 @@ export const WorkspaceDropdown: FC = () => {
   }, [activeProject._id, loadingActions]);
 
   // the folder this collection is kept in step with, as readable files
-  const [syncFolder, setSyncFolder] = useState<string | null>(null);
+  const [folderSync, setFolderSync] = useState<FolderSyncStatus | null>(null);
+  const syncFolder = folderSync?.synced ? folderSync.folder : null;
   // the project's other collections and documents, to switch to
   const [siblings, setSiblings] = useState<Workspace[]>([]);
   const handleDropdownOpen = useCallback(async () => {
     const actionPlugins = await getWorkspaceActions();
     setActionPlugins(actionPlugins);
-    setSyncFolder(await window.main.folderSync.status({ workspaceId: activeWorkspace._id }));
+    setFolderSync(await window.main.folderSync.status({ workspaceId: activeWorkspace._id }));
     setSiblings((await models.workspace.findByParentId(activeWorkspace.parentId)).filter(workspace => workspace._id !== activeWorkspace._id).sort(ascendingNameSort));
   }, [activeWorkspace._id, activeWorkspace.parentId]);
+  const showSyncProblems = ({ folder, synced, problems }: FolderSyncStatus) => showAlert({
+    title: t('Folder Sync Problems'),
+    message: (
+      <div className="break-words selectable">
+        <p className="m-0">
+          {synced
+            ? t('Not all of "{name}" is in step with "{folder}":', { name: activeWorkspaceName, folder })
+            : t('"{name}" isn\'t being synced to "{folder}":', { name: activeWorkspaceName, folder })}
+        </p>
+        <ul className="list-disc margin-top-sm margin-bottom-sm pl-5">
+          {problems.map(problem => <li key={problem}>{problem}</li>)}
+        </ul>
+        {synced ? null : <p className="m-0">{t('To try again, choose Sync to a Folder in the menu.')}</p>}
+      </div>
+    ),
+  });
+  const startSync = async (folder: string, confirmed = false) => {
+    try {
+      const started = await window.main.folderSync.start({ workspaceId: activeWorkspace._id, folder, confirmed });
+      if (!started) {
+        // there are files in it already, which would come into the collection
+        showModal(AskModal, {
+          title: t('Sync to a Folder'),
+          message: (
+            <div className="break-words">
+              <p className="m-0">{t('"{folder}" already has collection files. Their requests, scripts and environments come into "{name}", replacing its own where both have the same one.', { folder, name: activeWorkspaceName })}</p>
+              <p className="m-0 margin-top-sm">{t('While it is synced, a change anyone makes to the files, such as one pulled with Git, changes the collection too.')}</p>
+            </div>
+          ),
+          yesText: t('Sync'),
+          noText: t('Cancel'),
+          onDone: async (isYes: boolean) => {
+            if (isYes) {
+              await startSync(folder, true);
+            }
+          },
+        });
+        return;
+      }
+      setFolderSync(started);
+      if (started.problems.length) {
+        showSyncProblems(started);
+      }
+    } catch (err) {
+      showAlert({ title: t('Sync to a Folder'), message: err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err) });
+    }
+  };
   const syncToFolder = async () => {
     const { canceled, filePath } = await selectFileOrFolder({ itemTypes: ['directory'] });
     if (canceled || !filePath) {
       return;
     }
-    try {
-      setSyncFolder(await window.main.folderSync.start({ workspaceId: activeWorkspace._id, folder: filePath }));
-    } catch (err) {
-      showAlert({ title: t('Sync to a Folder'), message: err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err) });
-    }
+    await startSync(filePath);
   };
   const stopSyncingToFolder = async () => {
     await window.main.folderSync.stop({ workspaceId: activeWorkspace._id });
-    setSyncFolder(null);
+    setFolderSync(null);
   };
 
   return (
@@ -271,11 +316,23 @@ export const WorkspaceDropdown: FC = () => {
             />
           </DropdownItem>
 
+          {(folderSync?.problems.length ? (
+            <DropdownItem aria-label={t('Folder Sync Problems')}>
+              <ItemContent
+                icon="triangle-exclamation"
+                iconStyle={{ color: 'var(--color-warning)' }}
+                label={t('Folder Sync Problems…')}
+                onClick={() => showSyncProblems(folderSync)}
+              />
+            </DropdownItem>
+          // (the menu leaves out a null, though its types don't say so)
+          ) : null) as JSX.Element}
+
           <DropdownItem aria-label={t('Stop Syncing to the Folder')}>
             <ItemContent
               icon="link-slash"
               label={t('Stop Syncing to the Folder')}
-              isDisabled={!syncFolder}
+              isDisabled={!folderSync}
               onClick={stopSyncingToFolder}
             />
           </DropdownItem>

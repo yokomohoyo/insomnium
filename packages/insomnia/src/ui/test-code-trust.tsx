@@ -1,6 +1,10 @@
 import crypto from 'crypto';
+import React from 'react';
 
 import { t } from '../common/i18n';
+import { codeText, oneLine } from '../common/shown-text';
+import { CodePreview } from './components/mcp/code-preview';
+import { askToTrust } from './components/modals/ask-to-trust';
 
 // Unit tests run as JavaScript with Node, with all the access the app has. A
 // test written or saved here is trusted; one that came from an import, a Git
@@ -29,15 +33,25 @@ export function trustTestCode(codes: string[]) {
   }
 }
 
-// whether to run these tests: yes for trusted code, else as the user says
-export function mayRunTests(tests: { name: string; code: string }[]) {
+// whether to run these tests: yes for trusted code, else as the user says, who
+// can read it first. (Awaited: a promise that isn't is always a yes.)
+export async function mayRunTests(tests: { name: string; code: string }[]) {
   const known = new Set(trusted());
   const unknown = tests.filter(test => !known.has(hashOf(test.code)));
   if (!unknown.length) {
     return true;
   }
-  const names = unknown.map(test => `- ${test.name}`).join('\n');
-  const yes = window.confirm(t("These tests weren't written in this app, and run as JavaScript with full access to your computer:\n\n{names}\n\nRun them only if you trust where they came from.", { names }));
+  const yes = await askToTrust({
+    title: t("Run tests that weren't written here?"),
+    message: (
+      <>
+        <p className="no-margin-top">{t("These tests weren't written in this app, and run as JavaScript with full access to your computer:")}</p>
+        <div className="margin-top-sm margin-bottom-sm"><CodePreview code={unknown.map(({ name, code }) => ({ name: oneLine(name), text: codeText(code) }))} /></div>
+        <p className="no-margin-bottom">{t('Run them only if you trust where they came from.')}</p>
+      </>
+    ),
+    yesText: t('Run the Tests'),
+  });
   if (yes) {
     trustTestCode(unknown.map(test => test.code));
   }

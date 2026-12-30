@@ -81,6 +81,38 @@ describe('<McpConfirmModal />', () => {
     expect(answerMcpConfirm).not.toHaveBeenCalled();
   });
 
+  it("shows a command in its own box, apart from the app's words", () => {
+    const { getByTestId } = render(<McpConfirmModal />);
+
+    ask(question({ command: ['"npx"', '"a b"'], detail: 'Run it only if you trust it.' }));
+
+    expect(Array.from(getByTestId('command-preview').children, line => line.textContent)).toEqual(['"npx"', '"a b"']);
+    expect(getByTestId('mcp-confirm-detail').textContent).toBe('Run it only if you trust it.');
+  });
+
+  it("has the tests' code to read, closed when there are several", () => {
+    const { getByTestId, getByRole } = render(<McpConfirmModal />);
+
+    ask(question({ code: [{ name: 'is up', text: 'a();\nb();' }, { name: 'is fast', text: 'c();' }] }));
+    const several = [...getByTestId('code-preview').querySelectorAll('details')];
+    expect(several.map(({ open }) => open)).toEqual([false, false]);
+    expect(several[0].querySelector('summary')?.textContent).toBe('is up');
+    expect(several[0].querySelector('pre')?.textContent).toBe('a();\nb();');
+    expect(document.activeElement).toBe(getByRole('button', { name: "Don't Run" }));
+    fireEvent.click(getByRole('button', { name: "Don't Run" }));
+
+    ask(question({ id: 'q2', code: [{ name: 'is up', text: 'a();' }] }));
+    expect(getByTestId('code-preview').querySelector('details')?.open).toBe(true);
+  });
+
+  it("says what's asked to a screen reader, from the button in focus", () => {
+    const { getByRole } = render(<McpConfirmModal />);
+    ask(question());
+
+    const described = getByRole('button', { name: "Don't Run" }).getAttribute('aria-describedby')?.split(' ') || [];
+    expect(described.map(id => document.getElementById(id)?.textContent)).toEqual([question().message, question().detail]);
+  });
+
   it('answers yes only from its yes button', () => {
     const { getByRole, queryByRole } = render(<McpConfirmModal />);
     ask(question());

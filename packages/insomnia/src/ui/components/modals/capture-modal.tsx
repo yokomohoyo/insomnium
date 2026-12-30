@@ -4,6 +4,7 @@ import { OverlayContainer } from 'react-aria';
 import type { CapturedExchange } from '../../../main/capture-proxy';
 import * as models from '../../../models';
 import type { Workspace } from '../../../models/workspace';
+import { asLiteralField } from '../../../templating/literal';
 import { formParams } from '../../../utils/url/form-params';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
@@ -26,12 +27,12 @@ export const capturedBody = (text: string, contentType = 'text/plain') => {
     : { mimeType: contentType, text };
 };
 
-// an exchange as a request in the collection: its method, URL, headers and body
-async function saveExchange(exchange: CapturedExchange, parentId: string) {
+// an exchange as a request in the collection: its method, URL, headers and
+// body, sent as they were captured: what looks like a template in them isn't one
+export function exchangeRequest(exchange: CapturedExchange) {
   const url = new URL(exchange.url);
   const contentType = exchange.requestHeaders.find(({ name }) => name.toLowerCase() === 'content-type')?.value;
-  return models.request.create({
-    parentId,
+  return asLiteralField({
     name: `${exchange.method} ${url.pathname}`,
     method: exchange.method,
     url: exchange.url,
@@ -77,7 +78,7 @@ export const CaptureModal: FC<ModalProps & { workspace: Workspace }> = ({ worksp
   const save = async (toSave: CapturedExchange[]) => {
     for (const summary of toSave) {
       // the list leaves the bodies out
-      await saveExchange(await window.main.capture.get({ id: summary.id }) || summary, workspace._id);
+      await models.request.create({ ...exchangeRequest(await window.main.capture.get({ id: summary.id }) || summary), parentId: workspace._id });
     }
     setSaved(`Saved ${toSave.length} ${toSave.length === 1 ? 'request' : 'requests'} to ${workspace.name}.`);
     setChosen(new Set());
