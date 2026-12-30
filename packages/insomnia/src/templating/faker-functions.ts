@@ -181,8 +181,10 @@ export const variableTag = (name: string) =>
 // name. A plain name stays as it is; so does a $name we don't know, and what's
 // already an expression of ours.
 export const quoteVariableNames = <T>(value: T): T =>
-  inStrings(value, text => text.replace(/{{\s*([^{}\n]*[^{}\s])\s*}}/g, (match, name) =>
-    /^[A-Za-z_][\w$]*$|^\$|^_[.[]|[|()'"]/.test(name) ? match : variableTag(name)));
+  inStrings(value, text => text.replace(/{{([^{}]*)}}/g, (match, inside) => {
+    const name = inside.trim();
+    return !name || name.includes('\n') || /^[A-Za-z_][\w$]*$|^\$|^_[.[]|[|()'"]/.test(name) ? match : variableTag(name);
+  }));
 
 // {{ _['base-url'] }} as {{base-url}}, for the apps that have it so
 export const plainVariableNames = (text: string) =>

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import { globalBeforeEach } from '../../__jest__/before-each';
 import * as models from '../../models';
-import { fakerFunctions, isFakerFunction, translateDynamicVariables } from '../faker-functions';
+import { fakerFunctions, isFakerFunction, quoteVariableNames, translateDynamicVariables } from '../faker-functions';
 import { render } from '../index';
 
 jest.mock('electron');
@@ -81,6 +81,23 @@ describe('translateDynamicVariables()', () => {
       url: '{{ base }}/{{$notAThing}}/{{$constructor}}',
       description,
     });
+  });
+});
+
+describe('quoteVariableNames()', () => {
+  it('quotes the names that are not plain ones, and leaves the rest', () => {
+    expect(quoteVariableNames('{{ base-url }}/{{a.b}}/{{my key}}{{{x y}}}')).toBe("{{ _['base-url'] }}/{{ _['a.b'] }}/{{ _['my key'] }}{{{ _['x y'] }}}");
+    for (const text of ['{{ id }}', '{{$guid}}', "{{ _['a-b'] }}", '{{ _.a }}', '{{ a | b }}', '{{}}', '{{ }}', '{{a\nb-c}}', '{{ a-b }', '{% a-b %}']) {
+      expect(quoteVariableNames(text)).toBe(text);
+    }
+    expect(quoteVariableNames('{{\n a-b \n}}')).toBe("{{ _['a-b'] }}");
+  });
+
+  it('is done at once with a long run of spaces', () => {
+    const text = `{{${' '.repeat(100_000)}`;
+    const began = Date.now();
+    expect(quoteVariableNames(text)).toBe(text);
+    expect(Date.now() - began).toBeLessThan(500);
   });
 });
 

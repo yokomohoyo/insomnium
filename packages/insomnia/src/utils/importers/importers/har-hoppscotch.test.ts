@@ -27,6 +27,13 @@ describe('a HAR file from a browser', () => {
   });
 });
 
+it("has a form's values once decoded, when its params are written still encoded", () => {
+  const postData = { mimeType: 'application/x-www-form-urlencoded', text: 'email=a%40b.com&pw=p%26q%2Br', params: [{ name: 'email', value: 'a%40b.com' }, { name: 'pw', value: 'p%26q%2Br' }] };
+  expect(har(JSON.stringify({ log: { entries: [{ request: { method: 'POST', url: 'https://example.com', postData } }] } }))).toMatchObject([
+    { body: { params: [{ name: 'email', value: 'a@b.com' }, { name: 'pw', value: 'p&q+r' }] } },
+  ]);
+});
+
 describe('a Hoppscotch collection', () => {
   const importOne = (fields: object) => (hoppscotch(JSON.stringify({
     v: 2, name: 'Shop', headers: [], auth: { authType: 'none', authActive: true }, folders: [],
@@ -46,6 +53,20 @@ describe('a Hoppscotch collection', () => {
     expect((body as any).params).toEqual([
       { name: 'grant_type', value: 'password' }, { name: 'client-id', value: 'abc' }, { name: 'user[name]', value: 'bob' }, { name: 'at', value: '10:30' }, { name: 'empty', value: '' },
     ]);
+  });
+
+  it('reads a form with a long run of spaces at once, without those around a value', () => {
+    const spaces = ' '.repeat(100_000);
+    const began = Date.now();
+    const { body } = importOne({ body: { contentType: 'application/x-www-form-urlencoded', body: `a${spaces}b\n "c"${spaces}: "d${spaces}e" \r\nf: ${spaces}g` } });
+    expect((body as any).params).toEqual([{ name: 'c', value: `d${spaces}e` }, { name: 'f', value: 'g' }]);
+    expect(Date.now() - began).toBeLessThan(1000);
+  });
+
+  it('has a tag as text, and its variables live', () => {
+    const { url, headers } = importOne({ endpoint: "<<base>>/{% file '/a' %}", headers: [{ key: 'X', value: '{{ a }}{% now %}', active: true }] });
+    expect(url).toMatch(/^{{ _\.base }}\/{\u2063% file/);
+    expect(headers?.[0].value).toMatch(/^{{ a }}{\u2063% now/);
   });
 
   it("reads the variables in an API key's name and value", () => {

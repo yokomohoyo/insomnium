@@ -1,10 +1,9 @@
-import SwaggerParser from '@apidevtools/swagger-parser';
 import crypto from 'crypto';
 import type { OpenAPIV2 } from 'openapi-types';
 import YAML from 'yaml';
 
 import type { Converter, Header, ImportRequest } from '../entities';
-import { exampleOfSchema, exampleText, isObject, isSpecExtension, parametersOf, pathWithParamsAsVariables } from '../openapi-shared';
+import { asLiteralDocument, exampleOfSchema, exampleText, isObject, isSpecExtension, parametersOf, pathWithParamsAsVariables, resolveRef } from '../openapi-shared';
 import { unthrowableParseJson } from '../utils';
 
 const SUPPORTED_SWAGGER_VERSION = '2.0';
@@ -65,7 +64,8 @@ const parseEndpoints = (document: OpenAPIV2.Document) => {
   )
     .filter(path => !isSpecExtension(path))
     .map((path: keyof OpenAPIV2.PathsObject) => {
-      const schemasPerMethod: OpenAPIV2.PathItemObject = document.paths[path];
+      const pathItem = document.paths[path];
+      const schemasPerMethod: OpenAPIV2.PathItemObject = resolveRef(pathItem, document) ?? pathItem;
       const methods = Object.keys(
         schemasPerMethod || {},
       ) as (keyof OpenAPIV2.PathItemObject)[];
@@ -151,7 +151,7 @@ const importRequest = (
 
   const body = prepareBody(document, endpointSchema, globalMimeTypes);
 
-  let headers = prepareHeaders(endpointSchema);
+  let headers = prepareHeaders(document, endpointSchema);
   const noContentTypeHeader = !headers?.find(
     header => header.name === 'Content-Type',
   );
@@ -177,11 +177,11 @@ const importRequest = (
     body,
     description: endpointSchema.description || '',
     headers,
-    parameters: prepareQueryParams(endpointSchema),
+    parameters: prepareQueryParams(document, endpointSchema),
   };
 
   return setupAuthentication(
-    document.securityDefinitions,
+    document,
     // the operation's own security, an empty one too, or else the document's
     endpointSchema.security ?? document.security,
     request,
@@ -192,10 +192,11 @@ const importRequest = (
  * Populate Insomnium request with authentication
  */
 const setupAuthentication = (
-  securityDefinitions: OpenAPIV2.SecurityDefinitionsObject | undefined,
+  document: OpenAPIV2.Document,
   security: OpenAPIV2.SecurityRequirementObject[] | undefined,
   request: ImportRequest,
 ) => {
+  const { securityDefinitions } = document;
   if (!securityDefinitions) {
     return request;
   }
@@ -224,7 +225,7 @@ const setupAuthentication = (
   }, [] as string[]);
 
   for (const usedDefinition of usedDefinitions) {
-    const securityScheme = securityDefinitions[usedDefinition];
+    const securityScheme: OpenAPIV2.SecuritySchemeObject | undefined = resolveRef(securityDefinitions[usedDefinition], document);
     // (one the document doesn't define)
     if (!securityScheme) {
       continue;
@@ -316,12 +317,13 @@ const setupAuthentication = (
 /**
  * Imports insomnia definitions of query parameters.
  */
-const prepareQueryParams = (endpointSchema: OpenAPIV2.OperationObject) => {
+const prepareQueryParams = (document: OpenAPIV2.Document, endpointSchema: OpenAPIV2.OperationObject) => {
   return (
     convertParameters(
       ((endpointSchema.parameters as unknown) as OpenAPIV2.Parameter[])?.filter(
         parameter => parameter.in === 'query',
       ),
+      document,
     ) || []
   );
 };
@@ -330,6 +332,7 @@ const prepareQueryParams = (endpointSchema: OpenAPIV2.OperationObject) => {
  * Imports insomnia definitions of header parameters.
  */
 const prepareHeaders = (
+  document: OpenAPIV2.Document,
   endpointSchema: OpenAPIV2.OperationObject,
 ): Header[] => {
   return (
@@ -337,6 +340,7 @@ const prepareHeaders = (
       ((endpointSchema.parameters as unknown) as OpenAPIV2.Parameter[])?.filter(
         parameter => parameter.in === 'header',
       ),
+      document,
     ) as Header[]) || []
   );
 };
@@ -390,7 +394,7 @@ const prepareBody = (
 
     return {
       mimeType: supportedMimeType,
-      params: convertParameters(formDataParameters),
+      params: convertParameters(formDataParameters, document),
     };
   }
 
@@ -406,7 +410,7 @@ const prepareBody = (
 /**
  * Converts swagger schema of parameters into insomnia one.
  */
-const convertParameters = (parameters?: OpenAPIV2.Parameter[]) => {
+const convertParameters = (parameters: OpenAPIV2.Parameter[] | undefined, document: OpenAPIV2.Document) => {
   return parameters?.map(parameter => {
     const { required, name, type } = parameter;
 
@@ -421,33 +425,26 @@ const convertParameters = (parameters?: OpenAPIV2.Parameter[]) => {
     return {
       name,
       disabled: required !== true,
-      value: exampleText(exampleOfSchema(parameter)),
+      value: exampleText(exampleOfSchema(parameter, { document })),
     };
   });
 };
 
 export const convert: Converter = async rawData => {
-  requestCount = 1; // Validate
+  requestCount = 1;
 
   // Not a Swagger document, without parsing it: an OpenAPI 3 spec comes here
   // first, and parsing a large one took most of the time its import did
   if (!rawData.includes('swagger')) {
     return null;
   }
-  let api = await parseDocument(rawData);
+  const api = parseDocument(rawData);
 
   if (!api || api.swagger !== SUPPORTED_SWAGGER_VERSION) {
     return null;
-  } // Await here so we catch any exceptions
+  }
 
-  try {
-    // Imported specs are untrusted: never follow $refs to files or URLs.
-    api = await SwaggerParser.validate(api, { resolve: { external: false } });
-  } catch (err) {
-    // We already know it's a Swagger doc so we will try to import it anyway instead
-    // of bailing out here.
-    console.log('[swagger] Import file validation failed', err);
-  } // Import
+  asLiteralDocument(api);
 
   const workspace: ImportRequest = {
     _type: 'workspace',

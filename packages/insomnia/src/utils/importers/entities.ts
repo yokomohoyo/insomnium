@@ -33,6 +33,11 @@ export interface Authentication extends Comment {
   addTo?: 'header' | 'queryParams' | 'cookie';
   key?: string;
   value?: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
+  sessionToken?: string;
+  region?: string;
+  service?: string;
 }
 
 export interface Parameter extends Comment {
@@ -42,6 +47,8 @@ export interface Parameter extends Comment {
   fileName?: string;
   disabled?: boolean;
   type?: 'file' | string;
+  // a text field's own Content-Type
+  multiline?: string;
 }
 
 export type Body =

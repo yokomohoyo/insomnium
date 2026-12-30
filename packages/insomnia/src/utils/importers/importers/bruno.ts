@@ -1,6 +1,7 @@
 import type { AssertionOperator, RequestAssertion } from '../../../network/assertions';
 import { translateDynamicVariables } from '../../../templating/faker-functions';
 import type { Converter, Header, ImportRequest, Parameter, UNKNOWN, UNKNOWN_OBJ } from '../entities';
+import { mapStrings, withTagsAsText } from '../utils';
 
 export const id = 'bruno';
 export const name = 'Bruno';
@@ -216,7 +217,7 @@ const assertionTarget = (expression = ''): Pick<RequestAssertion, 'source' | 'pr
   if (/^res\.(body|getBody\(\))$/.test(left)) {
     return { source: 'body' };
   }
-  const path = left.match(/^res\.body((?:\.[A-Za-z_$][\w$]*|\[\d+\]|\[(["']).*?\2\])+)$/);
+  const path = left.match(/^res\.body((?:\.[A-Za-z_$][\w$]*|\[\d+\]|\["[^"]*"\]|\['[^']*'\])+)$/);
   if (path) {
     return { source: 'jsonpath', property: `$${path[1]}` };
   }
@@ -281,20 +282,6 @@ const withRequestVariables = <T>(value: T, values: Record<string, string>): T =>
 const withEnvTags = <T>(value: T): T => mapStrings(value, text =>
   text.replace(/{{\s*process\.env\.([A-Za-z_][\w.-]*)\s*}}/g, (_match, variable) => `{% env '${variable}' %}`), 'description');
 
-// Every string in a value, all the way down, but under the key left out
-function mapStrings<T>(value: T, map: (text: string) => string, skip?: string): T {
-  if (typeof value === 'string') {
-    return map(value) as T;
-  }
-  if (Array.isArray(value)) {
-    return value.map(item => mapStrings(item, map, skip)) as T;
-  }
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === skip ? item : mapStrings(item, map, skip)])) as T;
-  }
-  return value;
-}
-
 // A value for each of the URL's :name segments, as the editor has them
 // (request-segment-editor.tsx)
 const segmentParams = (url: string, params: KeyValue[]) => {
@@ -339,7 +326,7 @@ const importEnvironments = (environments: UNKNOWN[], defaults: Record<string, st
 
 // Bruno takes Postman's dynamic variables too, {{$randomInt}}, and the OS
 // environment
-const translated = (resources: ImportRequest[]) => withEnvTags(translateDynamicVariables(resources));
+const translated = (resources: ImportRequest[]) => withEnvTags(translateDynamicVariables(withTagsAsText(resources)));
 
 export const convert: Converter = rawData => {
   let collection: UNKNOWN;

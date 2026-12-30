@@ -14,10 +14,12 @@ Imported into a collection you already have, the requests and folders are added 
 | **Insomnium and Insomnia v1 to v4** (JSON or YAML) | Insomnium's own export format, and Insomnia's before v5. |
 | **Bruno** collection and environment exports (JSON) | Folders, requests, auth, headers, variables, environments and assertions, which become [assertions](testing.md#assertions). Bruno's scripts and tests use its own API, so they're kept as text in the request's description. `{{process.env.NAME}}` becomes the [`env` tag](template-tags.md#os-environment-variables-and-dotenv). |
 | **Hoppscotch** v2 collections | |
-| **OpenAPI 3.0** and **Swagger 2.0** | A request for each operation. Import into a [design document](design-documents.md) to keep the spec too. |
+| **OpenAPI 3.0** and **Swagger 2.0** | A request for each operation, sent to the operation's own server if it has one. A `{{ }}` or `{% %}` in the spec is text. Import into a [design document](design-documents.md) to keep the spec too. |
 | **HAR 1.2** | Requests from a browser's network log, sent as they were recorded: a `{{ }}` or `{% %}` in one is text. |
-| **cURL** | A `curl` command. Pasting one into a request's URL bar offers to turn that request into it. |
+| **cURL** | A request for each `curl` command, and for each URL or `--next` in one. `-u` is Basic auth, or what `--digest`, `--ntlm` or `--aws-sigv4` says; with `--negotiate` or `--anyauth`, which have no counterpart, the auth is kept but turned off. Pasting a command into a request's URL bar offers to turn that request into it. |
 | **WSDL** | A request for each SOAP operation. |
+
+In a file from another app (any format but Insomnium's and Insomnia's), a `{% %}` is text, so a file someone sends you can't run a [template tag](template-tags.md) such as `file`. Its `{{ variables }}` still work, where the format has them. To use a tag there, type it again.
 
 ### Scripts
 

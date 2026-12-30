@@ -17,6 +17,13 @@ describe('WSDL import', () => {
     expect(await urls(prefixed.replace('xmlns:wsdl=', 'xmlns:w=').replace(/(<\/?)wsdl:/g, '$1w:'))).toEqual(expected);
   });
 
+  it('has what looks like a template as text', async () => {
+    const requests = await convert(prefixed.replace(/soapAction="[^"]*"/g, 'soapAction="{% file \'/a\' %}{{ b }}"')) as any[];
+    const actions = requests.flatMap(({ headers }) => headers || []).filter(({ name }) => name === 'SOAPAction').map(({ value }) => value);
+    expect(actions.length).toBeGreaterThan(0);
+    expect(actions[0]).toBe("{\u2063% file '/a' %}{\u2063{ b }}");
+  });
+
   it('leaves other definitions alone', async () => {
     expect(await convert('<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"></definitions>')).toBeNull();
   });

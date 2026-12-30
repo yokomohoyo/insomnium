@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
+import { unmarked } from '../../../templating/literal';
 import { convert as openapi } from './openapi-3';
 import { convert as swagger } from './swagger-2';
 
@@ -110,6 +111,96 @@ describe('OpenAPI 3', () => {
   it("writes a path parameter that isn't an identifier in brackets", async () => {
     expect((await requestOf({}, {}, '/u/{user-id}/{id}')).url).toBe("{{ _.base_url }}/u/{{ _['user-id'] }}/{{ _.id }}");
   });
+
+  it('is read at once when its schemas all refer to each other', async () => {
+    const names = Array.from({ length: 8 }, (_, index) => `S${index}`);
+    const schemas = Object.fromEntries(names.map(name => [name, { type: 'object', properties: Object.fromEntries(names.map(other => [other, { $ref: `#/components/schemas/${other}` }])) }]));
+    const began = Date.now();
+    const request = await requestOf({ requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/S0' } } } } }, { components: { schemas } });
+    expect(Object.keys(JSON.parse(request.body.text))).toEqual(names);
+    expect(Date.now() - began).toBeLessThan(3000);
+  }, 20000);
+
+  it('follows a $ref wherever one can be', async () => {
+    const [request] = await requestsOf({
+      security: [{ key: [] }],
+      paths: { '/a': { $ref: '#/components/pathItems/a' } },
+      components: {
+        pathItems: { a: { parameters: [{ $ref: '#/components/parameters/page' }], post: { ...ok, parameters: [{ $ref: '#/components/headers/trace' }], requestBody: { $ref: '#/components/requestBodies/pet' } } } },
+        parameters: { page: { name: 'page', in: 'query', required: true, schema: { $ref: '#/components/schemas/Page' } } },
+        headers: { trace: { name: 'X-Trace', in: 'header', required: true, examples: { one: { $ref: '#/components/examples/trace' } } } },
+        examples: { trace: { value: 't1' }, tag: { value: { id: 3 } } },
+        requestBodies: { pet: { content: { 'application/json': { schema: { $ref: '#/components/schemas/Pet' } } } } },
+        schemas: {
+          Page: { type: 'integer', example: 7 },
+          Named: { properties: { name: { type: 'string' } } },
+          Pet: { type: 'object', properties: {
+            // beside a $ref, through one, into a list, and encoded
+            page: { $ref: '#/components/schemas/Page', example: 8 },
+            name: { $ref: '#/components/schemas/Alias/properties/name' },
+            first: { $ref: '#/components/schemas/List/oneOf/0' },
+            path: { $ref: '#/components/schemas/a~1%7Bb%7D' },
+            tag: { example: { $ref: '#/components/examples/tag/value' } },
+            parent: { $ref: '#/components/schemas/Pet', description: 'itself' },
+            file: { $ref: './other.yaml#/Pet' },
+          } },
+          Alias: { $ref: '#/components/schemas/Named' },
+          List: { oneOf: [{ type: 'boolean' }] },
+          'a/{b}': { const: 'encoded' },
+        },
+        securitySchemes: { key: { $ref: '#/components/securitySchemes/real' }, real: { type: 'http', scheme: 'bearer' } },
+      },
+    });
+    expect(request).toMatchObject({
+      method: 'POST',
+      parameters: [{ name: 'page', value: '7' }],
+      headers: [{ name: 'Content-Type' }, { name: 'X-Trace', value: 't1' }],
+      authentication: { type: 'bearer' },
+    });
+    expect(JSON.parse(request.body.text)).toMatchObject({ page: 8, name: 'string', first: true, path: 'encoded', tag: { id: 3 }, parent: { page: 8 }, file: null });
+  });
+
+  it('ends at $refs that only lead to each other', async () => {
+    const schemas = { A: { $ref: '#/components/schemas/B' }, B: { $ref: '#/components/schemas/A' }, C: { example: { again: { $ref: '#/components/schemas/C/example' } } } };
+    expect(await jsonBody({ properties: { a: { $ref: '#/components/schemas/A' }, c: { $ref: '#/components/schemas/C' } } }, {}, { components: { schemas } }))
+      .toMatchObject({ a: null, c: { again: {} } });
+  });
+
+  it('has what looks like a template as text, and variables of its own', async () => {
+    const tag = "{% file '/a' %}";
+    const resources = await resourcesOf({
+      info: { title: tag, version: '{{ v }}' },
+      paths: { [`/a/{id}/${tag}`]: { post: {
+        ...ok, summary: tag, description: tag, tags: [tag],
+        parameters: [{ name: 'q', in: 'query', example: `x ${tag} {{ secret }}` }, { name: tag, in: 'header', example: tag }, { name: 'c', in: 'cookie', required: true, example: tag }],
+        requestBody: { content: { 'application/json': { example: { [tag]: tag } } } },
+      } } },
+    });
+    const request = resources.at(-1);
+    expect(JSON.stringify(resources)).not.toContain('{%');
+    expect(JSON.stringify(resources)).not.toContain('{{ secret');
+    expect(request.url).toBe("{{ _.base_url }}/a/{{ _.id }}/{{ _['% file \\'/a\\' %'] }}");
+    expect(unmarked(request)).toMatchObject({ name: tag, parameters: [{ value: `x ${tag} {{ secret }}` }], body: { text: JSON.stringify({ [tag]: tag }, null, 2) } });
+  });
+
+  it("sends an operation to its own server, or its path's", async () => {
+    const urls = async (item: object, operation: object, document: object = { servers: [{ url: 'https://api.test/v1' }] }) => (await requestOf(operation, document, '/up', item)).url;
+    const other = { servers: [{ url: 'https://{zone}.test/v2/', variables: { zone: { default: 'uploads' } } }] };
+    expect(await urls({}, other)).toBe('https://uploads.test/v2/up');
+    expect(await urls(other, {})).toBe('https://uploads.test/v2/up');
+    expect(await urls(other, { servers: [{ url: 'https://own.test' }] })).toBe('https://own.test/up');
+    expect(await urls({}, { servers: [{ url: '/files' }] })).toBe('{{ _.scheme }}://{{ _.host }}/files/up');
+    expect(await urls({}, { servers: [{ url: 'https://api.test/v1' }] })).toBe('{{ _.base_url }}/up');
+    expect(await urls({}, { servers: [] })).toBe('{{ _.base_url }}/up');
+  });
+
+  it('has cookie parameters in the Cookie header, with the one that signs in', async () => {
+    const parameters = [{ name: 'sid', in: 'cookie', required: true, example: 'abc' }, { name: 'theme', in: 'cookie', required: true, example: 'dark' }, { name: 'lang', in: 'cookie', example: 'en' }];
+    expect((await requestOf({ parameters })).headers).toEqual([{ name: 'Cookie', disabled: false, value: 'sid=abc; theme=dark' }, { name: 'Cookie', disabled: true, value: 'lang=en' }]);
+    const key = (name: string, place: string) => ({ type: 'apiKey', in: place, name });
+    const signedIn = await requestOf({ parameters, security: [{ a: [], b: [] }] }, { components: { securitySchemes: { a: key('sid', 'cookie'), b: key('X-Key', 'header') } } });
+    expect(signedIn.headers.filter(({ name, disabled }: any) => name === 'Cookie' && !disabled)).toEqual([{ name: 'Cookie', disabled: false, value: 'sid={{ _.sid }}; theme=dark' }]);
+  });
 });
 
 describe('Swagger 2.0', () => {
@@ -138,5 +229,32 @@ describe('Swagger 2.0', () => {
     }))[0].body.text);
     expect(await body({ allOf: [{ $ref: '#/definitions/Pet' }, { type: 'object', properties: { ok: { type: 'boolean' } } }] })).toEqual({ name: 'string', ok: true });
     expect(await body({ type: 'array', items: { $ref: '#/definitions/Pet' } })).toEqual([{ name: 'string' }]);
+  });
+
+  it('is read at once when its schemas all refer to each other', async () => {
+    const names = Array.from({ length: 8 }, (_, index) => `S${index}`);
+    const definitions = Object.fromEntries(names.map(name => [name, { type: 'object', properties: Object.fromEntries(names.map(other => [other, { $ref: `#/definitions/${other}` }])) }]));
+    const began = Date.now();
+    const [request] = await swaggerRequests({ consumes: ['application/json'], definitions, paths: { '/a': { post: { ...ok, parameters: [{ name: 'body', in: 'body', schema: { $ref: '#/definitions/S0' } }] } } } });
+    expect(Object.keys(JSON.parse(request.body.text))).toEqual(names);
+    expect(Date.now() - began).toBeLessThan(3000);
+  }, 20000);
+
+  it('follows a $ref wherever one can be, and has templates as text', async () => {
+    const [request] = await swaggerRequests({
+      paths: { '/a': { $ref: '#/x-paths/a' } }, security: [{ login: [] }],
+      'x-paths': { a: { get: { ...ok, consumes: ['multipart/form-data'], parameters: [{ $ref: '#/parameters/page' }, { $ref: '#/parameters/list' }, { $ref: '#/parameters/field' }] } } },
+      parameters: {
+        page: { name: 'page', in: 'query', type: 'integer', default: 7 },
+        list: { name: 'X-List', in: 'header', type: 'array', items: { $ref: '#/definitions/Id' } },
+        field: { name: 'field', in: 'formData', type: 'string', default: "{% file '/a' %} {{ b }}" },
+      },
+      definitions: { Id: { type: 'string', enum: ['one'] } },
+      securityDefinitions: { login: { $ref: '#/x-login' } }, 'x-login': { type: 'basic' },
+    });
+    expect(request).toMatchObject({ parameters: [{ name: 'page', value: '7' }], authentication: { type: 'basic', username: '{{ _.username }}' } });
+    expect(request.headers[1]).toMatchObject({ name: 'X-List', value: 'one' });
+    expect(JSON.stringify(request.body)).not.toMatch(/\{[{%]/);
+    expect(unmarked(request.body.params[0].value)).toBe("{% file '/a' %} {{ b }}");
   });
 });

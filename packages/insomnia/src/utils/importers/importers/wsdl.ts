@@ -6,6 +6,7 @@ import {
   type Swagger,
 } from 'apiconnect-wsdl';
 
+import { asLiteralField } from '../../../templating/literal';
 import type { Converter } from '../entities';
 import * as postman from './postman';
 
@@ -104,7 +105,8 @@ export const convert: Converter = async rawData => {
         `<?xml version="1.0" encoding="UTF-8" ?>${rawData}`,
       );
       postmanData.info.schema += 'collection.json';
-      const postmanJson = JSON.stringify(postmanData);
+      // (WSDL has no variables, so what looks like one is text)
+      const postmanJson = JSON.stringify(asLiteralField(postmanData));
       return postman.convert(postmanJson);
     }
   } catch (error) {

@@ -1,12 +1,11 @@
-import SwaggerParser from '@apidevtools/swagger-parser';
 import { camelCase } from 'change-case';
 import crypto from 'crypto';
 import type { OpenAPIV3 } from 'openapi-types';
 import { parse as urlParse } from 'url';
 import YAML from 'yaml';
 
-import type { Authentication, Converter, ImportRequest, Parameter } from '../entities';
-import { exampleOfSchema, exampleText, isObject, isSpecExtension, parametersOf, pathWithParamsAsVariables, propertiesOf, resolveRef, typeOf } from '../openapi-shared';
+import type { Authentication, Converter, Header, ImportRequest, Parameter } from '../entities';
+import { asLiteralDocument, exampleOfSchema, exampleText, givenValue, isObject, isSpecExtension, parametersOf, pathWithParamsAsVariables, propertiesOf, resolveRef, typeOf } from '../openapi-shared';
 import { unthrowableParseJson } from '../utils';
 
 export const id = 'openapi3';
@@ -61,20 +60,41 @@ let requestCounts: Record<string, number> = {};
 const EXAMPLE_SERVER = 'http://example.com/';
 
 /**
+ * A server's URL with its host, or nothing for one relative to where the
+ * specification is served
+ */
+const withHost = (url: string) => {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+    return url;
+  }
+  if (url.startsWith('//')) {
+    return `http:${url}`;
+  }
+  // (a host without its scheme: api.example.com/v1, localhost:3000)
+  return /^(localhost|\d+(\.\d+){3}|([\w-]+\.)+[a-z]{2,})(:\d+)?(\/|$)/i.test(url) ? `http://${url}` : undefined;
+};
+
+/**
  * Gets a server's URL, its variables resolved. One relative to where the
  * specification is served, which isn't known here, goes on the example server
  */
 const getServerUrl = (server?: OpenAPIV3.ServerObject) => {
   const url = server?.url ? resolveVariables(server) : EXAMPLE_SERVER;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
-    return urlParse(url);
+  return urlParse(withHost(url) ?? `${EXAMPLE_SERVER}${url.replace(/^(\.{0,2}\/)+/, '')}`);
+};
+
+/**
+ * Where an operation is sent: to the environment's server, or to the one that
+ * it or its path has instead
+ */
+const baseUrlOf = (server: OpenAPIV3.ServerObject | undefined, document: OpenAPIV3.Document) => {
+  const url = server?.url && server.url !== document.servers?.[0]?.url ? resolveVariables(server) : '';
+  if (!url) {
+    return '{{ _.base_url }}';
   }
-  if (url.startsWith('//')) {
-    return urlParse(`http:${url}`);
-  }
-  // (a host without its scheme: api.example.com/v1, localhost:3000)
-  const hasHost = /^(localhost|\d+(\.\d+){3}|([\w-]+\.)+[a-z]{2,})(:\d+)?(\/|$)/i.test(url);
-  return urlParse(hasHost ? `http://${url}` : `${EXAMPLE_SERVER}${url.replace(/^(\.{0,2}\/)+/, '')}`);
+  const { protocol, host, pathname } = getServerUrl(server);
+  // (a relative one is on the environment's host)
+  return `${withHost(url) ? `${protocol}//${host}` : '{{ _.scheme }}://{{ _.host }}'}${(pathname || '').replace(/\/$/, '')}`;
 };
 
 /**
@@ -97,6 +117,14 @@ const parseDocument = (rawData: string): OpenAPIV3.Document | null => {
 };
 
 /**
+ * The document's security schemes, by name
+ */
+const securitySchemesOf = (document: OpenAPIV3.Document) =>
+  Object.fromEntries(Object.entries(document.components?.securitySchemes || {})
+    .map(([name, scheme]) => [name, resolveRef(scheme, document)])
+    .filter(([, scheme]) => isObject(scheme))) as unknown as OpenAPIV3.SecuritySchemeObject;
+
+/**
  * Create env definitions based on openapi document.
  */
 const parseEnvs = (baseEnv: ImportRequest, document?: OpenAPIV3.Document | null) => {
@@ -106,9 +134,7 @@ const parseEnvs = (baseEnv: ImportRequest, document?: OpenAPIV3.Document | null)
 
   const servers: OpenAPIV3.ServerObject[] = document.servers?.length ? document.servers : [{ url: EXAMPLE_SERVER }];
 
-  const securityVariables = getSecurityEnvVariables(
-    document.components?.securitySchemes as unknown as OpenAPIV3.SecuritySchemeObject,
-  );
+  const securityVariables = getSecurityEnvVariables(securitySchemesOf(document));
 
   return servers
     .filter((server, index) => servers.findIndex(({ url }) => url === server.url) === index)
@@ -151,7 +177,7 @@ const parseEndpoints = (document?: OpenAPIV3.Document | null) => {
   }
 
   const rootSecurity = document.security;
-  const securitySchemes = document.components?.securitySchemes as OpenAPIV3.SecuritySchemeObject | undefined;
+  const securitySchemes = securitySchemesOf(document);
   const defaultParent = WORKSPACE_ID;
 
   const endpointsSchemas: ({
@@ -161,7 +187,8 @@ const parseEndpoints = (document?: OpenAPIV3.Document | null) => {
   } & OpenAPIV3.SchemaObject)[] = Object.keys(document.paths || {})
     .filter(path => !isSpecExtension(path))
     .map(path => {
-      const schemasPerMethod = document.paths[path];
+      const pathItem = document.paths[path];
+      const schemasPerMethod: OpenAPIV3.PathItemObject | undefined = resolveRef(pathItem, document) ?? pathItem;
 
       if (!schemasPerMethod) {
         return [];
@@ -174,6 +201,8 @@ const parseEndpoints = (document?: OpenAPIV3.Document | null) => {
       return methods.map(([method]) => ({
         ...((schemasPerMethod as Record<string, OpenAPIV3.SchemaObject>)[method]),
         parameters: parametersOf(schemasPerMethod, (schemasPerMethod as Record<string, OpenAPIV3.OperationObject>)[method], document),
+        // (its own, over its path's)
+        servers: [(schemasPerMethod as Record<string, OpenAPIV3.OperationObject>)[method].servers, schemasPerMethod.servers].find(servers => servers?.length),
         path,
         method,
       }));
@@ -245,7 +274,7 @@ const importFolderItem = (parentId: string) => (
  * Return Insomnium request
  */
 const importRequest = (
-  endpointSchema: OpenAPIV3.SchemaObject & { summary?: string; path?: string; method?: string },
+  endpointSchema: OpenAPIV3.SchemaObject & { summary?: string; path?: string; method?: string; servers?: OpenAPIV3.ServerObject[] },
   parentId: string,
   document: OpenAPIV3.Document,
   security?: OpenAPIV3.SecurityRequirementObject[],
@@ -267,12 +296,32 @@ const importRequest = (
     name,
     ...(endpointSchema.description ? { description: endpointSchema.description } : {}),
     method: endpointSchema.method?.toUpperCase(),
-    url: `{{ _.base_url }}${pathWithParamsAsVariables(endpointSchema.path)}`,
+    url: `${baseUrlOf(endpointSchema.servers?.[0], document)}${pathWithParamsAsVariables(endpointSchema.path)}`,
     body: body,
-    headers: [...paramHeaders, ...securityHeaders],
+    headers: withCookies([...paramHeaders, ...securityHeaders], convertParameters(parametersIn('cookie', endpointSchema), document), authentication as Authentication),
     authentication: authentication as Authentication,
     parameters: [...prepareQueryParams(endpointSchema, document), ...securityParams],
   };
+};
+
+/**
+ * The headers with the cookie parameters, in the Cookie header that signs in if
+ * there's one. Those that aren't required are in one that's off
+ */
+const withCookies = (headers: Header[], cookies: Parameter[], authentication: Authentication): Header[] => {
+  const signIn = headers.find(({ name }) => name.toLowerCase() === 'cookie');
+  const signInNames = [authentication.addTo === 'cookie' ? authentication.key : '', ...String(signIn?.value ?? '').split('; ').map(pair => pair.split('=')[0])];
+  const textOf = (isOff: boolean) => cookies
+    .filter(({ name, disabled }) => disabled === isOff && !signInNames.includes(name))
+    .map(({ name, value }) => `${name}=${value}`)
+    .join('; ');
+  const value = [signIn?.value, textOf(false)].filter(Boolean).join('; ');
+  const optional = textOf(true);
+  return [
+    ...headers.filter(header => header !== signIn),
+    ...(value ? [{ name: 'Cookie', disabled: false, value }] : []),
+    ...(optional ? [{ name: 'Cookie', disabled: true, value: optional }] : []),
+  ];
 };
 
 /**
@@ -532,7 +581,7 @@ const exampleOfMedia = (media: OpenAPIV3.MediaTypeObject | undefined, document: 
  * The example a parameter or a body gives for itself, over its schema's
  */
 const givenExample = (item: Pick<OpenAPIV3.MediaTypeObject, 'example' | 'examples'> | undefined, document: OpenAPIV3.Document) =>
-  item?.example ?? resolveRef(Object.values(item?.examples || {})[0], document)?.value;
+  givenValue(item?.example ?? resolveRef(Object.values(item?.examples || {})[0], document)?.value, document) as any;
 
 /**
  * A form's fields, from the properties of its schema
@@ -719,26 +768,13 @@ export const convert: Converter = async rawData => {
   // Reset
   requestCounts = {};
 
-  // Validate
-  let apiDocument = parseDocument(rawData);
+  const apiDocument = parseDocument(rawData);
 
   if (!apiDocument || !SUPPORTED_OPENAPI_VERSION.test(apiDocument.openapi)) {
     return null;
   }
 
-  try {
-    apiDocument = await SwaggerParser.validate(apiDocument, {
-      // Imported specs are untrusted: never follow $refs to files or URLs.
-      resolve: {
-        external: false,
-      },
-      dereference: {
-        circular: 'ignore',
-      },
-    }) as OpenAPIV3.Document;
-  } catch (err) {
-    console.log('[openapi-3] Import file validation failed', err);
-  }
+  asLiteralDocument(apiDocument);
 
   // Import
   const workspace: ImportRequest = {

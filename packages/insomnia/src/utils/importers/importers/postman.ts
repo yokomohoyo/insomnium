@@ -1,6 +1,7 @@
 import { quoteVariableNames, translateDynamicVariables } from '../../../templating/faker-functions';
 import type { Converter, ImportRequest, Parameter } from '../entities';
 import { type InheritedScript, scriptAsText, withInheritedScripts } from '../scripts';
+import { withTagsAsText } from '../utils';
 import type {
   Auth as V200Auth,
   Folder as V200Folder,
@@ -129,7 +130,8 @@ export class ImportPostman {
     const variable: { [key: string]: Variable['value'] } = {};
     for (let i = 0; i < variables.length; i++) {
       const key = variables[i].key;
-      if (key === undefined) {
+      // (one that's off has no value in Postman)
+      if (key === undefined || isOff(variables[i] as { disabled?: boolean })) {
         continue;
       }
       variable[key] = variables[i].value;
@@ -995,7 +997,7 @@ export const convert: Converter = rawData => {
       collection.info.schema === POSTMAN_SCHEMA_V2_0 ||
       collection.info.schema === POSTMAN_SCHEMA_V2_1
     ) {
-      return quoteVariableNames(translateDynamicVariables(new ImportPostman(collection).importCollection()));
+      return quoteVariableNames(translateDynamicVariables(withTagsAsText(new ImportPostman(collection).importCollection())));
     }
   } catch (error) {
     // Nothing

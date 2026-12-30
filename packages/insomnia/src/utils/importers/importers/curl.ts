@@ -1,7 +1,8 @@
 import { type ControlOperator, type GlobPattern, parse, type ParseEntry } from 'shell-quote';
 import { URL } from 'url';
 
-import type { Converter, ImportRequest, Parameter, PostData } from '../entities';
+import type { Authentication, Converter, ImportRequest, Parameter, PostData } from '../entities';
+import { withTagsAsText } from '../utils';
 
 export const id = 'curl';
 export const name = 'cURL';
@@ -37,24 +38,61 @@ interface PairsByName {
   [name: string]: Pair[];
 }
 
-const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
+// the options for one request, or for one to each of several URLs
+interface Options {
+  // the last of an option that has one value is the one that counts
+  pairsByName: PairsByName;
+  urls: string[];
+  // every -d, --data… and --json, in the order given: curl joins them in it
+  dataArguments: DataArgument[];
+  // -F and --form-string too
+  formArguments: DataArgument[];
+  // --basic, --digest…: which of them -u is for
+  authFlags: string[];
+}
+
+const noOptions = (): Options => ({ pairsByName: {}, urls: [], dataArguments: [], formArguments: [], authFlags: [] });
+
+// An option is kept by its long name, for those that are read by it
+const LONG_NAMES: Record<string, string> = { A: 'user-agent', e: 'referer', F: 'form', G: 'get', I: 'head', T: 'upload-file', u: 'user', X: 'request' };
+
+const AUTH_FLAGS = ['basic', 'digest', 'ntlm', 'ntlm-wb', 'negotiate', 'anyauth', 'aws-sigv4', 'oauth2-bearer'];
+
+// What a second URL looks like, and not a stray word (Windows' ^ at the end of
+// a line, the rest of a value without its quotes)
+const SECOND_URL = /^([a-z][a-z0-9+.-]*:\/\/|{{|(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?([/?#]|$))/i;
+
+const importCommand = (parseEntries: ParseEntry[]): ImportRequest[] => {
   // ~~~~~~~~~~~~~~~~~~~~~ //
   // Collect all the flags //
   // ~~~~~~~~~~~~~~~~~~~~~ //
-  const pairsByName: PairsByName = {};
-  const singletons: ParseEntry[] = [];
-  // every -d, --data… and --json, in the order given: curl joins them in it
-  const dataArguments: DataArgument[] = [];
-  const add = (name: string, value: Pair) => {
+  const all = [noOptions()];
+  const add = (given: string, value: Pair) => {
+    const { pairsByName, urls, dataArguments, formArguments, authFlags } = all[all.length - 1];
+    const name = LONG_NAMES[given] || given;
     pairsByName[name] = [...(pairsByName[name] || []), value];
     if (dataFlags.includes(name)) {
       dataArguments.push({ flag: name, value });
+    } else if (name === 'form' || name === 'form-string') {
+      formArguments.push({ flag: name, value });
+    } else if (AUTH_FLAGS.includes(name)) {
+      authFlags.push(name);
+    } else if (name.startsWith('no-') && authFlags.includes(name.slice(3))) {
+      all[all.length - 1].authFlags = authFlags.filter(flag => flag !== name.slice(3));
+    } else if (name === 'url' && typeof value === 'string') {
+      urls.push(value);
     }
   };
 
   // Start at 1 so we can skip the ^curl part
   for (let i = 1; i < parseEntries.length; i++) {
     const parseEntry = parseEntries[i];
+
+    // what follows is another request, with none of these options
+    if (parseEntry === '--next' || parseEntry === '-:') {
+      all.push(noOptions());
+      continue;
+    }
 
     if (typeof parseEntry === 'string' && parseEntry.match(/^-{1,2}[\w-]+/)) {
       const next = (): Pair => {
@@ -80,10 +118,24 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
         }
         add(letters[at], true);
       }
-    } else if (parseEntry && !(typeof parseEntry === 'string' && parseEntry.startsWith('-'))) {
-      singletons.push(parseEntry);
+    } else if (typeof parseEntry === 'string' && parseEntry && !parseEntry.startsWith('-')) {
+      const { urls } = all[all.length - 1];
+      if (!urls.length || SECOND_URL.test(parseEntry)) {
+        // (a stray word was taken for the first)
+        if (urls.length === 1 && !/\w/.test(urls[0])) {
+          urls.pop();
+        }
+        urls.push(parseEntry);
+      }
     }
   }
+
+  return all
+    .filter(({ urls }, index) => index === 0 || urls.length)
+    .flatMap(options => (options.urls.length ? options.urls : ['']).map((url, index) => importRequest(options, url, index)));
+};
+
+const importRequest = ({ pairsByName, dataArguments, formArguments, authFlags }: Options, urlValue: string, index: number): ImportRequest => {
 
   // ~~~~~~~~~~~~~~~~~ //
   // Build the request //
@@ -94,11 +146,6 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
   let url = '';
 
   try {
-    const urlValue = getPairValue(
-      pairsByName,
-      (singletons[0] as string) || '',
-      ['url'],
-    );
     // curl takes a URL without a scheme as http
     const withScheme = !urlValue || /^[a-z][a-z0-9+.-]*:\/\//i.test(urlValue) ? urlValue : `http://${urlValue}`;
     // what isn't a URL yet (it has a {{ variable }}) is kept as it is
@@ -122,26 +169,21 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
     }
   } catch (error) {}
 
-  /// /////// Authentication //////////
-  const [username, password] = getPairValue(pairsByName, '', [
-    'u',
-    'user',
-  ]).split(/:(.*)$/);
+  // each is one name and value, but for one that starts with a +, which is as it's sent
+  parameters.push(...stringsOf(pairsByName['url-query'])
+    .flatMap(value => toFormParameters(value.startsWith('+') ? { flag: 'data-raw', value: value.slice(1) } : { flag: 'data-urlencode', value }))
+    .map(({ name, value }) => ({ name, value: value ?? '', disabled: false })));
 
-  // -u is basic auth, as curl's default; -u user alone has no password
-  const authentication = username
-    ? {
-      type: 'basic' as const,
-      username: username.trim(),
-      password: (password || '').trim(),
-    }
-    : {};
+  // (each goes with a URL, in the order given)
+  const upload = pairsByName['upload-file']?.[index];
+  // (one from curl's own input has no file)
+  const uploadFile = typeof upload === 'string' && !['-', '.', ''].includes(upload) ? upload : undefined;
+
+  /// /////// Authentication //////////
+  const authentication = importAuthentication(pairsByName, authFlags[authFlags.length - 1]);
 
   /// /////// Headers //////////
-  const headers = [
-    ...((pairsByName.header as string[] | undefined) || []),
-    ...((pairsByName.H as string[] | undefined) || []),
-  ].map(header => {
+  const headers = [...stringsOf(pairsByName.header), ...stringsOf(pairsByName.H)].map(header => {
     const [name, value] = header.split(/:(.*)$/);
     // remove final colon from header name if present
     if (!value) {
@@ -162,18 +204,17 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
       headers.push({ name, value });
     }
   };
-  addHeader('User-Agent', getPairValue(pairsByName, '', ['A', 'user-agent']));
-  addHeader('Referer', getPairValue(pairsByName, '', ['e', 'referer']));
+  addHeader('User-Agent', getPairValue(pairsByName, '', 'user-agent'));
+  addHeader('Referer', getPairValue(pairsByName, '', 'referer'));
   if (pairsByName.json) {
     addHeader('Content-Type', 'application/json');
     addHeader('Accept', 'application/json');
   }
 
   /// /////// Cookies //////////
-  const cookieHeaderValue = [
-    ...((pairsByName.cookie as string[] | undefined) || []),
-    ...((pairsByName.b as string[] | undefined) || []),
-  ]
+  const cookieHeaderValue = [...stringsOf(pairsByName.cookie), ...stringsOf(pairsByName.b)]
+    // (one without an = is a file of cookies)
+    .filter(str => str.includes('='))
     .map(str => {
       const name = str.split('=', 1)[0];
       const value = str.replace(`${name}=`, '');
@@ -198,7 +239,7 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
   }
 
   /// /////// Body (Text or Blob) //////////
-  const bodyAsGET = getPairValue(pairsByName, false, ['G', 'get']);
+  const bodyAsGET = !!pairsByName.get;
   // curl sends -d as a form unless told otherwise: said so when it reads as one
   if (dataArguments.length && !bodyAsGET && dataArguments.every(({ value }) => typeof value === 'string' && /^[\w.~%+[\]-]+=[^&\s]*(&[\w.~%+[\]-]+=[^&\s]*)*$/.test(value))) {
     addHeader('Content-Type', FORM_URLENCODED);
@@ -211,22 +252,29 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
     : null;
 
   /// /////// Body (Multipart Form Data) //////////
-  const formDataParams = [
-    ...((pairsByName.form as string[] | undefined) || []),
-    ...((pairsByName.F as string[] | undefined) || []),
-  ].map(str => {
-    const [name, value] = splitPair(str);
+  const formDataParams = formArguments.map(argument => {
+    const [name, value] = splitPair(String(argument.value));
     const item: Parameter = {
       name,
     };
 
-    if (value.indexOf('@') === 0) {
+    if (argument.flag === 'form-string') {
+      // (as it is: no file, and no type)
+      item.value = value;
+      item.type = 'text';
+    } else if (value.indexOf('@') === 0) {
       // (without what follows it: ;type=image/png)
       item.fileName = value.slice(1).split(';')[0];
       item.type = 'file';
     } else {
-      item.value = value;
+      const [, text, about] = value.match(/^([\s\S]*?)(;\s*(?:type|filename|headers|encoder)=[\s\S]*)?$/) || [];
+      const contentType = about?.match(/;\s*type=([^;]+)/)?.[1].trim();
+      item.value = text;
       item.type = 'text';
+      if (contentType) {
+        // (where the app has a field's own type)
+        item.multiline = contentType;
+      }
     }
 
     return item;
@@ -249,16 +297,20 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
   } else if (formDataParams.length) {
     body.params = formDataParams;
     body.mimeType = mimeType || 'multipart/form-data';
+  } else if (uploadFile) {
+    (body as { fileName?: string }).fileName = uploadFile;
+    body.mimeType = mimeType || 'application/octet-stream';
+    // curl adds the file's name to a URL that ends with a folder
+    if (!parameters.length && (url.endsWith('/') || /^[a-z][a-z0-9+.-]*:\/\/[^/]*$/i.test(url))) {
+      url = `${url.replace(/\/$/, '')}/${encodeURIComponent(uploadFile.split(/[\\/]/).pop() || '')}`;
+    }
   }
 
   /// /////// Method //////////
-  let method = getPairValue(pairsByName, '__UNSET__', [
-    'X',
-    'request',
-  ]).toString().toUpperCase();
+  let method = getPairValue(pairsByName, '__UNSET__', 'request').toString().toUpperCase();
 
   if (method === '__UNSET__') {
-    method = pairsByName.I || pairsByName.head ? 'HEAD' : dataArguments.length && !bodyAsGET || body.params ? 'POST' : 'GET';
+    method = pairsByName.head ? 'HEAD' : upload !== undefined ? 'PUT' : dataArguments.length && !bodyAsGET || body.params ? 'POST' : 'GET';
   }
 
   const count = requestCount++;
@@ -274,6 +326,37 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest => {
     authentication,
     body,
   };
+};
+
+/**
+ * What -u is for, by the last flag that says so: basic auth, unless there's one
+ */
+const importAuthentication = (pairsByName: PairsByName, flag = 'basic'): Authentication => {
+  if (flag === 'oauth2-bearer') {
+    return { type: 'bearer', token: getPairValue(pairsByName, '', 'oauth2-bearer') };
+  }
+  const [user, rest] = String(getPairValue(pairsByName, '', 'user')).split(/:(.*)$/s);
+  if (!user) {
+    return {};
+  }
+  const username = user.trim();
+  // (-u user alone has no password)
+  const password = (rest || '').trim();
+  switch (flag) {
+    case 'basic':
+    case 'digest':
+    case 'ntlm':
+      return { type: flag, username, password };
+    case 'aws-sigv4': {
+      // provider1[:provider2[:region[:service]]]; the host says those left out
+      const [, , region = '', service = ''] = String(getPairValue(pairsByName, '', 'aws-sigv4')).split(':');
+      return { type: 'iam', accessKeyId: username, secretAccessKey: password, sessionToken: '', region, service };
+    }
+    default:
+      // There's no such auth here, and curl may never have sent the password
+      // itself: it's kept, but off
+      return { type: 'basic', username, password, disabled: true };
+  }
 };
 
 /**
@@ -374,16 +457,13 @@ const toText = (argument: DataArgument): string => {
 const getPairValue = <T extends string | boolean>(
   parisByName: PairsByName,
   defaultValue: T,
-  names: string[],
+  name: string,
 ) => {
-  for (const name of names) {
-    if (parisByName[name] && parisByName[name].length) {
-      return parisByName[name][0] as T;
-    }
-  }
-
-  return defaultValue;
+  const values = parisByName[name];
+  return values ? values[values.length - 1] as T : defaultValue;
 };
+
+const stringsOf = (values: Pair[] = []) => values.filter((value): value is string => typeof value === 'string');
 
 const ANSI_C_ESCAPES: Record<string, string> = {
   a: '\x07',
@@ -462,13 +542,16 @@ const forShellQuote = (rawData: string): string => {
       i += kept[0].length;
       continue;
     }
-    const nextCommand = rest(/\r?\n\s*(?:\$\s+)?(?=curl\s)/y);
-    if (nextCommand) {
-      out += ' ; ';
-      i += nextCommand[0].length;
+    // (all the blank lines at once, whatever follows them)
+    const newLines = rest(/\r?\n\s*/y);
+    if (newLines) {
+      i += newLines[0].length;
+      const nextCommand = rest(/(?:\$\s+)?(?=curl\s)/y);
+      out += nextCommand ? ' ; ' : newLines[0];
+      i += nextCommand?.[0].length ?? 0;
       continue;
     }
-    const progressBar = rest(/\s-#(?=\s)/y);
+    const progressBar = rest(/(?<=\s)-#(?=\s)/y);
     if (progressBar) {
       i += progressBar[0].length;
       continue;
@@ -529,7 +612,7 @@ export const convert: Converter = rawData => {
 
   const requests: ImportRequest[] = commands
     .filter(command => command[0] === 'curl')
-    .map(importCommand);
+    .flatMap(importCommand);
 
-  return requests;
+  return withTagsAsText(requests);
 };
