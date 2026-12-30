@@ -13,21 +13,26 @@ const SOURCE_FIELDS = [
   'responseType', 'assertion', 'assertionIssuer', 'assertionSubject', 'subjectToken', 'actorToken', 'requestedTokenType',
 ] as const;
 
-/** Where a token for these (rendered) settings comes from, as a token keeps it */
-export const tokenSource = (authentication: Partial<AuthTypeOAuth2>) => ({
+/**
+ * Where a token for these (rendered) settings comes from, as a token keeps it.
+ * A test user's (testUserIdentity) is that user's alone, even where another
+ * signs in with the same settings.
+ */
+export const tokenSource = (authentication: Partial<AuthTypeOAuth2>, testUser?: string) => ({
   accessTokenUrl: authentication.accessTokenUrl || '',
   clientId: authentication.clientId || '',
-  source: crypto.createHash('sha256').update(JSON.stringify(SOURCE_FIELDS.map(field => authentication[field] || ''))).digest('hex'),
+  source: crypto.createHash('sha256').update(JSON.stringify([...SOURCE_FIELDS.map(field => authentication[field] || ''), ...(testUser ? [testUser] : [])])).digest('hex'),
 });
 
 /** The request's token from there, or null */
-export async function findToken(requestId: string, authentication: Partial<AuthTypeOAuth2>): Promise<OAuth2Token | null> {
-  const { accessTokenUrl, clientId, source } = tokenSource(authentication);
+export async function findToken(requestId: string, authentication: Partial<AuthTypeOAuth2>, testUser?: string): Promise<OAuth2Token | null> {
+  const { accessTokenUrl, clientId, source } = tokenSource(authentication, testUser);
   const tokens = await models.oAuth2Token.findByParentId(requestId);
   // One from before tokens kept all of this is taken for the first settings it
-  // fits, and is theirs from then on (typed in by hand, it names none)
+  // fits, and is theirs from then on (typed in by hand, it names none). Not for a
+  // test user: whose it is isn't known.
   return tokens.find(token => token.source === source)
-    ?? tokens.find(token => !token.source && (token.accessTokenUrl || token.clientId
+    ?? tokens.find(token => !testUser && !token.source && (token.accessTokenUrl || token.clientId
       ? token.accessTokenUrl === accessTokenUrl && token.clientId === clientId
       : true))
     ?? null;
@@ -35,9 +40,9 @@ export async function findToken(requestId: string, authentication: Partial<AuthT
 
 const KEPT = 20;
 /** Keeps a token as the request's one from there */
-export async function saveToken(requestId: string, authentication: Partial<AuthTypeOAuth2>, patch: Partial<OAuth2Token>): Promise<OAuth2Token> {
-  const from = tokenSource(authentication);
-  const token = await findToken(requestId, authentication) ?? await models.oAuth2Token.getOrCreateBySource(requestId, from);
+export async function saveToken(requestId: string, authentication: Partial<AuthTypeOAuth2>, patch: Partial<OAuth2Token>, testUser?: string): Promise<OAuth2Token> {
+  const from = tokenSource(authentication, testUser);
+  const token = await findToken(requestId, authentication, testUser) ?? await models.oAuth2Token.getOrCreateBySource(requestId, from);
   const saved = await models.oAuth2Token.update(token, { ...patch, ...from });
   // settings that change with every send (a script's scope) would leave one each
   for (const old of (await models.oAuth2Token.findByParentId(requestId)).slice(KEPT)) {

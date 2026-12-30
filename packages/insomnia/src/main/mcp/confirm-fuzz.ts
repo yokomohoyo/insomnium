@@ -13,13 +13,15 @@ const SPREAD = {
   combinations: 'once for each combination of payloads over the positions',
 };
 
-export async function confirmFuzz({ request, method, url, workspace, requests, positions, lists, mode, changesData }: FuzzRequest, signal?: AbortSignal): Promise<boolean> {
+export async function confirmFuzz({ request, method, url, workspace, requests, positions, lists, mode, changesData, hosts, alsoSent = [] }: FuzzRequest, signal?: AbortSignal): Promise<boolean> {
   return askInApp({
     type: 'warning',
     title: 'Fuzz this request?',
     message: `An MCP client wants to fuzz "${oneLine(request)}"${workspace ? ` (${oneLine(workspace)})` : ''}.`,
     detail: [
       oneLine(`${method} ${url}`, 300),
+      `Sent to: ${someOf(hosts, hosts.length, 255)}, and to no other host.`,
+      ...(alsoSent.length ? [`Also sent, by a response tag, and may change something: ${someOf(alsoSent, alsoSent.length, 255)}`] : []),
       '',
       `${requests} requests are sent: the request as it is, then ${SPREAD[mode]}.`,
       `Positions: ${someOf(positions)}`,

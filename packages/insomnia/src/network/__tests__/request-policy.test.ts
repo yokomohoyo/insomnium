@@ -6,7 +6,7 @@ import type { ResponsePatch } from '../../main/network/libcurl-promise';
 import * as models from '../../models';
 import type { Request } from '../../models/request';
 import * as networkUtils from '../network';
-import { setRequestPolicy } from '../request-policy';
+import { checkGrpcPolicy, setRequestPolicy } from '../request-policy';
 
 jest.mock('electron');
 
@@ -52,6 +52,20 @@ describe('the request policy', () => {
     expect((await options()).FOLLOWLOCATION).toBe(true);
     setRequestPolicy(() => {});
     expect((await options()).FOLLOWLOCATION).toBe(false);
+  });
+
+  it('takes a gRPC target that is a host and port alone', () => {
+    const checked: string[] = [];
+    const odd = ['allowed.test/.other.test', 'allowed.test?.other.test', 'allowed.test#.other.test', 'a@other.test:443', 'allowed.test\\.other.test', 'http://allowed.test', 'unix:x@allowed.test/', 'unix:@allowed.test'];
+    odd.forEach(target => expect(() => checkGrpcPolicy(target, false)).not.toThrow());
+
+    setRequestPolicy(url => checked.push(url));
+    odd.forEach(target => expect(() => checkGrpcPolicy(target, true)).toThrow(/^Refusing to connect/));
+    expect(checked).toEqual([]);
+    checkGrpcPolicy('allowed.test:50051', true);
+    checkGrpcPolicy('[::1]:50051', false);
+    checkGrpcPolicy('unix:/run/x.sock', false);
+    expect(checked).toEqual(['https://allowed.test:50051', 'http://[::1]:50051', 'http://unix:/run/x.sock']);
   });
 
   it('lets everything through when the app sets none', async () => {

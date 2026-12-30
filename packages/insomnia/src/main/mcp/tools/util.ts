@@ -1,6 +1,7 @@
 import { database } from '../../../common/database';
 import { filesOfBody, filesOfRequest } from '../../../common/request-files';
 import { ignoredRules, withoutIgnored } from '../../../common/security-rules';
+import { listTestUsers, testUserOf } from '../../../common/test-users';
 import type { BaseModel } from '../../../models';
 import * as models from '../../../models';
 import { isGrpcRequest } from '../../../models/grpc-request';
@@ -307,10 +308,23 @@ export function assertNoNewFiles(next: object, stored: object = {}) {
 // client could change them meanwhile, and another request would run.
 export async function sendStateOf(requestIds: string[], workspaceId?: string): Promise<string> {
   const stamp = ({ _id, modified }: BaseModel) => `${_id}:${modified}`;
-  const requests = await Promise.all(requestIds.map(async id => {
+  // (those that sign the test users in, and check that they are)
+  const users = (workspaceId ? await listTestUsers(workspaceId) : []).map(testUserOf);
+  const theirs = users.flatMap(user => [user?.signInRequestId, user?.checkRequestId]).filter((id): id is string => !!id);
+  const ids = new Set([...requestIds, ...theirs]);
+  const requests: string[][] = [];
+  // (it goes on to those added on the way)
+  for (const id of ids) {
     const request = await models.request.getById(id);
-    return (await database.withAncestors<BaseModel>(request, [models.request.type, models.requestGroup.type, models.workspace.type])).map(stamp);
-  }));
+    const docs = await database.withAncestors<BaseModel>(request, [models.request.type, models.requestGroup.type, models.workspace.type]);
+    requests.push(docs.map(stamp));
+    // and those their response tags may send
+    (JSON.stringify(docs).match(/\breq_\w+/g) || []).forEach(other => ids.add(other));
+  }
+  // (made now if it wasn't there, so that rendering for the question doesn't count as a change)
+  if (workspaceId && await models.workspace.getById(workspaceId)) {
+    await models.environment.getOrCreateForParentId(workspaceId);
+  }
   const environments = (await database.find<BaseModel>(models.environment.type)).map(stamp).sort();
   const meta = workspaceId ? await models.workspaceMeta.getByParentId(workspaceId) : null;
   return JSON.stringify([requests, environments, meta?.activeEnvironmentId ?? null, meta?.activeGlobalEnvironmentId ?? null]);

@@ -298,10 +298,14 @@ export class FolderSync {
       }
       if (doc.type === 'Workspace') {
         const existing = current.get(this.workspaceId);
-        if (existing && (existing.name !== doc.name || existing.description !== doc.description)) {
-          const renamed: SyncDoc = { ...existing, name: doc.name, description: doc.description ?? '' };
+        const accessRefusalText = typeof doc.accessRefusalText === 'string' ? doc.accessRefusalText : undefined;
+        if (existing && (existing.name !== doc.name || existing.description !== doc.description || (existing.accessRefusalText ?? undefined) !== accessRefusalText)) {
+          // (undefined takes it out)
+          const renamed: SyncDoc = { ...existing, name: doc.name, description: doc.description ?? '', accessRefusalText };
           await db.update(renamed as BaseModel, true);
         }
+        // (taken in, so that undoing the edit is one as well)
+        taken.set(rel, [doc._id]);
         continue;
       }
       taken.set(rel, [...(taken.get(rel) || []), doc._id]);

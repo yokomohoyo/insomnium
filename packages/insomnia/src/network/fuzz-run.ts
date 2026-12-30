@@ -10,11 +10,12 @@ import fs from 'node:fs';
 import clone from 'clone';
 
 import { type FuzzExchange, type FuzzFlag, type FuzzMode, type FuzzPayload, fuzzPlan, type FuzzPoint, fuzzPoints, judgeAttempt, withPayloads } from '../common/fuzz';
-import { getRenderedRequestAndContext, KEEP_ON_ERROR, RENDER_PURPOSE_GENERAL, RENDER_PURPOSE_SEND } from '../common/render';
+import { getRenderedRequestAndContext, KEEP_ON_ERROR, RENDER_PURPOSE_GENERAL, RENDER_PURPOSE_SEND, type SendScope } from '../common/render';
+import { testUserGuard } from '../common/test-users';
 import { isRequest } from '../models/request';
 import { getBoundedBodyBuffer } from '../models/response';
 import { runPreRequestScript } from '../scripting/request-scripts';
-import { cancelCurlAndWriteTimeline, fetchRequestData, sendCurlAndWriteTimeline, transformedResponse, transformUrl, tryToInterpolateRequest, tryToTransformRequestWithPlugins } from './network';
+import { cancelCurlAndWriteTimeline, fetchRequestData, sendCurlAndWriteTimeline, transformedResponse, tryToInterpolateRequest, tryToTransformRequestWithPlugins } from './network';
 import { sleep } from './runner';
 
 // as much of each answer as is looked through, and as much as is kept to show
@@ -62,18 +63,19 @@ export interface FuzzOptions {
   delay?: number;
   onAttempt?: (attempt: FuzzAttemptResult) => void;
   signal?: AbortSignal;
-  // throws for a URL that mustn't be sent to
+  // throws for a URL that mustn't be sent to: the request's, and those its
+  // redirects, tags, plugins and token requests lead to
   checkUrl?: (url: string) => void;
 }
 
 const remove = (path?: string) => path ? fs.promises.rm(path, { force: true }).catch(() => undefined) : undefined;
 
 const load = async (requestId: string, environmentId?: string | null) => {
-  const { request, environment, settings, clientCertificates, caCert } = await fetchRequestData(requestId);
+  const { request, workspace, environment, settings, clientCertificates, caCert } = await fetchRequestData(requestId);
   if (!isRequest(request)) {
     throw new Error('Only an HTTP request can be fuzzed');
   }
-  return { request, settings, clientCertificates, caCert, envId: environmentId === undefined ? environment._id : environmentId || '' };
+  return { request, workspace, settings, clientCertificates, caCert, envId: environmentId === undefined ? environment._id : environmentId || '' };
 };
 
 // The places a request's values are, in the request as it would be sent now
@@ -89,14 +91,17 @@ export async function listFuzzPoints(requestId: string, environmentId?: string |
 }
 
 export async function runFuzz(requestId: string, { environmentId, pointIds, payloads, mode = 'one', delay = 0, onAttempt, signal, checkUrl }: FuzzOptions): Promise<FuzzRunSummary> {
-  const { request, settings, clientCertificates, caCert, envId } = await load(requestId, environmentId);
+  const { request, workspace, settings, clientCertificates, caCert, envId } = await load(requestId, environmentId);
+  const scope: SendScope | undefined = checkUrl && { checkUrl, signal };
+  const checkUser = await testUserGuard(workspace._id, envId);
 
   // one exchange: the request as it is, or with payloads in their positions.
   // Null when a position isn't in the request this time round.
   let sentFirst: Parameters<typeof fuzzPoints>[0] | undefined;
   const exchange = async (variables: Record<string, unknown>, change?: { pointId: string; payload: FuzzPayload }[]): Promise<FuzzExchange | null> => {
     const scripted = await runPreRequestScript(request, { environmentId: envId || null, iterationData: variables });
-    const renderResult = await tryToInterpolateRequest(scripted.request, envId, RENDER_PURPOSE_SEND, undefined, { ...variables, ...scripted.variables });
+    const renderResult = await tryToInterpolateRequest(scripted.request, envId, RENDER_PURPOSE_SEND, undefined, { ...variables, ...scripted.variables }, false, scope);
+    checkUser(renderResult.request);
     // (as it is: sending adds the auth's headers)
     sentFirst ??= clone(renderResult.request);
     if (change) {
@@ -109,11 +114,10 @@ export async function runFuzz(requestId: string, { environmentId, pointIds, payl
     const rendered = await tryToTransformRequestWithPlugins(renderResult);
     // nothing kept from it
     rendered.settingStoreCookies = false;
-    checkUrl?.(transformUrl(rendered.url, rendered.parameters, rendered.segmentParams, rendered.authentication, rendered.settingEncodeUrl).finalUrl);
     if (signal?.aborted) {
       throw new Error('Stopped');
     }
-    const response = await sendCurlAndWriteTimeline(rendered, clientCertificates, caCert, settings, signal);
+    const response = await sendCurlAndWriteTimeline(rendered, clientCertificates, caCert, settings, signal, scope);
     try {
       const failed = 'error' in response && response.error ? response.error : undefined;
       const answer = response as { statusCode?: number; bodyPath?: string; bodyCompression?: 'zip' | null; elapsedTime?: number; bytesRead?: number; bytesContent?: number };

@@ -41,7 +41,7 @@ Fields to slip in go only in the body's new field, and nothing else goes there.
 | All at once | each payload goes in every position together: far fewer requests, and for values that must match, such as a field and its confirmation |
 | Every combination | each mix of payloads over the positions, for what only breaks when two inputs are odd at once. Two positions with 24 payloads each is 576 attempts, and a third makes it 13,824, so tick few positions and short lists |
 
-The dialog says how many requests that comes to before anything is sent, and a run sends 2000 at most.
+The dialog says how many requests that comes to before anything is sent, and a run sends 2000 at most. It also asks which hosts it may send to, and has the pause between attempts: see [Hosts this may test](test-users.md#hosts-this-may-test).
 
 ## What it shows
 
@@ -89,7 +89,7 @@ Two tools do what the dialog does, for a client connected to the app:
 - `list_fuzz_points` lists a request's positions and the payload lists. It sends nothing.
 - `fuzz_request` runs a fuzz: positions by id or label (the likely ones when left out), lists by id, and your own payloads. It returns the attempts that stood out with the start of each answer, and the rest in brief.
 
-The app asks you before each run, and says how many requests it sends, where the payloads go and whether the request changes data. A run you decline sends nothing.
+The app asks you before each run, and says how many requests it sends, to which hosts, where the payloads go and whether the request changes data. A run you decline sends nothing.
 
 ## In CI
 

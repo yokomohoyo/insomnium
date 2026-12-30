@@ -21,6 +21,7 @@ import { withFolderSettings } from './folder-inheritance';
 import { getGlobalEnvironments } from './global-environments';
 import { parseJson } from './precise-json';
 import { assertFilesAllowed } from './request-files';
+import { isTestUserOf } from './test-users';
 
 export const KEEP_ON_ERROR = 'keep';
 const THROW_ON_ERROR = 'throw';
@@ -42,10 +43,13 @@ export type RenderedRequest = Request & {
     disabled?: boolean;
   }[];
   cookieJar: CookieJar;
+  // the test user's environment it's rendered with (common/test-users.ts), whose
+  // own tokens its auth uses; no other environment is named here
+  testEnvironmentId?: string;
   suppressUserAgent: boolean;
 };
 
-export type RenderedGrpcRequest = GrpcRequest;
+export type RenderedGrpcRequest = GrpcRequest & { testEnvironmentId?: string };
 
 export type RenderedGrpcRequestBody = GrpcRequestBody;
 
@@ -338,7 +342,20 @@ interface RenderRequest<T extends Request | GrpcRequest | WebSocketRequest> {
   request: T;
 }
 
+// What a security test tool's send is held to, on its way through all it leads
+// to: redirects, token requests, and the requests its tags and plugins send.
+// Per send, and never part of the rendered request, which crosses to the main
+// process.
+export interface SendScope {
+  // throws for a URL that mustn't be sent to
+  checkUrl?: (url: string) => void;
+  signal?: AbortSignal;
+  // in place of the stored jar: read from, and given the cookies answers set
+  cookieJar?: CookieJar;
+}
+
 interface BaseRenderContextOptions {
+  scope?: SendScope;
   environmentId?: string;
   purpose?: RenderPurpose;
   extraInfo?: ExtraRenderInfo;
@@ -356,6 +373,7 @@ export async function getRenderContext(
     purpose,
     extraInfo,
     iterationData,
+    scope,
   }: RenderContextOptions,
 ): Promise<Record<string, any>> {
   const ancestors = _ancestors || await getRenderContextAncestors(request);
@@ -452,6 +470,7 @@ export async function getRenderContext(
       return p ? p.value : null;
     },
     getEnvironmentId: () => environmentId,
+    ...(scope ? { getSendScope: () => scope } : {}),
     // It is possible for a project to not exist because this code path can be reached via Inso/insomnia-send-request which has no concept of a project.
     getProjectId: () => {
       return project?._id;
@@ -467,6 +486,7 @@ interface BaseRenderContext {
   getPurpose: () => string | undefined;
   getExtraInfo: (key: string) => string | null;
   getEnvironmentId: () => string | undefined;
+  getSendScope?: () => SendScope;
   getProjectId: () => string | undefined;
 }
 interface RenderGrpcRequestOptions extends BaseRenderContextOptions, RenderRequest<GrpcRequest> {
@@ -494,6 +514,9 @@ export async function getRenderedGrpcRequest(
     ignorePathRegex,
   );
   renderedRequest.description = await render(description, renderContext, null, KEEP_ON_ERROR);
+  if (environmentId && await isTestUserOf(renderContext.getMeta().workspaceId, environmentId)) {
+    renderedRequest.testEnvironmentId = environmentId;
+  }
   return renderedRequest;
 }
 
@@ -526,6 +549,7 @@ export async function getRenderedRequestAndContext(
     purpose,
     literal,
     errorMode,
+    scope,
   }: RenderRequestOptions,
 ): Promise<RequestAndContext> {
   const ancestors = await getRenderContextAncestors(request);
@@ -537,8 +561,10 @@ export async function getRenderedRequestAndContext(
   request = { ...request, preRequestScript: undefined, afterResponseScript: undefined };
   const workspace = ancestors.find(isWorkspace);
   const parentId = workspace ? workspace._id : 'n/a';
-  const cookieJar = await models.cookieJar.getOrCreateForParentId(parentId);
-  const renderContext = await getRenderContext({ request, environmentId, ancestors, purpose, extraInfo, iterationData });
+  const cookieJar = scope?.cookieJar ?? await models.cookieJar.getForSending(parentId, environmentId);
+  // (the collection's jar is the collection's child, a test user's is its environment's)
+  const testEnvironmentId = environmentId && cookieJar.parentId === environmentId ? environmentId : undefined;
+  const renderContext = await getRenderContext({ request, environmentId, ancestors, purpose, extraInfo, iterationData, scope });
 
   // HACK: Switch '#}' to '# }' to prevent Nunjucks from barfing
   // https://github.com/Kong/insomnia/issues/895
@@ -604,6 +630,7 @@ export async function getRenderedRequestAndContext(
     request: {
       suppressUserAgent,
       cookieJar: renderedCookieJar,
+      ...(testEnvironmentId ? { testEnvironmentId } : {}),
       cookies: [],
       isPrivate: false,
       _id: renderedRequest._id,

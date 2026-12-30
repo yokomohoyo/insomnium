@@ -17,7 +17,7 @@ const counts = ({ findings }: SecurityRunSummary) => SEVERITIES.filter(severity 
 
 // one line of a Markdown table or list: no pipes or line breaks to break it
 // (backslashes first, or one before a pipe would undo its escape)
-const cell = (text: string) => text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
+export const cell = (text: string) => text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
 
 // (a finding an earlier run had too says so itself: `known`)
 export const securityJsonReport = (summary: SecurityRunSummary, name: string, generated = new Date(), baseline?: BaselineComparison) => JSON.stringify({

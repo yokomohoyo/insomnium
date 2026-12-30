@@ -2,13 +2,12 @@ import clone from 'clone';
 import { format, isValid } from 'date-fns';
 import React, { useEffect, useRef, useState } from 'react';
 import { OverlayContainer } from 'react-aria';
-import { useRevalidator, useRouteLoaderData } from 'react-router-dom';
+import { useRevalidator } from 'react-router-dom';
 import { Cookie as ToughCookie } from 'tough-cookie';
 
 import { cookieToString } from '../../../common/cookies';
 import type { Cookie } from '../../../models/cookie-jar';
 import { changeCookies } from '../../../network/set-cookie-util';
-import type { WorkspaceLoaderData } from '../../routes/workspace';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
 import { ModalFooter } from '../base/modal-footer';
@@ -17,12 +16,13 @@ import { PanelContainer, TabItem, Tabs } from '../base/tabs';
 import { OneLineEditor } from '../codemirror/one-line-editor';
 interface CookieModifyModalOptions {
   cookie: Cookie;
+  // the jar it came from: the active environment's may be another by now
+  cookieJarId: string;
 }
 
 export const CookieModifyModal = ((props: ModalProps & CookieModifyModalOptions) => {
   const modalRef = useRef<ModalHandle>(null);
   const [cookie, setCookie] = useState<Cookie | null>(props.cookie);
-  const { activeCookieJar } = useRouteLoaderData(':workspaceId') as WorkspaceLoaderData;
   const { revalidate } = useRevalidator();
   useEffect(() => {
     modalRef.current?.show();
@@ -37,7 +37,7 @@ export const CookieModifyModal = ((props: ModalProps & CookieModifyModalOptions)
     setCookie(newcookie);
 
     // only this one, in the jar as it's stored now
-    await changeCookies(activeCookieJar._id, cookies => {
+    await changeCookies(props.cookieJarId, cookies => {
       const index = cookies.findIndex(c => c.id === cookie.id);
       if (index < 0) {
         console.warn(`Could not find cookie with id=${cookie.id} to edit`);
@@ -70,7 +70,7 @@ export const CookieModifyModal = ((props: ModalProps & CookieModifyModalOptions)
       <Modal ref={modalRef} onHide={props.onHide}>
         <ModalHeader>Edit Cookie</ModalHeader>
         <ModalBody className="cookie-modify">
-          {activeCookieJar && cookie && (
+          {cookie && (
             <Tabs aria-label="Cookie modify tabs">
               <TabItem key="friendly" title="Friendly">
                 <PanelContainer className="pad">

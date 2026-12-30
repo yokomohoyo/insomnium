@@ -98,8 +98,14 @@ For the API's design, a [design document](design-documents.md#owasp-api-security
 **Security Checks**, in a collection's menu and in a folder's, does this for every HTTP request in it, in the sidebar's order:
 
 - A GET or HEAD is tested, and its answer looked at as the Security tab would.
-- Any other request is never sent. It gets what its last response showed, or a note that it has none yet: send it once first.
+- Any other request isn't sent for itself (a GET's [response tag](template-tags.md) can still ask for it). It gets what its last response showed, or a note that it has none yet: send it once first.
 - An event stream isn't sent.
+
+### Which hosts it may send to
+
+Before a run, the dialog lists the hosts its requests go to. Tick the ones you're allowed to test: none is ticked for you, and nothing is sent to a host that isn't, wherever a redirect, a token request or a script leads. Add another by name, `*.example.com` for a domain's subdomains, or `localhost:3000` for a port that isn't the usual one. The list, and the wait between requests beside it, are kept for the collection on this computer. They aren't exported or synced.
+
+### A run
 
 The dialog says how many requests it may send before it starts (111 for each GET and HEAD at most, with the usual [rate limit burst](#the-rate-limit-burst), which the dialog can change), and its Run button is the go-ahead. **As another user** and **With less privilege** work as they do for one request. Closing the dialog, or **Stop**, ends the run where it is.
 
@@ -123,9 +129,74 @@ A finished run saves as:
 
 A report names where a credential was, never the credential, and shows URLs without their query's values.
 
+## Who may make which request
+
+The **Access** tab of Security Checks is an access matrix: every request against every user, with who should be let in, and who was.
+
+It needs [test users](test-users.md): environments marked as a user, each with a role such as `Admin` or `Customer`. Each is a column, and so is **Signed out**, which sends the request with its credentials, cookies and client certificate taken out. So is any header or query parameter that a plugin adds or changes, but for ones like `Accept`, `Content-Type` and `User-Agent`. An answer names what was taken out of its request.
+
+### Saying what's expected
+
+Select a cell and choose **Allowed**, **Refused** or **Not set**, or press `A`, `R` or `N`. Select a request's name, a user's heading or the corner to set a whole row, a whole column or everything at once. The arrow keys, `Home`, `End`, `Page Up` and `Page Down` move around the grid.
+
+- What's expected is kept in the request, by role. Two users of one role are held to the same.
+- It's in exports, and with Git Sync, Folder Sync or a team server everyone shares it. A request with nothing set is saved as it always was.
+- A request marked as [only for some API users](#marking-what-only-some-users-may-call) is expected to be refused when signed out, until you set that cell yourself.
+- Roles that have marks and no test user are named above the grid. They aren't tested.
+
+If your API answers 200 and says no in the body, write what it says in **Text that means refused**, such as `not authorized`. It applies to the whole collection.
+
+### What a run does
+
+**Run the Matrix** sends each GET and HEAD once as each user and once signed out, plus a check of each user before and after. It says the most it may send, and asks which hosts it may send to, as the checks do. A POST, PUT, PATCH or DELETE in the grid is never sent for itself. But a GET whose [response tag](template-tags.md) asks for another request to be sent sends that one too, whatever its method, once for each time the GET is sent. The dialog lists those that aren't a GET or HEAD before you start: leave them out, or run it where they do no harm. Redirects aren't followed: where one leads is a different request.
+
+In the app, sign each user in first, in Manage Environments: a run doesn't do that for you. It works on a copy of each user's own cookies. The run keeps no response in the history. Requests that a template tag sends, tokens, and variables a script saves are stored, as they are for a normal send.
+
+### What the answers mean
+
+| Answer | Counts as |
+| --- | --- |
+| 2xx | allowed, unless its body has the text that means refused |
+| 401, 403 | refused |
+| 404 | refused, when another user got a 2xx from the same URL in this run; unclear otherwise |
+| A redirect, any other error, no answer | unclear |
+
+Each cell then says one of these, with the reason:
+
+- **As expected** or **Not as expected**. Mismatches come first after a run.
+- **Unclear**: the answer doesn't settle it.
+- **Not tested**: the request is never sent, the user couldn't be shown to be signed in, or it went with no credentials, or with the same ones as another role.
+- With nothing expected, what came back.
+
+A refusal means little if the user wasn't signed in, since everyone is refused then. So each user is proven first, by the check request chosen for it: a request that answers 2xx as that user, before and after the rest, and doesn't when signed out. A user with no check request gets the first GET it's allowed to make that turns out to be refused when signed out. The refusal when signed out has to be a 401, a 403, a redirect or the text that means refused. With neither, its refusals are unclear. A user whose check fails isn't tested, and the results say why. Being let in where Refused was expected is always a mismatch.
+
+A refusal also has to be of a request that had the user's login. Nothing says which part of the check request that is, so a refused request needs all of it:
+
+- The same token, key or password in the headers and URL, and the user's own values, such as a tenant's header.
+- No other login beside it that the check didn't have, such as an API key: the API may have gone by that one, and it may be out of date. A key that everyone sends, and that stays when signed out, is fine.
+- Every cookie the check had, from the same domain and path. Its value may have changed since.
+- The same host, or one that let the user in with that login in this run.
+- With OAuth, a request can have a token of its own. It may have expired, so only a 403 counts there.
+
+Otherwise the cell is unclear, and says so. Two roles that were sent as one user, with one token, one session or one app's client credentials, aren't tested in any request. That includes a login that everyone shares, such as a staging site's Basic auth in front of the users' own sessions.
+
+When signed out, a user's own values go as well as the login, a tenant's header for one. A refusal may then be for want of the tenant, so that cell is unclear, and a user with no check request isn't proven by it. A check request you choose is taken at its word: choose one that needs the login, not just the tenant.
+
+Some things can't be told. If your API gives a signed out caller a session cookie too, two roles that share one session look like two users as soon as any other cookie differs, a load balancer's for one. Sign each user in by itself.
+
+The run stops after five answers in a row that are a 429 or a server error.
+
+`Enter` on a cell, or **Compare the Answers**, shows two users' answers to that request side by side. They're in memory until the dialog closes, up to 64 KB of each body and 32 MB in all.
+
+Changing what's expected after a run holds it against the same answers, without sending anything again. The results save as HTML, Markdown or JSON, with no body and no credential in them.
+
+A matrix that holds shows that these users were answered as expected this once. It doesn't try one user's ids as another: **As another user**, in the checks, does that.
+
 ## In CI
 
 [`insomnium-server security`](../packages/insomnium-server/README.md#security-checks-in-ci) is the same run without the app, for a pipeline: it exits 1 when it finds something as severe as `--fail-on`, and writes the same reports. With `--baseline`, an earlier run's report, it fails on new findings alone and lists the rest as known. With nobody to ask, the go-ahead is on its command line: `--i-may-test-this-api`.
+
+With `--matrix` it runs the [access matrix](#who-may-make-which-request) instead, and exits 1 when anyone was let in, or kept out, who shouldn't be.
 
 ## Ignoring a rule
 

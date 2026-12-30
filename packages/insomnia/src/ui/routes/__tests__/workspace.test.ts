@@ -61,4 +61,17 @@ describe('workspaceLoader', () => {
       ['Other', true, false],
     ]);
   });
+
+  it("has the jar a send would use: a test user's own, else the collection's", async () => {
+    const project = await models.project.create({ name: 'Project' });
+    const workspace = await models.workspace.create({ name: 'Workspace', parentId: project._id });
+    const base = await models.environment.getOrCreateForParentId(workspace._id);
+    const ana = await models.environment.create({ parentId: base._id, name: 'Ana', testUser: { role: 'Admin' } });
+    const plain = await models.environment.create({ parentId: base._id, name: 'Staging' });
+    const jarWith = async (activeEnvironmentId: string | null) => {
+      await models.workspaceMeta.update(await models.workspaceMeta.getOrCreateByParentId(workspace._id), { activeEnvironmentId });
+      return (await load(project._id, workspace._id)).activeCookieJar.parentId;
+    };
+    expect([await jarWith(null), await jarWith(ana._id), await jarWith(plain._id)]).toEqual([workspace._id, ana._id, workspace._id]);
+  });
 });

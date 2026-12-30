@@ -53,6 +53,11 @@ export interface BaseWorkspaceMeta {
   // this computer only: they are the collection's now (Workspace), and what's
   // here is moved there when the collection is opened (routes/workspace.tsx)
   securityIgnoredRules: string[];
+  // the hosts the security test tools may send to (common/test-hosts.ts), and
+  // the milliseconds they wait between requests: this computer's, never synced,
+  // so that nobody's collection says what may be tested from here
+  testHosts: string[];
+  testPause: number;
 }
 
 export type WorkspaceMeta = BaseWorkspaceMeta & BaseModel;
@@ -88,6 +93,8 @@ export function init(): BaseWorkspaceMeta {
     spectralRulesetPath: '',
     spectralOwasp: false,
     securityIgnoredRules: [],
+    testHosts: [],
+    testPause: 0,
   };
 }
 

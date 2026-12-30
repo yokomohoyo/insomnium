@@ -17,7 +17,7 @@ Everything here works on the user's own collections, on their computer. Changes 
 - \`get_request\` shows a request in full. Read it before you change it.
 
 ## Environments
-- \`get_active_environment\` says which environment a send uses; \`list_environments\` lists a workspace's, and \`set_active_environment\` switches.
+- \`get_active_environment\` says which environment a send uses; \`list_environments\` lists a workspace's, and \`set_active_environment\` switches. One with a \`testUserRole\` is a test user, with cookies and OAuth tokens of its own; the cookie tools work on the active environment's unless given another.
 - Don't ask the user for tokens or passwords their environments already hold: send the request and the app fills them in.
 
 ## Send and check

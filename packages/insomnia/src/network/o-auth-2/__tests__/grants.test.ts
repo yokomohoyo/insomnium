@@ -188,6 +188,30 @@ describe('the newer grants', () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("signs a test user in in a window session of its own, and another once it's another user", async () => {
+    const authorizeUserInWindow = jest.fn(async ({ url }: { url: string; sessionId: string }) =>
+      `https://app.example.com/callback?code=c0de&state=${new URL(url).searchParams.get('state')}`);
+    (window as any).main = { authorizeUserInWindow };
+    const authentication: Parameters<typeof getOAuth2Token>[1] = { type: 'oauth2', grantType: 'authorization_code', authorizationUrl: 'https://auth.example.com/authorize', accessTokenUrl: 'https://auth.example.com/token', clientId: 'app', redirectUrl: 'https://app.example.com/callback' };
+    const base = await models.environment.getOrCreateForParentId(workspaceId);
+    const user = await models.environment.create({ parentId: base._id, name: 'Ana', testUser: { role: 'Admin' } });
+    const signIn = async (environmentId?: string) => {
+      await getOAuth2Token(requestId, authentication, true, { environmentId });
+      return authorizeUserInWindow.mock.calls.at(-1)![0].sessionId;
+    };
+    const everyones = await signIn();
+    const first = await signIn(user._id);
+    expect([await signIn(), await signIn(user._id)]).toEqual([everyones, first]);
+
+    await models.environment.update(user, { testUser: { role: 'Customer' } });
+    const second = await signIn(user._id);
+    await models.environment.update(user, { testUser: null });
+    await expect(signIn(user._id)).rejects.toThrow('no longer marked');
+    await models.environment.update(user, { testUser: { role: 'Customer' } });
+    expect(new Set([everyones, first, second, await signIn(user._id)]).size).toBe(4);
+    expect(await signIn()).toBe(everyones);
+  });
+
   describe('implicit, in the window', () => {
     const authentication: Parameters<typeof getOAuth2Token>[1] = { type: 'oauth2', grantType: 'implicit', authorizationUrl: 'https://auth.example.com/authorize', clientId: 'app', redirectUrl: 'https://app.example.com/callback' };
     // comes back with this fragment, given the state and nonce it was sent
@@ -259,7 +283,7 @@ describe('the newer grants', () => {
     await getOAuth2Token(requestId, { type: 'oauth2', grantType: 'client_credentials', accessTokenUrl: 'https://auth.example.com/token', clientId: 'app', clientSecret: 's' });
 
     const network = networkModule as unknown as Record<string, jest.Mock<any>>;
-    expect(network.tryToInterpolateRequest).toHaveBeenCalledWith(expect.objectContaining({ parentId: workspaceId }), 'env_1', undefined, undefined, undefined, true);
+    expect(network.tryToInterpolateRequest).toHaveBeenCalledWith(expect.objectContaining({ parentId: workspaceId }), 'env_1', undefined, undefined, undefined, true, undefined);
   });
 
   it.each([

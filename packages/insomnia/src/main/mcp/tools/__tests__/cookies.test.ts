@@ -74,4 +74,31 @@ describe('a domain with a dot before it, or capitals', () => {
     expect(jarFromCookies(cookies).getCookieStringSync('https://www.example.com/')).toBe('a=2');
     expect((await call('delete_cookie', { workspaceId, domain: '.example.com', name: 'a' })).body).toMatchObject({ ok: true });
   });
+
+  it("a test user's are its own, and an ordinary environment's the workspace's", async () => {
+    await globalBeforeEach();
+    const { _id: workspaceId } = await models.workspace.create({ name: 'Shop' });
+    const base = await models.environment.getOrCreateForParentId(workspaceId);
+    const ana = await models.environment.create({ parentId: base._id, name: 'Ana', testUser: { role: 'Admin' } });
+    const plain = await models.environment.create({ parentId: base._id, name: 'Staging' });
+    const add = (value: string, args = {}) => call('set_cookie', cookie({ workspaceId, domain: 'a.test', name: 'sid', value, ...args }));
+    const values = async (id?: string) => (await models.cookieJar.getForSending(workspaceId, id)).cookies.map(({ value }) => value);
+
+    expect((await add('shared', { environmentId: plain._id })).body.testUser).toBeUndefined();
+    expect((await add('named', { environmentId: ana._id })).body).toMatchObject({ testUser: 'Ana', environmentId: ana._id });
+    expect([await values(), await values(ana._id)]).toEqual([['shared'], ['named']]);
+
+    // the active one, when none is named
+    await models.workspaceMeta.update(await models.workspaceMeta.getOrCreateByParentId(workspaceId), { activeEnvironmentId: ana._id });
+    await add('active');
+    expect([await values(), await values(ana._id)]).toEqual([['shared'], ['active']]);
+    expect((await call('delete_cookie', { workspaceId, domain: 'a.test', name: 'sid' })).body.testUser).toBe('Ana');
+    expect([await values(), await values(ana._id)]).toEqual([['shared'], []]);
+
+    expect((await call('clear_cookies', { workspaceId, environmentId: plain._id })).body).toEqual({ ok: true, deleted: 1, note: expect.stringContaining("a test user's cookies are its own and were left") });
+
+    const elsewhere = await models.workspace.create({ name: 'Other' });
+    const theirs = await models.environment.create({ parentId: (await models.environment.getOrCreateForParentId(elsewhere._id))._id, name: 'Theirs', testUser: { role: 'Admin' } });
+    expect((await call('clear_cookies', { workspaceId, environmentId: theirs._id })).isError).toBe(true);
+  });
 });

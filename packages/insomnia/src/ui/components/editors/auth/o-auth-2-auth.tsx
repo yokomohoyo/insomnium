@@ -4,6 +4,7 @@ import { useRouteLoaderData } from 'react-router-dom';
 import { type ChangeBufferEvent, database } from '../../../../common/database';
 import { toKebabCase } from '../../../../common/misc';
 import { createQueue } from '../../../../common/one-at-a-time';
+import { testUserIdentity } from '../../../../common/test-users';
 import accessTokenUrls from '../../../../datasets/access-token-urls';
 import authorizationUrls from '../../../../datasets/authorization-urls';
 import * as models from '../../../../models';
@@ -491,12 +492,19 @@ const renderAccessTokenExpiry = (token?: Pick<OAuth2Token, 'accessToken' | 'expi
   );
 };
 
+// the environment whose tokens these are, when it's a test user's: it has its own
+const useTestEnvironmentId = () => {
+  const { activeEnvironment, activeCookieJar } = useRouteLoaderData(':workspaceId') as WorkspaceLoaderData;
+  return activeCookieJar && activeCookieJar.parentId === activeEnvironment?._id ? activeEnvironment._id : undefined;
+};
+
 const savesInTurn = createQueue();
 
 const OAuth2TokenInput: FC<{ token: OAuth2Token | null; label: string; property: keyof Pick<OAuth2Token, 'accessToken' | 'refreshToken' | 'identityToken'> ; onSaved: () => void }> = ({ token, label, property, onSaved }) => {
   const { activeRequest } = useRouteLoaderData('request/:requestId') as RequestLoaderData;
   const { strategy: authentication } = useAuthStrategy();
   const { handleRender } = useNunjucks();
+  const testEnvironmentId = useTestEnvironmentId();
   // what's being typed, until it's saved
   const [typed, setTyped] = useState<string>();
   const edits = useRef(0);
@@ -507,7 +515,7 @@ const OAuth2TokenInput: FC<{ token: OAuth2Token | null; label: string; property:
     // in the order typed; for the token endpoint, client and so on set here
     trackSave(savesInTurn(activeRequest._id, async () => {
       const rendered = await handleRender(authentication).catch(() => authentication) as AuthTypeOAuth2;
-      await saveToken(activeRequest._id, rendered, { [property]: value });
+      await saveToken(activeRequest._id, rendered, { [property]: value }, testEnvironmentId && await testUserIdentity(testEnvironmentId));
       onSaved();
     }).finally(() => {
       if (edits.current === edit) {
@@ -594,18 +602,21 @@ const OAuth2Tokens: FC = () => {
   const [token, setToken] = useState<OAuth2Token | null>(null);
   const { handleRender } = useNunjucks();
   const { activeEnvironment } = useRouteLoaderData(':workspaceId') as WorkspaceLoaderData;
+  const testEnvironmentId = useTestEnvironmentId();
   // the one these settings and this environment use
   const latest = useRef(0);
   const load = useCallback(async () => {
     const asked = ++latest.current;
     const rendered = await handleRender(authentication).catch(() => null) as AuthTypeOAuth2 | null;
-    const token = rendered ? await findToken(requestId, rendered) : null;
+    // (null: it's no longer one)
+    const testUser = testEnvironmentId && await testUserIdentity(testEnvironmentId).catch(() => null);
+    const token = rendered && testUser !== null ? await findToken(requestId, rendered, testUser) : null;
     if (asked === latest.current) {
       setToken(token);
     }
     // (handleRender reads the environment as it is when it's called)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestId, authentication, activeEnvironment?._id, activeEnvironment?.modified]);
+  }, [requestId, authentication, activeEnvironment?._id, activeEnvironment?.modified, testEnvironmentId]);
   useEffect(() => {
     load();
     // a send, another window or an MCP client gets one too
@@ -655,7 +666,7 @@ const OAuth2Tokens: FC = () => {
 
             try {
               const renderedAuthentication = await handleRender(authentication) as AuthTypeOAuth2;
-              const t = await getOAuth2Token(requestId, renderedAuthentication, true);
+              const t = await getOAuth2Token(requestId, renderedAuthentication, true, { environmentId: testEnvironmentId });
               setToken(t);
               setLoading(false);
             } catch (err) {

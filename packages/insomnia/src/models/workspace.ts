@@ -11,6 +11,8 @@ export const type = 'Workspace';
 export const prefix = 'wrk';
 export const canDuplicate = true;
 export const canSync = true;
+// kept by initModel when set, without a default: a collection without it stays as it was
+export const optionalKeys = ['accessRefusalText'];
 
 export interface BaseWorkspace {
   name: string;
@@ -21,6 +23,8 @@ export interface BaseWorkspace {
   // their ids (common/security-rules.ts): the collection's, so they go where
   // it goes, in an export and to a team
   securityIgnoredRules: string[];
+  // text that means a 2xx is a refusal, for the access matrix
+  accessRefusalText?: string;
 }
 
 export type WorkspaceScope = BaseWorkspace['scope'];

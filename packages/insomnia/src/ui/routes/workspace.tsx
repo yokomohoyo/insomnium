@@ -113,9 +113,8 @@ export const workspaceLoader: LoaderFunction = async ({
       ({ _id }) => activeWorkspaceMeta.activeEnvironmentId === _id,
     ) || baseEnvironment;
 
-  const activeCookieJar = await models.cookieJar.getOrCreateForParentId(
-    workspaceId,
-  );
+  // the one a send would use: a test user has its own
+  const activeCookieJar = await models.cookieJar.getForSending(workspaceId, activeEnvironment._id);
   guard(activeCookieJar, 'Cookie jar not found');
 
   const activeApiSpec = await models.apiSpec.getByParentId(workspaceId);

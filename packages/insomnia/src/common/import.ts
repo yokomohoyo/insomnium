@@ -16,12 +16,14 @@ import {
 import { isWorkspace, type Workspace } from '../models/workspace';
 import { guard } from '../utils/guard';
 import { convert, type InsomniaImporter } from '../utils/importers/convert';
+import { refusalTextOf } from './access-matrix';
 import { getAppVersion } from './constants';
 import { database as db } from './database';
 import { importGlobalEnvironments } from './global-environments';
 import { importResourcesToProject } from './importResourcesToProject';
 import { generateId } from './misc';
 import { remapTemplateIds } from './remap-template-ids';
+import { testUserOf } from './test-users';
 
 interface ExportedModel extends BaseModel {
   _type: string;
@@ -39,6 +41,29 @@ export const isSubEnvironmentResource = (environment: Environment) => {
 };
 
 export { remapTemplateIds };
+
+// A test user's sign-in and check requests, by their new ids: only requests of
+// its own collection (`requests`), and one that isn't there is left out
+export const remapTestUser = <T extends BaseModel>(resource: T, ids: Map<string, string>, requests: Set<string>): T => {
+  const user = isEnvironment(resource) ? testUserOf(resource) : null;
+  if (!user) {
+    return resource;
+  }
+  const idOf = (id?: string) => id && requests.has(id) ? ids.get(id) : undefined;
+  const signInRequestId = idOf(user.signInRequestId);
+  const checkRequestId = idOf(user.checkRequestId);
+  return { ...resource, testUser: { role: user.role, ...(signInRequestId ? { signInRequestId } : {}), ...(checkRequestId ? { checkRequestId } : {}) } };
+};
+
+export const requestIdsOf = (resources: BaseModel[]) => new Set(resources.filter(isRequest).map(({ _id }) => _id));
+
+// A test user's cookies are who it's signed in as: they're not taken from a file
+// (an environment's id in a file can be anything, and the environment missing)
+export const testUserJarsIn = (resources: BaseModel[]) => {
+  const environments = new Set(resources.filter(isEnvironment).map(({ _id }) => _id));
+  return new Set(resources.filter(resource => isCookieJar(resource)
+    && (environments.has(resource.parentId) || /^(env_|__BASE_ENVIRONMENT_ID__)/.test(resource.parentId || ''))));
+};
 
 // In the order they came: a sort key each for the resources a format gives
 // none (a curl list, a Postman collection, a hand-written export), as the same
@@ -269,11 +294,18 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
     });
   }
 
+  // the text that means a refusal, unless this collection has its own
+  const refusalText = resources.filter(isWorkspace).map(refusalTextOf).find(Boolean);
+  if (refusalText && !refusalTextOf(existingWorkspace)) {
+    await models.workspace.update(existingWorkspace, { accessRefusalText: refusalText });
+  }
+
   const subEnvironments = resources.filter(isEnvironment).filter(isSubEnvironmentResource) || [];
+  const requestIds = requestIdsOf(resources);
 
   for (const environment of subEnvironments) {
     await db.docCreate(environment.type, {
-      ...remapTemplateIds(environment, ResourceIdMap),
+      ...remapTestUser(remapTemplateIds(environment, ResourceIdMap), ResourceIdMap, requestIds),
       _id: ResourceIdMap.get(environment._id),
       parentId: baseEnvironment._id,
     });

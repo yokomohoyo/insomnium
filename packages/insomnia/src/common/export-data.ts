@@ -165,7 +165,8 @@ export async function exportRequestsData(
     const descendants = (await db.withDescendants(workspace)).filter(d => {
       // Only interested in these additional model types.
       return (
-        isCookieJar(d) ||
+        // (the collection's: a test user's cookies stay on this computer)
+        (isCookieJar(d) && d.parentId === workspace._id) ||
         isEnvironment(d) ||
         isApiSpec(d) ||
         isUnitTestSuite(d) ||

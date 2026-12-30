@@ -307,6 +307,8 @@ export const ResponsePane: FC = () => {
               ) : null}
               <SecurityTestsPanel
                 request={activeRequest}
+                workspaceId={activeWorkspace._id}
+                environmentId={activeEnvironment._id}
                 environments={subEnvironments.filter(({ _id }) => _id !== activeEnvironment._id)}
                 ignored={ignoredSecurityRules}
                 restricted={requestIsRestricted}

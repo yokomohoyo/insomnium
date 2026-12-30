@@ -925,5 +925,14 @@
   "Earlier versions saved text from a response as it was, so {{ }} or {% %} in it is filled in or run when the variable is used. Your scripts set these, and the templates in them aren't in a script:": "早期版本会原样保存响应中的文本，因此其中的 {{ }} 或 {% %} 会在使用该变量时被填充或执行。以下变量由你的脚本设置，而其中的模板不在任何脚本中：",
   "Make them plain text, unless you wrote those templates yourself. Their values stay the same.": "除非这些模板是你自己写的，否则请将它们转换为纯文本。它们的值保持不变。",
   "Make Them Text": "转换为文本",
-  "Leave Them": "保持不变"
+  "Leave Them": "保持不变",
+  "Test User": "测试用户",
+  "A test user: {role}": "测试用户：{role}",
+  "A test user has cookies and tokens of its own": "测试用户有自己的 Cookie 和令牌",
+  "Mark as Test User": "标记为测试用户",
+  "No Longer a Test User": "不再是测试用户",
+  "Role:": "角色：",
+  "Hosts this may test": "允许测试的主机",
+  "Another host:": "其他主机：",
+  "Add Host": "添加主机"
 }

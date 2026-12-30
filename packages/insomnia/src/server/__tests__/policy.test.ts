@@ -45,6 +45,15 @@ describe('makeHostPolicy()', () => {
       .toThrow("Refusing to send to 'ftp://files.example.com/a?token=***REDACTED***': only http and https are allowed");
   });
 
+  it.each(['https://api.example.com\\@evil.example.net/', 'https:///api.example.com/', 'https:api.example.com/', 'https://api.example%2ecom/', 'https://api.example\n.com/'])("refuses %j, whose host isn't written plainly", url => {
+    expect(() => policy(url)).toThrow(/^Refusing to send/);
+    expect(() => makeHostPolicy(['*'])(url)).toThrow(/^Refusing to send/);
+  });
+
+  it('allows an international name, which is converted before it is sent', () => {
+    expect(() => makeHostPolicy(['xn--bcher-kva.example'])('https://b\u00fccher.example/')).not.toThrow();
+  });
+
   it('allows any other host with *', () => {
     expect(() => makeHostPolicy(['*'])('https://anything.example.net/')).not.toThrow();
   });

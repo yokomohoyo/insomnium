@@ -3,6 +3,8 @@ import querystring from 'querystring';
 import { v4 as uuidv4 } from 'uuid';
 
 import { escapeRegex, withoutSecrets } from '../../common/misc';
+import type { SendScope } from '../../common/render';
+import { testUserIdentity } from '../../common/test-users';
 import * as models from '../../models';
 import type { OAuth2Token } from '../../models/o-auth-2-token';
 import type { AuthTypeOAuth2, OAuth2ResponseType, Request, RequestHeader, RequestParameter  } from '../../models/request';
@@ -23,7 +25,7 @@ import {
 } from './constants';
 import { pollForToken, readDeviceAuthorization } from './device-code';
 import { redactTokenResponse } from './redact';
-import { findToken, saveToken, tokenSource } from './token-source';
+import { findToken, saveToken as storeToken, tokenSource } from './token-source';
 
 const LOCALSTORAGE_KEY_SESSION_ID = 'insomnia::current-oauth-session-id';
 
@@ -35,10 +37,24 @@ export function initNewOAuthSession() {
   return authWindowSessionId;
 }
 
-function getOAuthSession(): string {
+// (a test user's own, so that the page doesn't sign in whoever was last there)
+function getOAuthSession({ testUser }: TokenContext): string {
   const token = window.localStorage.getItem(LOCALSTORAGE_KEY_SESSION_ID);
-  return token || initNewOAuthSession();
+  const session = token || initNewOAuthSession();
+  return testUser ? `${session}_${testUser}` : session;
 }
+
+interface TokenContext {
+  // the test user's environment the token is for, if it's one's
+  environmentId?: string;
+  // who that was when the token was asked for (testUserIdentity): a sign-in
+  // that ends after the role changed isn't the next user's
+  testUser?: string;
+  scope?: SendScope;
+}
+
+const saveToken = (requestId: string, authentication: AuthTypeOAuth2, { testUser }: TokenContext, patch: Partial<OAuth2Token>) =>
+  storeToken(requestId, authentication, patch, testUser);
 
 // NOTE
 // 1. return valid access token from insomnia db
@@ -48,10 +64,17 @@ export const getOAuth2Token = async (
   requestId: string,
   authentication: AuthTypeOAuth2,
   forceRefresh = false,
+  asked: Omit<TokenContext, 'testUser'> = {},
 ): Promise<OAuth2Token | null> => {
+  const context: TokenContext = asked.environmentId ? { ...asked, testUser: await testUserIdentity(asked.environmentId) } : asked;
+  // (one held to some hosts is by itself: refused, it isn't for ordinary sends)
+  if (context.scope) {
+    return await getExistingAccessTokenAndRefreshIfExpired(requestId, authentication, forceRefresh, context)
+      ?? await getNewOAuth2Token(requestId, authentication, context);
+  }
   // One at a time for each token, shared by the sends that wait for it: a
   // refresh token often works once, and each new grant is another sign-in
-  const key = `${requestId} ${tokenSource(authentication).source}`;
+  const key = `${requestId} ${tokenSource(authentication, context.testUser).source}`;
   const under = fetching.get(key);
   if (under && (under.forced || !forceRefresh)) {
     return under.token;
@@ -59,8 +82,8 @@ export const getOAuth2Token = async (
   const token = (async () => {
     // (one that only looked for a valid token isn't the new one asked for)
     await under?.token.catch(() => undefined);
-    return await getExistingAccessTokenAndRefreshIfExpired(requestId, authentication, forceRefresh)
-      ?? await getNewOAuth2Token(requestId, authentication);
+    return await getExistingAccessTokenAndRefreshIfExpired(requestId, authentication, forceRefresh, context)
+      ?? await getNewOAuth2Token(requestId, authentication, context);
   })();
   const fetch = { token, forced: forceRefresh };
   fetching.set(key, fetch);
@@ -96,7 +119,7 @@ const hasNonceOf = (idToken: string, nonce: string) => {
   }
 };
 
-const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAuth2): Promise<OAuth2Token | null> => {
+const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAuth2, context: TokenContext): Promise<OAuth2Token | null> => {
   const validGrantType = ['implicit', 'authorization_code', 'password', 'client_credentials', GRANT_TYPE_DEVICE_CODE, GRANT_TYPE_JWT_BEARER, GRANT_TYPE_TOKEN_EXCHANGE].includes(authentication.grantType);
   guard(validGrantType, `Invalid grant type ${authentication.grantType}`);
   if (authentication.grantType === 'implicit') {
@@ -123,7 +146,7 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
       url: implicitUrl.toString(),
       urlSuccessRegex: new RegExp(`${answersAt}[?&#](access_token|id_token)=`, 'i'),
       urlFailureRegex: new RegExp(`${answersAt}[?&#]error=`, 'i'),
-      sessionId: getOAuthSession(),
+      sessionId: getOAuthSession(context),
     });
     console.log('[oauth2] Detected redirect ' + withoutSecrets(redirectedTo));
 
@@ -134,20 +157,20 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
       throw data.error ? signInError(data) : wrongState(data.state);
     }
     if (data.error) {
-      return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel(data));
+      return saveToken(requestId, authentication, context, transformNewAccessTokenToOauthModel(data));
     }
     guard(hash, 'No hash found in response URL from OAuth2 provider');
     if (nonce && data.id_token && !hasNonceOf(data.id_token, nonce)) {
       throw new Error("The sign-in came back with an ID token that wasn't made for it, so it wasn't used");
     }
-    return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel({
+    return saveToken(requestId, authentication, context, transformNewAccessTokenToOauthModel({
       ...data,
       access_token: data.access_token || data.id_token,
     }));
   }
   guard(authentication.accessTokenUrl, 'Missing access token URL');
   if (authentication.grantType === GRANT_TYPE_DEVICE_CODE) {
-    return getTokenWithDeviceCode(requestId, authentication);
+    return getTokenWithDeviceCode(requestId, authentication, context);
   }
   let params: RequestHeader[] = [];
   if (authentication.grantType === 'authorization_code') {
@@ -193,7 +216,7 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
           new RegExp(`${escapeRegex(authentication.redirectUrl)}.*([?&]code=)`, 'i') : /([?&]code=)/i,
         urlFailureRegex: authentication.redirectUrl ?
           new RegExp(`${escapeRegex(authentication.redirectUrl)}.*([?&]error=)`, 'i') : /([?&]error=)/i,
-        sessionId: getOAuthSession(),
+        sessionId: getOAuthSession(context),
       });
     }
     console.log('[oauth2] Detected redirect ' + withoutSecrets(redirectedTo));
@@ -251,8 +274,8 @@ const getNewOAuth2Token = async (requestId: string, authentication: AuthTypeOAut
     ];
   }
   const authenticated = clientAuthenticationFor(authentication)(authentication, params, originHeaders(authentication));
-  const { response, body } = await sendAccessTokenRequest(requestId, authentication, authenticated.params, authenticated.headers);
-  return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel(
+  const { response, body } = await sendAccessTokenRequest(requestId, context, authentication, authenticated.params, authenticated.headers);
+  return saveToken(requestId, authentication, context, transformNewAccessTokenToOauthModel(
     oauthResponseToAccessToken(authentication.accessTokenUrl, response, body)
   ));
 };
@@ -280,7 +303,7 @@ const jwtBearerAssertion = (authentication: AuthTypeOAuth2) => {
 // The device code grant: a code from the device authorization endpoint, shown
 // to the user (device-code.ts), then the token endpoint asked until they've
 // entered it. Polls that only say "not yet" aren't kept as responses.
-async function getTokenWithDeviceCode(requestId: string, authentication: AuthTypeOAuth2) {
+async function getTokenWithDeviceCode(requestId: string, authentication: AuthTypeOAuth2, context: TokenContext) {
   guard(authentication.deviceAuthorizationUrl, 'Missing device authorization URL');
   guard(authentication.accessTokenUrl, 'Missing access token URL');
   const accessTokenUrl = authentication.accessTokenUrl;
@@ -289,7 +312,7 @@ async function getTokenWithDeviceCode(requestId: string, authentication: AuthTyp
     ...insertAuthKeyIf('scope', authentication.scope),
     ...insertAuthKeyIf('audience', authentication.audience),
   ], headers);
-  const first = await sendAccessTokenRequest(requestId, { ...authentication, accessTokenUrl: authentication.deviceAuthorizationUrl }, asked.params, asked.headers);
+  const first = await sendAccessTokenRequest(requestId, context, { ...authentication, accessTokenUrl: authentication.deviceAuthorizationUrl }, asked.params, asked.headers);
   const firstBody = first.body ? tryToParse(first.body.toString()) : null;
   if (first.response.statusCode < 200 || first.response.statusCode >= 300) {
     const reason = firstBody?.error ? ` ${firstBody.error}` : '';
@@ -302,7 +325,7 @@ async function getTokenWithDeviceCode(requestId: string, authentication: AuthTyp
       { name: 'grant_type', value: GRANT_TYPE_DEVICE_CODE },
       { name: 'device_code', value: authorization.deviceCode },
     ], headers);
-    const sent = await sendAccessTokenRequest(requestId, authentication, polled.params, polled.headers);
+    const sent = await sendAccessTokenRequest(requestId, context, authentication, polled.params, polled.headers);
     const body = sent.body ? tryToParse(sent.body.toString()) : null;
     if (body?.error === 'authorization_pending' || body?.error === 'slow_down') {
       await models.response.remove(sent.response);
@@ -310,7 +333,7 @@ async function getTokenWithDeviceCode(requestId: string, authentication: AuthTyp
     last = sent;
     return { status: sent.response.statusCode, body };
   });
-  return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel(
+  return saveToken(requestId, authentication, context, transformNewAccessTokenToOauthModel(
     oauthResponseToAccessToken(accessTokenUrl, last.response, last.body)
   ));
 }
@@ -323,16 +346,17 @@ async function getExistingAccessTokenAndRefreshIfExpired(
   requestId: string,
   authentication: AuthTypeOAuth2,
   forceRefresh: boolean,
+  context: TokenContext,
 ): Promise<OAuth2Token | null> {
   // (only one from these settings' endpoint, client, user and scope)
-  const token = await findToken(requestId, authentication);
+  const token = await findToken(requestId, authentication, context.testUser);
   if (!token) {
     return null;
   }
   // one without an access token is a failed fetch's, or a refresh token typed in
   const isValid = !!token.accessToken && Date.now() <= (token.expiresAt || Infinity);
   if (isValid && !forceRefresh) {
-    return token.source ? token : models.oAuth2Token.update(token, tokenSource(authentication));
+    return token.source ? token : models.oAuth2Token.update(token, tokenSource(authentication, context.testUser));
   }
   // a refresh token goes only to the token endpoint, for the client, it came
   // from: one that doesn't say (from before that was kept) isn't sent
@@ -343,7 +367,7 @@ async function getExistingAccessTokenAndRefreshIfExpired(
   // The refresh token was refused: another window or an MCP client may have used
   // it first, and has the new token. If not, null, for a new grant.
   const givenMeanwhile = async () => {
-    const now = await findToken(requestId, authentication);
+    const now = await findToken(requestId, authentication, context.testUser);
     return now?.accessToken && now.refreshToken !== token.refreshToken && Date.now() <= (now.expiresAt || Infinity) ? now : null;
   };
 
@@ -354,7 +378,7 @@ async function getExistingAccessTokenAndRefreshIfExpired(
   ];
   // the client says who it is as it did for the grant, and from the same origin
   const authenticated = clientAuthenticationFor(authentication)(authentication, params, originHeaders(authentication));
-  const { response, body: bodyBuffer } = await sendAccessTokenRequest(requestId, authentication, authenticated.params, authenticated.headers);
+  const { response, body: bodyBuffer } = await sendAccessTokenRequest(requestId, context, authentication, authenticated.params, authenticated.headers);
 
   const statusCode = response.statusCode || 0;
 
@@ -383,7 +407,7 @@ async function getExistingAccessTokenAndRefreshIfExpired(
   if (!data) {
     return null;
   }
-  return saveToken(requestId, authentication, transformNewAccessTokenToOauthModel({
+  return saveToken(requestId, authentication, context, transformNewAccessTokenToOauthModel({
     ...data,
     refresh_token: data.refresh_token || token.refreshToken,
   }));
@@ -429,7 +453,7 @@ const transformNewAccessTokenToOauthModel = (accessToken: Partial<Record<AuthKey
   };
 };
 
-const sendAccessTokenRequest = async (requestId: string, authentication: AuthTypeOAuth2, params: RequestParameter[], headers: RequestHeader[]) => {
+const sendAccessTokenRequest = async (requestId: string, { environmentId, scope }: TokenContext, authentication: AuthTypeOAuth2, params: RequestParameter[], headers: RequestHeader[]) => {
   guard(authentication.accessTokenUrl, 'Missing access token URL');
   console.log(`[network] Sending with settings req=${requestId}`);
   // @TODO unpack oauth into regular timeline and remove oauth timeine dialog
@@ -440,6 +464,7 @@ const sendAccessTokenRequest = async (requestId: string, authentication: AuthTyp
     clientCertificates,
     caCert,
     activeEnvironmentId } = await fetchRequestData(requestId);
+  // a test user's goes with its own environment and cookies, whichever is active
 
   const newRequest: Request = await models.initModel(models.request.type, {
     headers: [
@@ -464,7 +489,7 @@ const sendAccessTokenRequest = async (requestId: string, authentication: AuthTyp
 
   // as built, from values already rendered: rendered again, the token
   // server's own values (a refresh token, a code) would be templates
-  const renderResult = await tryToInterpolateRequest(newRequest, environment._id, undefined, undefined, undefined, true);
+  const renderResult = await tryToInterpolateRequest(newRequest, environmentId || environment._id, undefined, undefined, undefined, true, scope);
   const renderedRequest = await tryToTransformRequestWithPlugins(renderResult);
 
   const response = await sendCurlAndWriteTimeline(
@@ -472,8 +497,10 @@ const sendAccessTokenRequest = async (requestId: string, authentication: AuthTyp
     clientCertificates,
     caCert,
     { ...settings, validateSSL: settings.validateAuthSSL },
+    scope?.signal,
+    scope,
   );
-  const responsePatch = await responseTransform(response, activeEnvironmentId, renderedRequest, renderResult.context);
+  const responsePatch = await responseTransform(response, environmentId || activeEnvironmentId, renderedRequest, renderResult.context);
 
   const created = await models.response.create(responsePatch);
   // the tokens read, before its files are kept without them

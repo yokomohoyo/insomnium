@@ -44,6 +44,32 @@ describe('runSecurityChecks()', () => {
     return { list, create, remove, events, requests: await listRunnableRequests(workspaceId) };
   };
 
+  it('waits the pause between requests, not before the first or for one that is never sent, and Stop ends the wait', async () => {
+    const { requests } = await collection();
+    await models.request.create({ parentId: workspaceId, name: 'Me', method: 'GET', url: 'https://shop.example.com/me', metaSortKey: 3 });
+    const all = await listRunnableRequests(workspaceId);
+    const times: number[] = [];
+    test.mockImplementation(async () => {
+      times.push(Date.now());
+      return tested();
+    });
+    const started = Date.now();
+    await runSecurityChecks(all, { test, pause: 300 });
+    expect(times).toHaveLength(2);
+    expect(times[0] - started).toBeLessThan(250);
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(290);
+    // each request's own tests wait too
+    expect(test.mock.calls.every(([, { pause }]) => pause === 300)).toBe(true);
+
+    const controller = new AbortController();
+    test.mockReset().mockImplementation(async () => {
+      setTimeout(() => controller.abort(), 20);
+      return tested();
+    });
+    await runSecurityChecks([...requests, ...all.slice(-1)], { test, pause: 60_000, signal: controller.signal });
+    expect(test).toHaveBeenCalledTimes(1);
+  });
+
   it('tests each GET, and gives it what its own answer showed with what the tests found, most severe first', async () => {
     const { list, requests } = await collection();
 

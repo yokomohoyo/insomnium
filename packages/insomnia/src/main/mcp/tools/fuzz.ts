@@ -6,7 +6,8 @@ import { isSafeToRepeat } from '../../../common/security-tests';
 import * as models from '../../../models';
 import { isRequest } from '../../../models/request';
 import { FUZZ_MAX_ATTEMPTS, type FuzzAttemptResult, listFuzzPoints, runFuzz } from '../../../network/fuzz-run';
-import { assertSafeRequestUrl, CHANGED_WHILE_ASKED, fail, findWorkspaceForRequest, foreignEnvironment, json, maskValues, notFound, redactUrl, sendStateOf } from './util';
+import { checkAskedHosts, hostsToAsk, testPauseOf } from './run-hosts';
+import { CHANGED_WHILE_ASKED, fail, findWorkspaceForRequest, foreignEnvironment, json, maskValues, notFound, redactUrl, sendStateOf } from './util';
 
 // What the user is asked before a fuzz: it sends the request once for each
 // attempt, each with a value swapped for a payload made to break things, and
@@ -15,6 +16,10 @@ export interface FuzzRequest {
   request: string;
   method: string;
   url: string;
+  // everywhere it sends to: a yes is for these alone
+  hosts: string[];
+  // the requests its response tags send that may change something
+  alsoSent?: string[];
   workspace: string;
   // how many requests it sends, the first (as it is) included
   requests: number;
@@ -98,7 +103,7 @@ export function registerFuzzTools(server: McpServer, confirm: ConfirmFuzz, { lis
       lists: z.array(z.string()).optional().describe(`Payload lists by id: ${FUZZ_LISTS.map(({ id, about }) => `${id} (${about.toLowerCase()})`).join('; ')}.`),
       payloads: z.array(z.string()).optional().describe('Your own payloads. One that is JSON (null, {"$gt":""}) goes into a JSON body as that value; one like role=owner is a field to slip into a JSON body.'),
       mode: z.enum(FUZZ_MODES as [string, ...string[]]).optional().describe('How the payloads are spread over the positions. one (the default): each position with each payload, one at a time, which shows which input is at fault. together: each payload in every position at once. combinations: every combination of payloads over the positions, for what only breaks when two inputs are odd at once; it grows fast.'),
-      delayMs: z.number().int().min(0).max(60000).optional().describe('A pause between attempts, in milliseconds.'),
+      delayMs: z.number().int().min(0).max(60000).optional().describe("A pause between attempts, in milliseconds. The collection's own when left out."),
     },
     async ({ requestId, environmentId, positions, lists, payloads, mode, delayMs }, { signal }) => {
       const request = await models.request.getById(requestId);
@@ -126,10 +131,15 @@ export function registerFuzzTools(server: McpServer, confirm: ConfirmFuzz, { lis
       if (!attempts) {
         return fail('nothing to try: none of the payloads chosen fit the positions chosen (fields to slip in go only in "Body: a new field", and nothing else goes there)');
       }
+      const goesTo = await hostsToAsk([requestId], [environmentId]);
+      if ('error' in goesTo) {
+        return fail(goesTo.error);
+      }
       const allowed = await confirm({
         request: request.name,
         method: request.method,
         url,
+        ...goesTo,
         workspace: workspace?.name || '',
         requests: attempts + 1,
         positions: chosen.points.map(({ label }) => label),
@@ -145,24 +155,15 @@ export function registerFuzzTools(server: McpServer, confirm: ConfirmFuzz, { lis
       if (await sendStateOf([requestId], workspace?._id) !== asked) {
         return fail(CHANGED_WHILE_ASKED);
       }
-      // and it stays with the host it starts with: each attempt is rendered anew
-      let host: string | undefined;
       try {
         const summary = await run(requestId, {
           ...(environmentId === undefined ? {} : { environmentId }),
           pointIds: chosen.points.map(({ id }) => id),
           payloads: chosen.payloads,
           mode: mode as FuzzMode | undefined,
-          delay: delayMs,
+          delay: delayMs ?? await testPauseOf(workspace?._id),
           signal,
-          checkUrl: sent => {
-            assertSafeRequestUrl(sent);
-            const { origin } = new URL(sent);
-            host ??= origin;
-            if (origin !== host) {
-              throw new Error(`The request now goes to ${origin}, not ${host} as the user allowed`);
-            }
-          },
+          checkUrl: checkAskedHosts(goesTo.hosts),
         });
         const told = (attempt: FuzzAttemptResult) => ({ ...brief(attempt), position: maskValues(attempt.position, secrets) });
         const quiet = summary.attempts.filter(({ notable }) => !notable);

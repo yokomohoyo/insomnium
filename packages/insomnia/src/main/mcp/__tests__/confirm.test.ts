@@ -143,9 +143,22 @@ describe('text from a collection or a client', () => {
 
   it('names the hosts a run of security checks sends to', async () => {
     const answer = confirmSecurityTests({ request: 'Orders', count: 2, hosts: ['shop.example.com', 'localhost:8080'], workspace: 'Shop', requests: 200 }, new AbortController().signal);
-    expect(asked().detail).toContain('Sent to: shop.example.com, localhost:8080\n');
+    expect(asked().detail).toContain('Sent to: shop.example.com, localhost:8080, and to no other host.\n');
     fromPage(ANSWER_CHANNEL, asked().id, false);
     await answer;
+  });
+
+  it.each([
+    ['security tests', (alsoSent: string[], signal: AbortSignal) => confirmSecurityTests({ request: 'Orders', method: 'GET', url: 'https://shop.example.com', hosts: ['shop.example.com'], alsoSent, workspace: 'Shop', requests: 25 }, signal)],
+    ['a fuzz', (alsoSent: string[], signal: AbortSignal) => confirmFuzz({ request: 'Orders', method: 'GET', url: 'https://shop.example.com', hosts: ['shop.example.com'], alsoSent, workspace: 'Shop', requests: 5, positions: ['q'], lists: [], mode: 'one', changesData: false }, signal)],
+  ])('says before %s what its tags send that may change something', async (_name, ask) => {
+    for (const [alsoSent, shown] of [[['DELETE https://shop.example.com/account (Close\naccount)'], true], [[], false]] as const) {
+      webContents.send.mockReset();
+      const answer = ask([...alsoSent], new AbortController().signal);
+      expect(asked().detail.includes('may change something: DELETE https://shop.example.com/account (Close account)')).toBe(shown);
+      fromPage(ANSWER_CHANNEL, asked().id, false);
+      await answer;
+    }
   });
 
   it('keeps names to a line in every question', async () => {
@@ -155,7 +168,7 @@ describe('text from a collection or a client', () => {
       () => confirmTestRun({ suite: name, workspace: name, tests: [{ name, code: name }] }, signal),
       () => confirmGitAction({ action: 'push', workspace: name, branch: name, remote: name, details: [name] }, signal),
       () => confirmSecurityTests({ request: name, method: 'GET', url: name, workspace: name, requests: 25 }, signal),
-      () => confirmFuzz({ request: name, method: 'GET', url: name, workspace: name, requests: 5, positions: [name], lists: [name], mode: 'one', changesData: false }, signal),
+      () => confirmFuzz({ request: name, method: 'GET', url: name, workspace: name, requests: 5, positions: [name], lists: [name], mode: 'one', changesData: false, hosts: ['shop.example.com', 'login.example.com:8443'] }, signal),
     ];
     for (const ask of asks) {
       webContents.send.mockReset();
@@ -166,6 +179,9 @@ describe('text from a collection or a client', () => {
       expect(message).not.toMatch(/[\n\u2028]/);
       expect(told).toContain('Shop All good now');
       expect(told).not.toMatch(/Shop\n|\u2028/);
+      if (ask === asks[3]) {
+        expect(detail).toContain('Sent to: shop.example.com, login.example.com:8443, and to no other host.');
+      }
       fromPage(ANSWER_CHANNEL, id, false);
       await answer;
     }

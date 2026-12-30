@@ -122,7 +122,7 @@ describe('the fuzz tools', () => {
 
       expect(await call('fuzz_request', { requestId, lists: ['commands'] })).toEqual({ body: { error: 'the user declined to fuzz the request' }, isError: true });
       // the suggested position, each of the list's 6 payloads, and the request as it is
-      expect(confirm).toHaveBeenCalledWith({ request: 'Orders', method: 'GET', url: 'http://localhost/orders?status=open', workspace: 'Shop', requests: 7, positions: ['Query: status'], lists: ['Commands'], mode: 'one', changesData: false }, signal);
+      expect(confirm).toHaveBeenCalledWith({ request: 'Orders', method: 'GET', url: 'http://localhost/orders?status=open', hosts: ['localhost'], workspace: 'Shop', requests: 7, positions: ['Query: status'], lists: ['Commands'], mode: 'one', changesData: false }, signal);
       expect(run).not.toHaveBeenCalled();
     });
 
@@ -209,6 +209,35 @@ describe('the fuzz tools', () => {
       // fields to slip in have nowhere to go without a JSON body
       expect((await call('fuzz_request', { requestId, lists: ['fields'] })).body.error).toContain('none of the payloads chosen fit the positions chosen');
       expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it('may send only to the hosts the user was asked about', async () => {
+      confirm.mockResolvedValue(true);
+      run.mockResolvedValue(summary([]));
+      await call('fuzz_request', { requestId, lists: ['sql'] });
+
+      const { checkUrl } = run.mock.calls[0][1];
+      expect(() => checkUrl!('http://localhost/other')).not.toThrow();
+      expect(() => checkUrl!('http://elsewhere.test/orders')).toThrow("elsewhere.test isn't one of the hosts");
+      expect(() => checkUrl!('http://169.254.169.254/')).toThrow('Refusing to send');
+    });
+
+    it("asks about no run whose host can't be worked out, and sends nothing", async () => {
+      await models.request.update((await models.request.getById(requestId))!, { url: '{{ _.nowhere }}/orders' });
+
+      expect((await call('fuzz_request', { requestId, lists: ['sql'] })).body.error).toContain('the host of "Orders" can\'t be worked out');
+      expect(confirm).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+    });
+
+    it("waits the collection's pause between attempts, unless given one", async () => {
+      confirm.mockResolvedValue(true);
+      run.mockResolvedValue(summary([]));
+      await models.workspaceMeta.update(await models.workspaceMeta.getOrCreateByParentId(workspaceId), { testPause: 250 });
+      await call('fuzz_request', { requestId, lists: ['sql'] });
+      await call('fuzz_request', { requestId, lists: ['sql'], delayMs: 0 });
+
+      expect(run.mock.calls.map(([, { delay }]) => delay)).toEqual([250, 0]);
     });
 
     it('says why when the run fails', async () => {

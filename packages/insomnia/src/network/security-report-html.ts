@@ -11,7 +11,7 @@ const LABELS: Record<AuditSeverity, string> = { high: 'High', medium: 'Medium', 
 const OUTCOMES = { found: 'Found', passed: 'Passed', skipped: 'Not run', unclear: 'Unclear' };
 
 // everything shown came from a collection or an API's answers: none of it is markup
-const text = (value: unknown) => String(value ?? '')
+export const text = (value: unknown) => String(value ?? '')
   .replace(/&/g, '&amp;')
   .replace(/</g, '&lt;')
   .replace(/>/g, '&gt;')
@@ -21,7 +21,7 @@ const text = (value: unknown) => String(value ?? '')
 const nameOf = ({ folders, name }: SecurityRunItem) => [...folders, name].join(' / ');
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
-const STYLE = `
+export const STYLE = `
 :root { color-scheme: light dark; --bg: #fff; --fg: #1d1d24; --faint: #63636e; --line: #dcdce3; --panel: #f5f5f8; --high: #c0262d; --medium: #b45f06; --low: #2563a8; --info: #63636e; --ok: #1f7a3d; }
 @media (prefers-color-scheme: dark) { :root { --bg: #17171c; --fg: #e8e8ee; --faint: #a0a0ac; --line: #34343e; --panel: #20202a; --high: #ff7b7b; --medium: #f0a95a; --low: #7ab3f0; --info: #a0a0ac; --ok: #6fcf8e; } }
 * { box-sizing: border-box; }

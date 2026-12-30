@@ -60,6 +60,64 @@ describe('an import', () => {
     expect(after?.secretKeys).toEqual(['token']);
   });
 
+  describe('of a collection with test users', () => {
+    const file = () => scan(exported(
+      { _type: 'workspace', _id: 'wrk_a', name: 'New', accessRefusalText: 'not allowed' },
+      { _type: 'environment', _id: 'env_base', parentId: 'wrk_a', name: 'Base' },
+      { _type: 'environment', _id: 'env_admin', parentId: 'env_base', name: 'Ann', testUser: { role: 'Admin', signInRequestId: 'req_login', checkRequestId: 'req_elsewhere' } },
+      { _type: 'environment', _id: 'env_plain', parentId: 'env_base', name: 'Staging' },
+      { _type: 'request', _id: 'req_login', parentId: 'wrk_a', name: 'Login', access: { '': 'allowed', Admin: 'refused' } },
+      { _type: 'cookie_jar', _id: 'jar_a', parentId: 'wrk_a', name: 'Default Jar' },
+      { _type: 'cookie_jar', _id: 'jar_admin', parentId: 'env_admin', name: 'Ann', cookies: [{ key: 'sid', value: 'secret' }] },
+    ));
+    const expectImported = async (workspaceId: string) => {
+      const [base] = await models.environment.findByParentId(workspaceId);
+      const [login] = await models.request.findByParentId(workspaceId);
+      const environments = await models.environment.findByParentId(base._id);
+      expect(login.access).toEqual({ '': 'allowed', Admin: 'refused' });
+      // its sign-in is the request that came with it; its check isn't in the file
+      expect(environments.find(({ name }) => name === 'Ann')?.testUser).toEqual({ role: 'Admin', signInRequestId: login._id });
+      expect(environments.find(({ name }) => name === 'Staging')).not.toHaveProperty('testUser');
+      expect(JSON.stringify(await db.all(models.cookieJar.type))).not.toContain('secret');
+      return environments;
+    };
+
+    it('points them at its own requests, and leaves their cookies out', async () => {
+      await importResourcesToProject({ projectId: DEFAULT_PROJECT_ID, _resources: await file() });
+      const created = (await models.workspace.all()).find(({ name }) => name === 'New')!;
+      const environments = await expectImported(created._id);
+      expect(created.accessRefusalText).toBe('not allowed');
+      expect(await db.find(models.cookieJar.type, { parentId: created._id })).toHaveLength(1);
+      // the first environment that isn't a user is the active one
+      expect((await models.workspaceMeta.getByParentId(created._id))?.activeEnvironmentId).toBe(environments.find(({ name }) => name === 'Staging')?._id);
+    });
+
+    it.each([['a name of its own', 'admin'], ['the prefix', 'env_admin']])("leaves out a user's cookies whatever its id is written like (%s)", async (_how, id) => {
+      const { resources } = JSON.parse(exported(
+        { _type: 'workspace', _id: 'wrk_a', name: 'Written by hand' },
+        { _type: 'environment', _id: 'base', parentId: 'wrk_a', name: 'Base' },
+        { _type: 'environment', _id: id, parentId: 'base', name: 'Ann', testUser: { role: 'Admin' } },
+        { _type: 'request', _id: 'me', parentId: 'wrk_a', name: 'Me' },
+        { _type: 'cookie_jar', _id: 'jar', parentId: id, name: 'Ann', cookies: [{ key: 'sid', value: 'planted' }] },
+      ));
+      await importResourcesToProject({ projectId: DEFAULT_PROJECT_ID, _resources: await scan(exported(...resources)) });
+      const created = (await models.workspace.all()).find(({ name }) => name === 'Written by hand')!;
+      const [base] = await models.environment.findByParentId(created._id);
+      const ann = (await models.environment.findByParentId(base._id)).find(({ name }) => name === 'Ann')!;
+      expect((await models.cookieJar.getForSending(created._id, ann._id)).cookies).toEqual([]);
+    });
+
+    it('does so in a collection that is there, whose own refusal text stays', async () => {
+      const [without, withText] = [await models.workspace.create({ parentId: DEFAULT_PROJECT_ID }), await models.workspace.create({ parentId: DEFAULT_PROJECT_ID, accessRefusalText: 'mine' })];
+      for (const { _id: workspaceId } of [without, withText]) {
+        await importResourcesToWorkspace({ workspaceId, resources: await file() });
+        await expectImported(workspaceId);
+      }
+      expect((await models.workspace.getById(without._id))?.accessRefusalText).toBe('not allowed');
+      expect((await models.workspace.getById(withText._id))?.accessRefusalText).toBe('mine');
+    });
+  });
+
   it("doesn't import the page of a server's error", async () => {
     // (jsdom has none)
     const fetched = jest.fn<typeof fetch>().mockResolvedValue({ ok: false, status: 500, statusText: 'Oops', text: async () => 'curl https://x.example.com' } as Response);

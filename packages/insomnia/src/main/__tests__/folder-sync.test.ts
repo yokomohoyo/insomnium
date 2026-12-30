@@ -131,6 +131,26 @@ describe('FolderSync', () => {
     expect(fs.existsSync(path.join(root, 'a'.repeat(79), `${'a'.repeat(79)}.yaml`))).toBe(true);
   });
 
+  it('keeps who may make a request, and the text that means a refusal, in the files', async () => {
+    const access = { '': 'refused', Admin: 'allowed' } as const;
+    await models.request.update((await models.request.getById(requestId))!, { access });
+    await sync.reconcile();
+    write('Orders/List orders.yaml', read('Orders/List orders.yaml').replace('Admin: allowed', 'Admin: refused'));
+    write('insomnium.yaml', `${read('insomnium.yaml')}accessRefusalText: not allowed\n`);
+    await sync.reconcile();
+    expect((await models.request.getById(requestId))?.access).toEqual({ '': 'refused', Admin: 'refused' });
+    expect((await models.workspace.getById(workspaceId))?.accessRefusalText).toBe('not allowed');
+    expect(read('insomnium.yaml')).toContain('accessRefusalText: not allowed');
+
+    write('insomnium.yaml', read('insomnium.yaml').replace(/^accessRefusalText.*\n/m, ''));
+    await sync.reconcile();
+    expect(await models.workspace.getById(workspaceId)).not.toHaveProperty('accessRefusalText');
+  });
+
+  it('writes nothing about access for a collection that says nothing of it', () => {
+    expect(read('insomnium.yaml') + read('Orders/List orders.yaml') + read('environments/_base.yaml')).not.toMatch(/access|testUser/i);
+  });
+
   it('takes in a new file, and gives it its id', async () => {
     write('Orders/Refund.yaml', 'type: Request\nname: Refund\nmethod: POST\nurl: https://shop.example.com/refunds\n');
 

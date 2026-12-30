@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 
 import { globalBeforeEach } from '../../__jest__/before-each';
 import { database as db } from '../../common/database';
-import { compressObject } from '../../common/misc';
+import { compressObject, decompressObject } from '../../common/misc';
 import * as models from '../index';
 
 describe('request versions', () => {
@@ -101,5 +101,21 @@ describe('fields a request gains or loses', () => {
     await models.request.update((await models.request.getById(_id))!, { url: 'https://new', preRequestScript: 'x()', securityRestricted: true, specRequestId: 'op' });
     await models.requestVersion.restore(old._id);
     expect(await models.request.getById(_id)).toMatchObject({ url: 'https://old', preRequestScript: 'x()', securityRestricted: true, specRequestId: 'op' });
+  });
+
+  it('has nothing to do with who may make the request', async () => {
+    const { _id } = await models.request.create({ parentId: (await models.workspace.create())._id, url: 'https://old' });
+    // a version from before there was `access`
+    const old = await models.requestVersion.create((await models.request.getById(_id))!);
+    expect(decompressObject(old.compressedRequest)).not.toHaveProperty('access');
+    expect(await models.requestVersion.hasUnsentEdits((await models.request.getById(_id))!)).toBe(false);
+    expect((await models.requestVersion.create((await models.request.getById(_id))!))._id).toBe(old._id);
+
+    const marked = await models.request.update((await models.request.getById(_id))!, { access: { Admin: 'allowed' } });
+    expect(await models.requestVersion.hasUnsentEdits(marked)).toBe(false);
+    expect((await models.requestVersion.create(marked))._id).toBe(old._id);
+    await models.request.update(marked, { url: 'https://new' });
+    await models.requestVersion.restore(old._id);
+    expect(await models.request.getById(_id)).toMatchObject({ url: 'https://old', access: { Admin: 'allowed' } });
   });
 });

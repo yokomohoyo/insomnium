@@ -2,6 +2,7 @@ import fs from 'fs';
 
 import { RENDER_PURPOSE_SEND } from '../common/render';
 import { metaSortKeySort } from '../common/sorting';
+import { testUserGuard } from '../common/test-users';
 import * as models from '../models';
 import { isEventStreamRequest, type Request } from '../models/request';
 import type { ResponseTimings } from '../models/response';
@@ -150,7 +151,7 @@ export const untilStopped = <T>(promise: Promise<T>, signal: AbortSignal | undef
   : promise;
 
 // Once its signal aborts, nothing more is sent, nor stored: it throws Stopped
-export async function sendForRun(request: Request, { environmentId, iterationData, iteration, signal }: { environmentId?: string; iterationData?: Record<string, unknown>; iteration?: number; signal?: AbortSignal }) {
+export async function sendForRun(request: Request, { environmentId, iterationData, iteration, signal, checkUser }: { environmentId?: string; iterationData?: Record<string, unknown>; iteration?: number; signal?: AbortSignal; checkUser?: Awaited<ReturnType<typeof testUserGuard>> }) {
   const unsupported = notRunnable(request);
   if (unsupported) {
     throw new Error(unsupported);
@@ -159,6 +160,7 @@ export async function sendForRun(request: Request, { environmentId, iterationDat
   const envId = environmentId ?? environment._id;
   const scripted = await runPreRequestScript(request, { environmentId: envId, iterationData, iteration });
   const renderResult = await tryToInterpolateRequest(scripted.request, envId, RENDER_PURPOSE_SEND, undefined, { ...iterationData, ...scripted.variables });
+  checkUser?.(renderResult.request);
   const renderedRequest = await tryToTransformRequestWithPlugins(renderResult);
   // cancelling can only reach a send that has begun
   if (signal?.aborted) {
@@ -182,6 +184,9 @@ export async function runRequests(requests: RunnableRequest[], options: RunOptio
   const started = Date.now();
   const results: RunResult[] = [];
   let bailed = false;
+  // (a run as a test user stops being sent if the user goes)
+  const workspace = environmentId && requests.length ? (await fetchRequestData(requests[0].request._id).catch(() => null))?.workspace : null;
+  const checkUser = workspace ? await testUserGuard(workspace._id, environmentId) : undefined;
 
   run: for (let iteration = 1; iteration <= iterations; iteration++) {
     const iterationData = data?.length ? data[(iteration - 1) % data.length] : undefined;
@@ -195,7 +200,7 @@ export async function runRequests(requests: RunnableRequest[], options: RunOptio
       const base = { iteration, requestId: request._id, name: request.name, folders, method: request.method };
       let result: RunResult;
       try {
-        const { stored, url } = await untilStopped(sendForRun(request, { environmentId, iterationData, iteration, signal }), signal, () => cancelCurlAndWriteTimeline(request._id));
+        const { stored, url } = await untilStopped(sendForRun(request, { environmentId, iterationData, iteration, signal, checkUser }), signal, () => cancelCurlAndWriteTimeline(request._id));
         const assertions = stored.assertionResults || [];
         result = {
           ...base,

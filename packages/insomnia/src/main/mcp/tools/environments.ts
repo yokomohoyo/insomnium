@@ -1,13 +1,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
+import { testUserOf } from '../../../common/test-users';
 import * as models from '../../../models';
 import { compact, fail, foreignEnvironment, json, notFound } from './util';
 
 export function registerEnvironmentTools(server: McpServer) {
   server.tool(
     'list_environments',
-    'List environments under a workspace (base + sub-environments).',
+    'List environments under a workspace (base + sub-environments). One with a testUserRole is a test user: requests sent with it have cookies and tokens of its own.',
     { workspaceId: z.string() },
     async ({ workspaceId }) => {
       if (!await models.workspace.getById(workspaceId)) {
@@ -21,6 +22,7 @@ export function registerEnvironmentTools(server: McpServer) {
         name: e.name,
         parentId: e.parentId,
         isBase: e.parentId === workspaceId,
+        ...(e.parentId !== workspaceId && testUserOf(e) ? { testUserRole: testUserOf(e)?.role } : {}),
       })));
     },
   );

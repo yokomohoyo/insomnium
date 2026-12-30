@@ -1,10 +1,34 @@
-import { describe, expect, it, jest } from '@jest/globals';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 
+import { globalBeforeEach } from '../../../../__jest__/before-each';
 import type { SecurityTestResult } from '../../../../common/security-tests';
+import * as models from '../../../../models';
 import type { SecurityTestOptions } from '../../../../network/security-tests';
 import { securityTestFindings, SecurityTestsPanel } from '../security-tests-panel';
+
+jest.mock('react-aria', () => ({
+  ...(jest.requireActual('react-aria') as object),
+  OverlayContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}));
+const hostsOf = jest.fn<(...args: unknown[]) => Promise<{ hosts: string[]; unknown: [] }>>();
+jest.mock('../../../../network/test-send', () => ({ hostsOf: (...args: unknown[]) => hostsOf(...args) }));
+
+let workspaceId: string;
+beforeEach(async () => {
+  await globalBeforeEach();
+  hostsOf.mockReset().mockResolvedValue({ hosts: ['shop.example.com'], unknown: [] });
+  workspaceId = (await models.workspace.create({ name: 'Shop' }))._id;
+  // (allowed before)
+  await models.workspaceMeta.create({ parentId: workspaceId, testHosts: ['shop.example.com'] });
+});
+// asks for the tests, and says yes
+const runTests = async () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Run Security Tests' }));
+  await waitFor(() => expect((screen.getByRole('button', { name: 'Run the Tests' }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('button', { name: 'Run the Tests' }));
+};
 
 const RESULT: SecurityTestResult = {
   requests: 9,
@@ -22,30 +46,49 @@ let nextId = 0;
 // (a request of its own for each test: a request's last run is remembered)
 const panel = (props: Partial<React.ComponentProps<typeof SecurityTestsPanel>> = {}) => {
   const run = jest.fn<RunTests>().mockResolvedValue(RESULT);
-  const confirm = jest.fn<(requests: number) => Promise<boolean>>().mockResolvedValue(true);
   const request = { _id: `req_${++nextId}`, method: 'GET' };
-  const view = render(<SecurityTestsPanel request={request} environments={ENVIRONMENTS} run={run} confirm={confirm} {...props} />);
-  return { ...view, run, confirm, request };
+  const view = render(<SecurityTestsPanel request={request} environments={ENVIRONMENTS} run={run} workspaceId={workspaceId} environmentId="env_ana" {...props} />);
+  return { ...view, run, request };
 };
 
 describe('<SecurityTestsPanel />', () => {
-  it('asks first, and sends nothing on a no', async () => {
-    const confirm = jest.fn<(requests: number) => Promise<boolean>>().mockResolvedValue(false);
-    const { getByRole, run } = panel({ confirm });
+  it('asks first, saying how many and where to, and sends nothing on a no', async () => {
+    const { getByRole, getByText, run, request } = panel();
 
     fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
 
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith(111));
+    expect(getByText(/sends the request again up to 111 times/)).toBeTruthy();
+    expect(await screen.findByLabelText('shop.example.com', { exact: false })).toBeTruthy();
+    expect(hostsOf).toHaveBeenCalledWith([request._id], ['env_ana']);
+    fireEvent.click(getByRole('button', { name: 'Cancel' }));
     expect(run).not.toHaveBeenCalled();
   });
 
-  it('runs the tests, then shows what they found and what each one saw', async () => {
-    const { getByRole, getByTestId, getByLabelText, findByLabelText, run, request, container } = panel();
-
+  it("can't run until a host that isn't listed yet is ticked, by the user", async () => {
+    await models.workspaceMeta.updateByParentId(workspaceId, { testHosts: [] });
+    const { getByRole, getByLabelText, run } = panel();
+    fireEvent.change(getByLabelText('As another user:'), { target: { value: 'env_ben' } });
     fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
+    const host = await screen.findByLabelText('shop.example.com', { exact: false }) as HTMLInputElement;
+    expect([host.checked, (getByRole('button', { name: 'Run the Tests' }) as HTMLButtonElement).disabled]).toEqual([false, true]);
+    // (the other user's hosts are asked about too)
+    expect(hostsOf).toHaveBeenLastCalledWith([expect.any(String)], ['env_ana', 'env_ben']);
+
+    fireEvent.click(host);
+    fireEvent.click(getByRole('button', { name: 'Run the Tests' }));
+    await waitFor(() => expect(run).toHaveBeenCalled());
+    const { checkUrl } = run.mock.calls[0][1];
+    expect(() => checkUrl!('https://shop.example.com/')).not.toThrow();
+    expect(() => checkUrl!('https://elsewhere.test/')).toThrow('Not sent');
+  });
+
+  it('runs the tests, then shows what they found and what each one saw', async () => {
+    const { getByTestId, getByLabelText, findByLabelText, run, request, container } = panel();
+
+    await runTests();
 
     expect((await findByLabelText('Security tests run')).children).toHaveLength(3);
-    expect(run).toHaveBeenCalledWith(request._id, { otherEnvironmentId: null, lowerEnvironmentId: null, rateLimitRequests: 100, signal: expect.any(AbortSignal) });
+    expect(run).toHaveBeenCalledWith(request._id, { environmentId: 'env_ana', otherEnvironmentId: null, lowerEnvironmentId: null, rateLimitRequests: 100, signal: expect.any(AbortSignal), checkUrl: expect.any(Function), pause: 0 });
     expect(getByLabelText('Security test findings').textContent).toContain('It answers the same without credentials');
     expect(getByTestId('security-check-no-credentials').textContent).toContain('Found');
     expect(getByTestId('security-check-other-user').textContent).toContain('Not run');
@@ -53,11 +96,11 @@ describe('<SecurityTestsPanel />', () => {
   });
 
   it('drops what was found once the request is edited', async () => {
-    const { getByRole, findByLabelText, queryByLabelText, rerender, run, confirm, request } = panel();
-    fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
+    const { findByLabelText, queryByLabelText, rerender, run, request } = panel();
+    await runTests();
     await findByLabelText('Security tests run');
 
-    rerender(<SecurityTestsPanel request={{ ...request, modified: 2 }} environments={ENVIRONMENTS} run={run} confirm={confirm} />);
+    rerender(<SecurityTestsPanel request={{ ...request, modified: 2 }} environments={ENVIRONMENTS} run={run} workspaceId={workspaceId} environmentId="env_ana" />);
 
     expect(queryByLabelText('Security tests run')).toBeNull();
   });
@@ -65,10 +108,10 @@ describe('<SecurityTestsPanel />', () => {
   it('says when a run has finished, for the count on the tab, and leaves out what the collection ignores', async () => {
     const onResult = jest.fn();
     const onIgnore = jest.fn();
-    const { getByRole, findByLabelText, queryByLabelText, rerender, run, confirm, request } = panel({ onResult, onIgnore });
+    const { getByRole, findByLabelText, queryByLabelText, rerender, run, request } = panel({ onResult, onIgnore });
     expect(securityTestFindings(request)).toEqual([]);
 
-    fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
+    await runTests();
     await findByLabelText('Security tests run');
 
     expect(onResult).toHaveBeenCalledTimes(1);
@@ -76,20 +119,19 @@ describe('<SecurityTestsPanel />', () => {
     fireEvent.click(getByRole('button', { name: 'Ignore It answers the same without credentials' }));
     expect(onIgnore).toHaveBeenCalledWith('no-credentials');
 
-    rerender(<SecurityTestsPanel request={request} environments={ENVIRONMENTS} run={run} confirm={confirm} ignored={['no-credentials']} />);
+    rerender(<SecurityTestsPanel request={request} environments={ENVIRONMENTS} run={run} workspaceId={workspaceId} environmentId="env_ana" ignored={['no-credentials']} />);
     expect(queryByLabelText('Security test findings')).toBeNull();
     // (the test itself is still listed)
     expect((await findByLabelText('Security tests run')).children).toHaveLength(3);
   });
 
   it('sends the burst asked for, says how many requests that makes, and leaves the test out at 0', async () => {
-    const { getByRole, getByLabelText, findByLabelText, run, confirm, request } = panel();
+    const { getByLabelText, findByLabelText, run, request } = panel();
 
     fireEvent.change(getByLabelText('Rate limit burst:'), { target: { value: '500' } });
-    fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
+    await runTests();
     await findByLabelText('Security tests run');
 
-    expect(confirm).toHaveBeenCalledWith(511);
     expect(run).toHaveBeenCalledWith(request._id, expect.objectContaining({ rateLimitRequests: 500 }));
 
     // more than the most is the most, and nothing is 0
@@ -100,33 +142,33 @@ describe('<SecurityTestsPanel />', () => {
   });
 
   it('sends it as another user when an environment is chosen', async () => {
-    const { getByRole, getByLabelText, findByLabelText, run, request } = panel();
+    const { getByLabelText, findByLabelText, run, request } = panel();
 
     fireEvent.change(getByLabelText('As another user:'), { target: { value: 'env_ben' } });
-    fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
+    await runTests();
     await findByLabelText('Security tests run');
 
     expect(run).toHaveBeenCalledWith(request._id, expect.objectContaining({ otherEnvironmentId: 'env_ben' }));
   });
 
   it('sends it with less privilege when that environment is chosen', async () => {
-    const { getByRole, getByLabelText, findByLabelText, run, request } = panel();
+    const { getByLabelText, findByLabelText, run, request } = panel();
 
     fireEvent.change(getByLabelText('With less privilege:'), { target: { value: 'env_ben' } });
-    fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
+    await runTests();
     await findByLabelText('Security tests run');
 
     expect(run).toHaveBeenCalledWith(request._id, expect.objectContaining({ lowerEnvironmentId: 'env_ben', otherEnvironmentId: null }));
   });
 
   it('says when the request is marked as restricted, and what to choose for it', () => {
-    const { getByTestId, getByLabelText, queryByTestId, rerender, request, run, confirm } = panel({ restricted: true });
+    const { getByTestId, getByLabelText, queryByTestId, rerender, request, run } = panel({ restricted: true });
 
     expect(getByTestId('security-restricted-note').textContent).toContain('Choose an environment under With less privilege');
     fireEvent.change(getByLabelText('With less privilege:'), { target: { value: 'env_ben' } });
     expect(getByTestId('security-restricted-note').textContent).toContain('it will be tried with less privilege');
 
-    rerender(<SecurityTestsPanel request={request} environments={ENVIRONMENTS} run={run} confirm={confirm} />);
+    rerender(<SecurityTestsPanel request={request} environments={ENVIRONMENTS} run={run} workspaceId={workspaceId} environmentId="env_ana" />);
     expect(queryByTestId('security-restricted-note')).toBeNull();
   });
 
@@ -141,9 +183,9 @@ describe('<SecurityTestsPanel />', () => {
     const run = jest.fn<RunTests>((_id, options) => new Promise<SecurityTestResult>(() => {
       signal = options.signal;
     }));
-    const { getByRole, findByRole } = panel({ run });
+    const { findByRole } = panel({ run });
 
-    fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
+    await runTests();
     fireEvent.click(await findByRole('button', { name: 'Stop' }));
 
     expect(signal?.aborted).toBe(true);
@@ -151,9 +193,9 @@ describe('<SecurityTestsPanel />', () => {
 
   it('says why the tests could not run', async () => {
     const run = jest.fn<RunTests>().mockRejectedValue(new Error('The pre-request script failed: boom'));
-    const { getByRole, findByText } = panel({ run });
+    const { findByText } = panel({ run });
 
-    fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
+    await runTests();
 
     expect(await findByText('The tests could not run: The pre-request script failed: boom')).toBeTruthy();
   });

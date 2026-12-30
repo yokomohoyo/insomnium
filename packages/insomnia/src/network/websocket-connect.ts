@@ -38,7 +38,7 @@ export class WebSocketSettingsError extends Error {
 
 // throws the render error (`type: 'render'`) when a template can't render
 export async function renderWebSocketConnection(request: WebSocketRequest, environmentId: string, workspaceId: string): Promise<WebSocketConnection> {
-  const workspaceCookieJar = await models.cookieJar.getOrCreateForParentId(workspaceId);
+  const workspaceCookieJar = await models.cookieJar.getForSending(workspaceId, environmentId);
   const renderContext = await getRenderContext({ request, environmentId, purpose: RENDER_PURPOSE_SEND });
   const rendered = await render({
     url: request.url,
