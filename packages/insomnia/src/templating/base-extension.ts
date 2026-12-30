@@ -133,7 +133,7 @@ export default class BaseExtension {
       ...appContext,
       // @ts-expect-error -- TSCONVERSION
       ...pluginContexts.store.init(this._plugin),
-      ...pluginContexts.network.init(),
+      ...pluginContexts.network.init(renderContext.getEnvironmentId?.()),
       context: renderContext,
       meta: renderMeta,
       renderPurpose,

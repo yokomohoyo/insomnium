@@ -123,6 +123,8 @@ export async function sendCurlAndWriteTimeline(
   clientCertificates: ClientCertificate[],
   caCert: CaCertificate | null,
   settings: Settings,
+  // cancelling reaches a request that's on its way; this, one that isn't yet
+  signal?: AbortSignal,
 ) {
   const requestId = renderedRequest._id;
   const timeline: ResponseTimelineEntry[] = [];
@@ -180,6 +182,13 @@ export async function sendCurlAndWriteTimeline(
   const nodejsCurlRequest = process.type === 'renderer'
     ? cancellableCurlRequest
     : (await import('../main/network/libcurl-promise')).curlRequest;
+  const notStopped = () => {
+    if (signal?.aborted) {
+      throw new Error('Stopped');
+    }
+  };
+  // (its auth may have waited for a token)
+  notStopped();
   let output = await nodejsCurlRequest(requestOptions);
   // the redirects followed here: each one's headers, before the last response's
   const redirects: HeaderResult[] = [];
@@ -228,6 +237,7 @@ export async function sendCurlAndWriteTimeline(
         ...(asGet ? { method: 'GET', body: {} } : {}),
       },
     };
+    notStopped();
     output = await nodejsCurlRequest(hopOptions);
   }
   if (!('error' in output) && redirects.length) {

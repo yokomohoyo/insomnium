@@ -22,6 +22,9 @@ export interface RequestRunStats extends LatencyStats {
   warmP50?: number;
 }
 
+// (libcurl's text for it)
+const TIMED_OUT = /Timeout was reached/;
+
 const round = (value: number) => Math.round(value * 10) / 10;
 const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
 
@@ -36,8 +39,10 @@ export function requestRunStats(results: RunResult[], nameOf: (result: RunResult
     }
   }
   return [...groups.values()].map(group => {
-    // a send that never happened (a render error) has no time to count
-    const timed = group.filter((result): result is RunResult & { elapsedTime: number } => result.elapsedTime !== undefined);
+    // A send that never happened (a render error) has no time to count, and one
+    // that failed says nothing of how fast the API answers: a refused
+    // connection takes next to none. One that timed out did wait that long.
+    const timed = group.filter((result): result is RunResult & { elapsedTime: number } => result.elapsedTime !== undefined && (!result.error || TIMED_OUT.test(result.error)));
     const latency = latencyStats(timed.map(result => ({ requestId: result.requestId, name: result.name, elapsed: result.elapsedTime, ok: result.passed })));
     const times = timed.map(result => result.elapsedTime);
     const withTimings = timed.filter(result => result.timings);

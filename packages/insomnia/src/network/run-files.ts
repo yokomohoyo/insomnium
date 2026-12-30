@@ -1,13 +1,15 @@
 import Papa from 'papaparse';
 
 import { phaseDurations } from '../common/timings';
+import { redactUrl } from '../main/mcp/tools/util';
 import { card, generatedAt, ms, phaseBar, phaseLegend, reportPage, size, xml } from './report-html';
 import type { RequestComparison, RunComparison } from './run-compare';
 import { requestRunStats } from './run-stats';
 import type { RunResult, RunSummary } from './runner';
 
 // What a run reads and writes, in the app and the CLI alike: data files, the
-// JUnit XML and JSON reports for CI, and CSV and HTML reports for people.
+// JUnit XML and JSON reports for CI, and CSV and HTML reports for people. The
+// reports get kept and passed on, so a URL in one has its credentials masked.
 
 export const resultName = ({ folders, name }: Pick<RunResult, 'folders' | 'name'>) => [...folders, name].join(' / ');
 
@@ -20,7 +22,7 @@ export const junitReport = (summary: RunSummary, name: string) => {
     const suiteName = resultName(result) + (summary.iterations > 1 ? ` (iteration ${result.iteration})` : '');
     const cases = result.assertions.map(assertion => ({ name: assertion.message, failure: assertion.passed ? undefined : assertion.message }));
     if (result.error || !cases.length) {
-      cases.unshift({ name: `${result.method} ${result.url || ''}`.trim(), failure: result.error });
+      cases.unshift({ name: `${result.method} ${redactUrl(result.url || '')}`.trim(), failure: result.error });
     }
     const failures = cases.filter(testCase => testCase.failure !== undefined).length;
     const body = cases.map(testCase => {
@@ -49,6 +51,7 @@ export const jsonReport = (summary: RunSummary, name: string, comparison?: RunCo
   ...summary,
   results: summary.results.map(result => ({
     ...result,
+    ...(result.url ? { url: redactUrl(result.url) } : {}),
     ...(result.timings && result.elapsedTime !== undefined ? { phases: phaseDurations(result.timings, result.elapsedTime) } : {}),
   })),
   byRequest: requestRunStats(summary.results, resultName),
@@ -62,7 +65,7 @@ export const csvReport = (summary: RunSummary) => Papa.unparse(summary.results.m
     iteration: result.iteration,
     request: resultName(result),
     method: result.method,
-    url: result.url ?? '',
+    url: redactUrl(result.url ?? ''),
     status: result.statusCode ?? '',
     passed: result.passed,
     time: result.elapsedTime ?? '',

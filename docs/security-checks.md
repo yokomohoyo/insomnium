@@ -61,6 +61,8 @@ Each test is listed with what was sent and what came back: found, passed, not ru
 
 To test as another user, choose an environment in **As another user** that holds that user's credentials. The request is sent to the same URL as before, with the other environment's auth and headers: the first user's data, asked for by the second.
 
+The first user's cookies aren't sent with it. When cookies are what signs a user in, give the cookie a variable as its value in **Cookies**, such as `{{ _.session }}`, and set that variable in each user's environment. With no credentials of its own, the test is skipped and says so.
+
 **With less privilege** is for a request that only some users may make: an admin's report, say. Choose an environment whose user may *not* make it. Choosing one is what says the request is restricted, so anything but a refusal is a finding: high when the answer is the same as with full privilege, medium when it's another answer. Leave it at **Not tested** for a request every user may make.
 
 ### Marking what only some users may call

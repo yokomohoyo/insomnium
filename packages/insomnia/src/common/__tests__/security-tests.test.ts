@@ -246,6 +246,18 @@ describe('runSecurityTests()', () => {
       expect(same.outcomes).toMatchObject({ 'other-user': 'skipped', 'lower-privilege': 'skipped' });
     });
 
+    it("isn't judged by an answer to no credentials at all", async () => {
+      const { checks, findings } = await run(shared, { hasOther: true, hasLower: true, sends: { cookie: 'sid=ana' }, otherSends: {}, lowerSends: {} });
+      expect(checks.find(({ id }) => id === 'other-user')).toMatchObject({ outcome: 'skipped', note: expect.stringContaining('no credentials of its own') });
+      expect(checks.find(({ id }) => id === 'lower-privilege')).toMatchObject({ outcome: 'skipped' });
+      expect(findings.map(({ id }) => id)).not.toContain('other-user');
+    });
+
+    it('is skipped when all it sends is what the first user sends too', async () => {
+      const { outcomes } = await run(shared, { hasOther: true, sends: { cookie: 'sid=ana', 'x-api-key': 'app' }, otherSends: { 'x-api-key': 'app' } });
+      expect(outcomes['other-user']).toBe('skipped');
+    });
+
     it('passes when the other user is refused, and leaves their own answer to be looked at', async () => {
       const own = (variant: ProbeVariant, sent: Map<string, string>) => sent.get('authorization') === 'Bearer ana' ? shared() : sent.get('authorization') === 'Bearer other' ? answer(variant.asOther ? 404 : 200) : answer(401);
       expect((await run(own, { hasOther: true, sends: { authorization: 'Bearer ana' } })).outcomes['other-user']).toBe('passed');

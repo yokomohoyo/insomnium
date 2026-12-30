@@ -191,7 +191,20 @@ export class CaptureProxy {
       exchange.statusMessage = upstreamResponse.statusMessage;
       exchange.responseHeaders = headerList(upstreamResponse.rawHeaders).filter(({ name }) => !HOP_BY_HOP.has(name.toLowerCase()));
       const responseHeaders = Object.fromEntries(Object.entries(upstreamResponse.headers).filter(([name]) => !HOP_BY_HOP.has(name)));
-      response.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.statusMessage, responseHeaders as http.OutgoingHttpHeaders);
+      try {
+        // (a text writeHead would throw for is left out)
+        const statusText = upstreamResponse.statusMessage || '';
+        response.writeHead(upstreamResponse.statusCode || 502, /^[\t\x20-\x7e\x80-\xff]*$/.test(statusText) ? statusText : undefined, responseHeaders as http.OutgoingHttpHeaders);
+      } catch (err) {
+        // such as a status below 100
+        exchange.error = `The server's answer can't be passed on: ${(err as Error).message}`;
+        exchange.elapsedMs = Date.now() - started;
+        this.onChange();
+        upstream.destroy();
+        response.writeHead(502, 'Bad Gateway', { 'Content-Type': 'text/plain' });
+        response.end(`Insomnium's capture couldn't pass on the answer from ${target.host}: ${(err as Error).message}\n`);
+        return;
+      }
       upstreamResponse.on('data', (chunk: Buffer) => {
         responseBody.add(chunk);
         response.write(chunk);

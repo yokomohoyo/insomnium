@@ -28,9 +28,13 @@ export const appFlowRunner = ({ workspaceId, environmentId }: { workspaceId: str
         reject(new Error(t('Stopped')));
       };
     });
+    // (stopped while the request was being read: there's no event to come)
+    if (signal.aborted) {
+      throw new Error(t('Stopped'));
+    }
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      const { stored, url } = await Promise.race([sendForRun(request, { environmentId, iterationData: asLiteral(variables) }), stopped]);
+      const { stored, url } = await Promise.race([sendForRun(request, { environmentId, iterationData: asLiteral(variables), signal }), stopped]);
       if (signal.aborted) {
         throw new Error(t('Stopped'));
       }

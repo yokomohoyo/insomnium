@@ -2,7 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import Papa from 'papaparse';
 
 import { phaseDurations, timingPhases } from '../../common/timings';
-import { csvReport, htmlReport, jsonReport, resultName } from '../run-files';
+import { csvReport, htmlReport, jsonReport, junitReport, resultName } from '../run-files';
 import { requestRunStats } from '../run-stats';
 import type { RunResult, RunSummary } from '../runner';
 
@@ -55,6 +55,16 @@ describe("a run's numbers for each request", () => {
     expect(create.first).toBeUndefined();
   });
 
+  it('leaves out the time of a send that got no answer, but not of one that waited until its timeout', () => {
+    const failed = { timings: undefined, bytes: undefined, statusCode: undefined, passed: false };
+    const [stats] = requestRunStats([
+      result({ iteration: 1, elapsedTime: 0.5, error: 'Error: Request failed: Could not connect to server', ...failed }),
+      result({ iteration: 2, elapsedTime: 50 }),
+      result({ iteration: 3, elapsedTime: 1000, error: 'Error: Request failed: Timeout was reached', ...failed }),
+    ], resultName);
+    expect(stats).toMatchObject({ count: 3, failed: 2, min: 50, p50: 50, max: 1000 });
+  });
+
   it('leaves out the cold start when there is one iteration', () => {
     expect(requestRunStats([result({})], resultName)[0].first).toBeUndefined();
   });
@@ -75,6 +85,16 @@ describe('run reports', () => {
       { name: 'Users / List', count: 2, failed: 1 },
       { name: '=cmd|"/c calc"!A1', count: 1, failed: 1 },
     ]);
+  });
+
+  it('mask the credentials in a URL, and keep the rest of it', () => {
+    const kept = summary([result({ url: 'https://kim:hunter2@api.example.com/users?api_key=s3cret&page=2' })]);
+    for (const report of [junitReport(kept, 'API'), jsonReport(kept, 'API'), csvReport(kept), htmlReport(kept, 'API')]) {
+      expect(report).not.toMatch(/s3cret|hunter2/);
+    }
+    expect(JSON.parse(jsonReport(kept, 'API')).results[0].url).toBe('https://api.example.com/users?api_key=***REDACTED***&page=2');
+    expect(junitReport(kept, 'API')).toContain('name="GET https://api.example.com/users?api_key=***REDACTED***&amp;page=2"');
+    expect(csvReport(kept)).toContain('https://api.example.com/users?api_key=***REDACTED***&page=2');
   });
 
   it('CSV: a row per send, safe to open in a spreadsheet', () => {

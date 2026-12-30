@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import electron from 'electron';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 import { globalBeforeEach } from '../../__jest__/before-each';
 import * as models from '../../models';
 import type { RequestAssertion } from '../assertions';
+import * as authentication from '../authentication';
 import { runLoadTest } from '../load-test';
 import * as networkUtils from '../network';
-import { listRunnableRequests, runRequests } from '../runner';
+import { listRunnableRequests, runRequests, sendForRun, Stopped } from '../runner';
 
 window.app = electron.app;
 
@@ -134,6 +138,73 @@ describe('runner', () => {
     } finally {
       send.mockRestore();
       cancel.mockRestore();
+    }
+  });
+
+  it("doesn't send a request it was still preparing when its signal aborts", async () => {
+    await request('preparing', 1);
+    let prepared = () => {};
+    const transform = networkUtils.tryToTransformRequestWithPlugins;
+    const preparing = jest.spyOn(networkUtils, 'tryToTransformRequestWithPlugins').mockImplementation(async result => {
+      await new Promise<void>(resolve => {
+        prepared = resolve;
+      });
+      return transform(result);
+    });
+    const send = jest.spyOn(networkUtils, 'sendCurlAndWriteTimeline');
+    const controller = new AbortController();
+    try {
+      const running = runRequests(await listRunnableRequests(workspaceId), { signal: controller.signal });
+      await new Promise(resolve => setTimeout(resolve, 200));
+      expect(preparing).toHaveBeenCalledTimes(1);
+      controller.abort();
+      expect(await running).toMatchObject({ results: [], stopped: true });
+
+      prepared();
+      await new Promise(resolve => setTimeout(resolve, 200));
+      expect(send).not.toHaveBeenCalled();
+      expect(await models.response.all()).toEqual([]);
+    } finally {
+      preparing.mockRestore();
+      send.mockRestore();
+    }
+  });
+
+  it("doesn't send a request whose auth was still waiting when its signal aborts", async () => {
+    const sent = await request('waiting for a token', 1);
+    const controller = new AbortController();
+    const auth = jest.spyOn(authentication, 'getAuthHeaders').mockImplementation(async () => {
+      controller.abort();
+      return [];
+    });
+    // (what the network code answers: one that was sent has an answer)
+    const send = jest.spyOn(networkUtils, 'sendCurlAndWriteTimeline');
+    try {
+      await expect(sendForRun(sent, { signal: controller.signal })).rejects.toThrow('Stopped');
+      await expect(send.mock.results[0].value).rejects.toThrow('Stopped');
+      await expect(sendForRun(sent, {})).resolves.toMatchObject({ url: 'http://localhost/base' });
+    } finally {
+      auth.mockRestore();
+      send.mockRestore();
+    }
+  });
+
+  it('keeps nothing of a send its signal cancelled', async () => {
+    const sent = await request('cancelled', 1);
+    const timelinePath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'runner-')), 'cancelled.timeline');
+    fs.writeFileSync(timelinePath, '[]');
+    const controller = new AbortController();
+    const send = jest.spyOn(networkUtils, 'sendCurlAndWriteTimeline').mockImplementation(async () => {
+      controller.abort();
+      return { parentId: sent._id, url: '', error: 'Request was cancelled', elapsedTime: 0, bytesRead: 0, statusMessage: 'Cancelled', timelinePath };
+    });
+    try {
+      await expect(sendForRun(sent, { signal: controller.signal })).rejects.toThrow(Stopped);
+      expect(await models.response.all()).toEqual([]);
+      expect(fs.existsSync(timelinePath)).toBe(false);
+    } finally {
+      send.mockRestore();
+      fs.rmSync(path.dirname(timelinePath), { recursive: true, force: true });
     }
   });
 

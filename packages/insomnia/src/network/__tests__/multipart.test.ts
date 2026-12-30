@@ -14,6 +14,12 @@ const build = (params: object[]) => buildMultipart(params as Parameters<typeof b
 describe('buildMultipart()', () => {
   beforeEach(globalBeforeEach);
 
+  // (Windows has no such modes: its temporary folder is the user's own)
+  (process.platform === 'win32' ? it.skip : it)('keeps the body from other users of the computer', async () => {
+    const { filePath } = await build([{ name: 'foo', value: 'bar' }]);
+    expect(fs.statSync(filePath).mode & 0o077).toBe(0);
+  });
+
   it('builds a simple request', async () => {
     const { filePath, boundary, contentLength } = await build([
       {

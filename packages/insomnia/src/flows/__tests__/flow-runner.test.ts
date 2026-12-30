@@ -26,5 +26,15 @@ describe('appFlowRunner', () => {
 
     await expect(sent).rejects.toThrow('Stopped');
     expect(cancelCurlAndWriteTimeline).toHaveBeenCalledWith(request._id);
+    // so one still being prepared isn't sent
+    expect(sendForRun).toHaveBeenCalledWith(expect.objectContaining({ _id: request._id }), expect.objectContaining({ signal: stop.signal }));
+  });
+
+  it("doesn't start a send once it's stopped", async () => {
+    const workspace = await models.workspace.create({ name: 'Pets' });
+    const request = await models.request.create({ parentId: workspace._id, url: 'http://127.0.0.1/' });
+    sendForRun.mockClear();
+    await expect(appFlowRunner({ workspaceId: workspace._id }).send(request._id, {}, AbortSignal.abort())).rejects.toThrow('Stopped');
+    expect(sendForRun).not.toHaveBeenCalled();
   });
 });

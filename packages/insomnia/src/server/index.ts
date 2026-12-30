@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { version } from '../../package.json';
 import { chooseFuzz, fuzzPlanSize } from '../common/fuzz';
 import { ignoredRules } from '../common/security-rules';
+import { redactUrl } from '../main/mcp/tools/util';
 import { loadMockRoutes, mockPathOf } from '../mock/mock-routes';
 import { startMockServer } from '../mock/mock-server';
 import * as models from '../models';
@@ -25,6 +26,7 @@ import { securityJsonReport, securityMarkdownReport, securitySarifReport } from 
 import { securityHtmlReport } from '../network/security-report-html';
 import { runSecurityChecks } from '../network/security-run';
 import { parseConfig, type ServerConfig, USAGE } from './config';
+import { ownDataFolder } from './data-folder';
 import { assertMayFuzz, failsFuzz, findFuzzRequest, formatAttempt, formatFuzzSummary, FUZZ_USAGE, type FuzzConfig, parseFuzzConfig } from './fuzz';
 import { writeHealthFile } from './health-file';
 import { formatLoadSummary, LOAD_USAGE, type LoadConfig, parseLoadConfig } from './load-test';
@@ -245,7 +247,7 @@ async function fuzz(argv: string[]) {
 
   const { found, url, chosen, attempts, total } = prepared;
   const name = [...found.folders, found.request.name].join(' / ');
-  print(`[fuzz] ${name}: ${found.request.method} ${url}`);
+  print(`[fuzz] ${name}: ${found.request.method} ${redactUrl(url)}`);
   print(`[fuzz] ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'}${total > attempts ? ` (the first of ${total}: a run makes ${FUZZ_MAX_ATTEMPTS} at most)` : ''}${config.mode === 'one' ? '' : config.mode === 'together' ? ', each payload in every position at once' : ', every combination of payloads over the positions'}, sending to ${config.allowedHosts.includes('*') ? 'any host' : config.allowedHosts.join(', ')}`);
   print(`[fuzz] positions: ${chosen.points.map(({ label }) => label).join(', ')}`);
   print(`[fuzz] payloads: ${chosen.lists.join(', ')}`);
@@ -408,6 +410,12 @@ async function serve(argv: string[]) {
 
 async function main() {
   const argv = process.argv.slice(2);
+  // a server for a team's collections (team/index.ts), with a data folder of its own
+  if (argv[0] === 'team') {
+    process.exit(await team(argv.slice(1), process.env));
+  }
+  // (nothing reads where it is before a command starts)
+  ownDataFolder();
   if (argv[0] === 'run') {
     process.exit(await run(argv.slice(1)));
   }
@@ -422,10 +430,6 @@ async function main() {
   }
   if (argv[0] === 'load') {
     process.exit(await load(argv.slice(1)));
-  }
-  // a server for a team's collections (team/index.ts)
-  if (argv[0] === 'team') {
-    process.exit(await team(argv.slice(1), process.env));
   }
   await serve(argv);
 }

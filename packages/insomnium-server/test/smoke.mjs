@@ -78,6 +78,7 @@ resources:
       - { id: a2, source: body, operator: contains, value: echoed }
   - { _id: fld_fail, _type: request_group, parentId: wrk_smoke, name: failing }
   - { _id: req_fail, _type: request, parentId: fld_fail, name: fails, method: GET, url: '{{ base }}/run', assertions: [{ id: a1, source: status, operator: equals, value: '201' }] }
+  - { _id: req_keyed, _type: request, parentId: wrk_smoke, name: keyed, method: GET, url: '{{ base }}/keyed?api_key={{ secret }}&page=1' }
 `);
 fs.writeFileSync(path.join(dir, 'rows.csv'), 'row\none\ntwo\n');
 // a Git Sync checkout, as a mounted volume has it: one file per document (JSON is YAML too)
@@ -207,6 +208,23 @@ try {
   check(failing.status === 1 && /<failure message="Status code equals 201: got &quot;200&quot;"\/>/.test(report), `run exits 1 when one fails, and writes JUnit (${failing.status}: ${failing.stdout}${failing.stderr})`);
   const viaProxy = await run(data => ['--env', 'ci', '--folder', 'passing', '--data', path.join(data, 'rows.csv')], { HTTP_PROXY: `http://127.0.0.1:${forwardProxy.address().port}`, NO_PROXY: '' });
   check(viaProxy.status === 0 && proxied.some(url => url.endsWith('/run/one')), `run sends through HTTP_PROXY (${viaProxy.status}, ${proxied.length} through it: ${viaProxy.stdout}${viaProxy.stderr})`);
+  if (mode === '--bundle') {
+    // response bodies and timelines hold credentials: nothing of a command's stays behind
+    const temp = path.join(out, 'temp');
+    fs.mkdirSync(temp);
+    const inTemp = { TMPDIR: temp, TEMP: temp, TMP: temp };
+    const kept = await run(() => ['--env', 'ci', '--folder', 'failing'], inTemp);
+    check(kept.status === 1 && fs.readdirSync(temp).length === 0, `run leaves nothing in the temporary folder (${kept.status}: ${fs.readdirSync(temp).join(', ')})`);
+    const named = path.join(out, 'named');
+    await run(() => ['--env', 'ci', '--folder', 'failing'], { ...inTemp, INSOMNIA_DATA_PATH: named });
+    check(fs.readdirSync(path.join(named, 'responses')).length > 0, 'run keeps a data folder that INSOMNIA_DATA_PATH names');
+  }
+  const fuzzArgs = file => ['fuzz', '--collection', file, '--env', 'ci', '--request', 'keyed', '--i-may-test-this-api', '--positions', 'Query: page', '--lists', 'types', '--no-fail'];
+  const fuzzEnv = { INSOMNIUM_ALLOWED_HOSTS: '127.0.0.1', INSOMNIUM_VAR_base: env.INSOMNIUM_VAR_base, INSOMNIUM_VAR_secret: env.INSOMNIUM_VAR_secret };
+  const fuzzed = mode === '--bundle'
+    ? await command(process.execPath, [target, ...fuzzArgs(path.join(dir, 'collection.yaml'))], { ...process.env, ...fuzzEnv })
+    : await command('docker', ['run', '--rm', '--network', 'host', '-v', `${dir}:/data:ro`, ...Object.entries(fuzzEnv).flatMap(([name, value]) => ['-e', `${name}=${value}`]), target, ...fuzzArgs('/data/collection.yaml')], process.env);
+  check(/keyed\?api_key=\*\*\*REDACTED\*\*\*&page=1/.test(fuzzed.stdout) && !fuzzed.stdout.includes(env.INSOMNIUM_VAR_secret), `fuzz masks the credentials in the URL it prints (${fuzzed.status}: ${fuzzed.stdout}${fuzzed.stderr})`);
   const repoEnv = { INSOMNIUM_ALLOWED_HOSTS: '127.0.0.1', INSOMNIUM_VAR_base: env.INSOMNIUM_VAR_base };
   const fromRepo = mode === '--bundle'
     ? await command(process.execPath, [target, 'run', '--repo', path.join(dir, 'checkout')], { ...process.env, ...repoEnv })

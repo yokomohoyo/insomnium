@@ -9,6 +9,7 @@ import clone from 'clone';
 import { RENDER_PURPOSE_SEND, type RenderedRequest } from '../common/render';
 import { type AuditFinding, auditResponse, sentRequest } from '../common/response-audit';
 import { CREDENTIAL_HEADER, type ProbeExchange, type ProbeVariant, runSecurityTests, type SecurityTestResult, urlCredentials, withUrlCredentialsOf } from '../common/security-tests';
+import type { Cookie } from '../models/cookie-jar';
 import { isRequest } from '../models/request';
 import { getBoundedBodyBuffer } from '../models/response';
 import { runPreRequestScript } from '../scripting/request-scripts';
@@ -43,6 +44,20 @@ export interface SecurityTestRun extends SecurityTestResult {
   url: string;
 }
 
+// The jar and a Cookie header are the collection's, whoever sends: another
+// identity goes with the cookies its environment gives another value, and not
+// the first one's
+const withoutCookiesOf = (first: RenderedRequest, identity: RenderedRequest): RenderedRequest => {
+  const cookie = ({ domain, path, key, value }: Cookie) => JSON.stringify([domain, path, key, value]);
+  const firsts = new Set(first.cookieJar.cookies.map(cookie));
+  const written = new Set(first.headers.filter(({ name }) => /^cookie$/i.test(name)).map(({ value }) => value));
+  return {
+    ...identity,
+    cookieJar: { ...identity.cookieJar, cookies: identity.cookieJar.cookies.filter(one => !firsts.has(cookie(one))) },
+    headers: identity.headers.filter(({ name, value }) => !/^cookie$/i.test(name) || !written.has(value)),
+  };
+};
+
 const remove = (path?: string) => path ? fs.promises.rm(path, { force: true }).catch(() => undefined) : undefined;
 
 export async function runRequestSecurityTests(requestId: string, { environmentId, otherEnvironmentId, lowerEnvironmentId, rateLimitRequests, signal, checkUrl }: SecurityTestOptions = {}): Promise<SecurityTestRun> {
@@ -55,8 +70,8 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
   const scripted = await runPreRequestScript(request, { environmentId: envId || null });
   const render = async (id: string) => tryToTransformRequestWithPlugins(await tryToInterpolateRequest(scripted.request, id, RENDER_PURPOSE_SEND, undefined, scripted.variables));
   const base = await render(envId);
-  const other = otherEnvironmentId ? await render(otherEnvironmentId) : null;
-  const lower = lowerEnvironmentId ? await render(lowerEnvironmentId) : null;
+  const other = otherEnvironmentId ? withoutCookiesOf(base, await render(otherEnvironmentId)) : null;
+  const lower = lowerEnvironmentId ? withoutCookiesOf(base, await render(lowerEnvironmentId)) : null;
 
   // the URL every variant starts from: the request's own, before its auth adds to it
   const { finalUrl: url, socketPath } = transformUrl(base.url, base.parameters, base.segmentParams, [], base.settingEncodeUrl);
@@ -103,7 +118,7 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
       throw new Error('Stopped');
     }
 
-    const response = await sendCurlAndWriteTimeline(probe, clientCertificates, caCert, settings);
+    const response = await sendCurlAndWriteTimeline(probe, clientCertificates, caCert, settings, signal);
     try {
       let timeline: { name: string; value: string }[] = [];
       try {
