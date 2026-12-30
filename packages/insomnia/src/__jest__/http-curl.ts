@@ -8,6 +8,8 @@ import path from 'path';
 import { jarFromCookies } from '../common/cookies';
 
 let count = 0;
+// (its own, with a name nobody can guess, made when it's first needed)
+let folder = '';
 // (as libcurl does unless it's told not to: a connection is used again, and a
 // request sent again when the server had closed it)
 const reused = new http.Agent({ keepAlive: true, maxSockets: 1 });
@@ -35,7 +37,8 @@ export const curlOverHttp = ({ finalUrl, req }: any): Promise<any> => new Promis
     answer.on('data', chunk => chunks.push(chunk));
     answer.on('end', () => {
       const body = Buffer.concat(chunks);
-      const responseBodyPath = path.join(os.tmpdir(), `http-curl-${process.pid}-${count++}.body`);
+      folder ||= fs.mkdtempSync(path.join(os.tmpdir(), 'http-curl-'));
+      const responseBodyPath = path.join(folder, `${count++}.body`);
       fs.writeFileSync(responseBodyPath, body);
       const received = [];
       for (let i = 0; i < answer.rawHeaders.length; i += 2) {

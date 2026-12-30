@@ -115,8 +115,9 @@ export class ShopServer {
     const input = Buffer.from(`${head}.${payload}`);
     const pem = (type: 'spki' | 'pkcs1') => String(rsaKeys.publicKey.export({ type, format: 'pem' } as crypto.KeyExportOptions<'pem'>));
     const hmac = (secret: string) => crypto.createHmac('sha256', secret).update(input).digest('base64url') === signature;
+    const isRsaSigned = crypto.verify('sha256', input, rsaKeys.publicKey, Buffer.from(signature || '', 'base64url'));
     const isSigned = this.has('any-signature') ? Boolean(signature)
-      : header.alg === 'RS256' ? crypto.verify('sha256', input, rsaKeys.publicKey, Buffer.from(signature || '', 'base64url'))
+      : header.alg === 'RS256' ? isRsaSigned
         : header.alg === 'HS256' ? hmac(HMAC_SECRET) || (this.has('hs256-with-public-key') && hmac(pem('spki')))
           || (this.has('hs256-with-pkcs1') && hmac(pem('pkcs1'))) || (this.has('hs256-trimmed') && hmac(pem('pkcs1').trimEnd()))
           : !signature && ((this.has('none') && header.alg === 'none') || (this.has('nOnE') && header.alg === 'nOnE'));
@@ -124,7 +125,7 @@ export class ShopServer {
     return isSigned
       && (this.has('ignores-exp') || claims.exp === undefined || claims.exp > now - 60)
       && (this.has('ignores-nbf') || claims.nbf === undefined || claims.nbf < now + 60)
-      && (this.has('ignores-aud') || claims.aud === undefined || [claims.aud].flat().includes(AUDIENCE))
+      && (this.has('ignores-aud') || claims.aud === undefined || [claims.aud].flat().some(audience => audience === AUDIENCE))
       && (this.has('ignores-iss') || claims.iss === undefined || claims.iss === ISSUER);
   }
 

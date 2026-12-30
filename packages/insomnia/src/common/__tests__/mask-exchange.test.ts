@@ -44,7 +44,7 @@ const readable = (text: string) => {
   const all = [text];
   for (let i = 0; i < 3; i++) {
     const last = all[all.length - 1];
-    all.push(last.replace(/%[0-9a-f]{2}/gi, code => String.fromCharCode(parseInt(code.slice(1), 16))).replace(/\\u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16))).replace(/&amp;/g, '&').replace(/&#x2F;/g, '/').replace(/&#32;/g, ' '));
+    all.push(last.replace(/%[0-9a-f]{2}/gi, code => String.fromCharCode(parseInt(code.slice(1), 16))).replace(/\\u([0-9a-f]{4})/gi, (_, code) => String.fromCharCode(parseInt(code, 16))).replace(/&#x2F;/g, '/').replace(/&#32;/g, ' ').replace(/&amp;/g, '&'));
   }
   for (const run of text.match(/[A-Za-z0-9+/_-]{6,}/g) || []) {
     for (let cut = 0; cut < 4; cut++) {
