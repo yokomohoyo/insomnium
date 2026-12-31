@@ -6,7 +6,7 @@ import { useParams, useRevalidator } from 'react-router-dom';
 import { t } from '../../../common/i18n';
 import * as models from '../../../models';
 import type { Environment } from '../../../models/environment';
-import { environmentPatchFrom, useSecretValues } from '../../hooks/use-secret-values';
+import { saveEnvironmentInfo, useEnvironmentInfo } from '../../hooks/use-environment-info';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
 import { ModalFooter } from '../base/modal-footer';
@@ -41,8 +41,7 @@ export const GlobalEnvironmentsModal: FC<ModalProps & { projectName: string }> =
 
   const environments = base ? [base, ...subEnvironments] : [];
   const selected = environments.find(({ _id }) => _id === selectedId);
-  // its secret values (common/environment-secrets.ts)
-  const secretValues = useSecretValues(selected?._id);
+  const environmentInfo = useEnvironmentInfo(selected?._id);
 
   const update = async (environment: Environment, patch: Partial<Environment>) => {
     await models.environment.update(environment, patch);
@@ -53,9 +52,10 @@ export const GlobalEnvironmentsModal: FC<ModalProps & { projectName: string }> =
   // the editor's value, kept when it was edited and is valid
   const save = async () => {
     const value = selected && editorRef.current?.takeEdit();
-    const current = selected && await models.environment.getById(selected._id);
-    if (current && value) {
-      await update(current, await environmentPatchFrom(current, value));
+    if (value) {
+      await saveEnvironmentInfo(selected._id, value);
+      await load();
+      revalidate();
     }
   };
 
@@ -152,12 +152,12 @@ export const GlobalEnvironmentsModal: FC<ModalProps & { projectName: string }> =
                 )}
               </p>
               <div className="env-modal__editor flex-1 min-h-0" style={{ height: 'auto' }}>
-                {selected && secretValues && (
+                {selected && environmentInfo && (
                   <EnvironmentEditor
                     ref={editorRef}
                     key={selected._id}
                     allowSecrets
-                    environmentInfo={{ object: selected.data, propertyOrder: selected.dataPropertyOrder, secretKeys: selected.secretKeys, secrets: secretValues }}
+                    environmentInfo={environmentInfo}
                     onBlur={save}
                   />
                 )}

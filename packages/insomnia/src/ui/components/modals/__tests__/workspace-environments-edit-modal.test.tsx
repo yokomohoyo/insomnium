@@ -13,6 +13,7 @@ jest.mock('react-router-dom', () => ({
   useParams: () => ({ organizationId: 'org_1', projectId: 'proj_1', workspaceId: mockLoaded.current.baseEnvironment.parentId }),
   useRouteLoaderData: () => mockLoaded.current,
   useFetcher: () => ({ submit: () => undefined }),
+  useRevalidator: () => ({ revalidate: () => undefined }),
 }));
 jest.mock('react-aria', () => ({
   ...(jest.requireActual('react-aria') as object),

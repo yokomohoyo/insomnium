@@ -10,8 +10,17 @@ resources:
   - { _id: fld_1, _type: request_group, parentId: wrk_1, name: Orders }
 `;
 
+// slowed down, so each dialog is open again before what was typed is saved
+let setSlowdown: (rate: number) => Promise<unknown>;
+test.beforeEach(async ({ page }) => {
+  const session = await page.context().newCDPSession(page);
+  setSlowdown = rate => session.send('Emulation.setCPUThrottlingRate', { rate });
+});
+test.afterEach(() => setSlowdown(1));
+
 test('what was typed in an environment is kept when Escape closes it @ci', async ({ app, page }) => {
   await importIntoCollection(app, page, collection);
+  await setSlowdown(6);
   const dialog = page.getByRole('dialog');
   const editor = dialog.locator('.CodeMirror');
   const type = async (json: string) => {

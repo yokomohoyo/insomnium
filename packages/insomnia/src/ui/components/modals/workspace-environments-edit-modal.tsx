@@ -1,7 +1,7 @@
 import classnames from 'classnames';
 import React, { type FC, Fragment, useEffect, useRef, useState } from 'react';
 import { ListDropTargetDelegate, ListKeyboardDelegate, mergeProps, OverlayContainer, useDraggableCollection, useDraggableItem, useDropIndicator, useDroppableCollection, useDroppableItem, useFocusRing, useListBox, useOption } from 'react-aria';
-import { useFetcher, useParams, useRouteLoaderData } from 'react-router-dom';
+import { useFetcher, useParams, useRevalidator, useRouteLoaderData } from 'react-router-dom';
 import { type DraggableCollectionState, type DroppableCollectionState, Item, type ListState, useDraggableCollectionState, useDroppableCollectionState, useListState } from 'react-stately';
 
 import { docsTemplateTags } from '../../../common/documentation';
@@ -10,7 +10,7 @@ import { sortKeysForDrop } from '../../../common/sorting';
 import { testUserOf } from '../../../common/test-users';
 import * as models from '../../../models';
 import type { Environment } from '../../../models/environment';
-import { environmentPatchFrom, useSecretValues } from '../../hooks/use-secret-values';
+import { saveEnvironmentInfo, useEnvironmentInfo } from '../../hooks/use-environment-info';
 import { workspacePath } from '../../routes/paths';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
 import { Dropdown, DropdownButton, DropdownItem, ItemContent } from '../base/dropdown';
@@ -255,8 +255,9 @@ export const WorkspaceEnvironmentsEditModal = (props: ModalProps) => {
   useEffect(() => {
     modalRef.current?.show();
   }, []);
-  // the shown environment's secret values (common/environment-secrets.ts)
-  const secretValues = useSecretValues(routeData?.activeEnvironment?._id);
+  const { revalidate } = useRevalidator();
+  // the shown environment as it's stored: what's loaded can be from before the last save
+  const environmentInfo = useEnvironmentInfo(routeData?.activeEnvironment?._id);
 
   if (!routeData) {
     return null;
@@ -308,7 +309,8 @@ export const WorkspaceEnvironmentsEditModal = (props: ModalProps) => {
   const save = async () => {
     const data = activeEnvironment && environmentEditorRef.current?.takeEdit();
     if (data) {
-      updateEnvironment(activeEnvironment._id, await environmentPatchFrom(activeEnvironment, data));
+      await saveEnvironmentInfo(activeEnvironment._id, data);
+      revalidate();
     }
   };
 
@@ -533,17 +535,12 @@ export const WorkspaceEnvironmentsEditModal = (props: ModalProps) => {
               ) : null}
             </div>
             <div className="env-modal__editor">
-              {/* it starts from the secret values, so once they're read */}
-              {secretValues && <EnvironmentEditor
+              {/* it starts from what's stored, so once that's read */}
+              {environmentInfo && <EnvironmentEditor
                 ref={environmentEditorRef}
                 key={`${activeEnvironment._id}`}
                 allowSecrets
-                environmentInfo={{
-                  object: activeEnvironment.data,
-                  propertyOrder: activeEnvironment.dataPropertyOrder,
-                  secretKeys: activeEnvironment.secretKeys,
-                  secrets: secretValues,
-                }}
+                environmentInfo={environmentInfo}
                 onBlur={save}
               />}
             </div>

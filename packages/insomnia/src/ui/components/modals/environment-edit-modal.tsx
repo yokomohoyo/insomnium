@@ -1,8 +1,8 @@
 import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 
 import { t } from '../../../common/i18n';
-import * as models from '../../../models/index';
 import type { RequestGroup } from '../../../models/request-group';
+import { readFolder, saveFolderInfo } from '../../hooks/use-environment-info';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalBody } from '../base/modal-body';
 import { ModalFooter } from '../base/modal-footer';
@@ -31,7 +31,9 @@ export const EnvironmentEditModal = forwardRef<EnvironmentEditModalHandle, Modal
     hide: () => {
       modalRef.current?.hide();
     },
-    show: ({ requestGroup }) => {
+    show: async ({ requestGroup: shown }) => {
+      // as it's stored: the one shown can be from before the last save
+      const requestGroup = await readFolder(shown._id) || shown;
       setState(state => ({ ...state, requestGroup }));
       modalRef.current?.show();
     },
@@ -44,13 +46,8 @@ export const EnvironmentEditModal = forwardRef<EnvironmentEditModalHandle, Modal
   };
   const save = async () => {
     const data = requestGroup && environmentEditorRef.current?.takeEdit();
-    // the folder as it's stored now: the rest of it may have changed since
-    const current = data && await models.requestGroup.getById(requestGroup._id);
-    if (current) {
-      await models.requestGroup.update(current, {
-        environment: data.object,
-        environmentPropertyOrder: data.propertyOrder,
-      });
+    if (data) {
+      await saveFolderInfo(requestGroup, data);
     }
   };
   return (
