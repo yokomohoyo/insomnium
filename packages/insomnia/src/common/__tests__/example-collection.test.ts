@@ -12,6 +12,7 @@ import { globalBeforeEach } from '../../__jest__/before-each';
 import type { CurlRequestOptions, CurlRequestOutput } from '../../main/network/libcurl-promise';
 import { type MockServer, startMockServer } from '../../mock/mock-server';
 import * as models from '../../models';
+import type { ResponseExample } from '../../models/response-example';
 import { listRunnableRequests, runRequests } from '../../network/runner';
 import { database } from '../database';
 import { EXAMPLE_ID, lacksMock, openExample, startExampleMock } from '../example-collection';
@@ -26,7 +27,9 @@ jest.mock('../../main/network/libcurl-promise', () => ({
     const response = await fetch(finalUrl, { method: req.method, headers, body: req.body.text });
     const body = await response.text();
     const responseBodyPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'insomnium-example-')), 'body');
-    fs.writeFileSync(responseBodyPath, body);
+    // the saved example it is, to the letter
+    const examples = await database.find<ResponseExample>(models.responseExample.type, {});
+    fs.writeFileSync(responseBodyPath, examples.find(example => example.body === body)!.body);
     const responseHeaders = [...response.headers].map(([name, value]) => ({ name, value }));
     return {
       patch: { elapsedTime: 1, statusCode: response.status, statusMessage: response.statusText, headers: responseHeaders, url: finalUrl, bytesRead: body.length, bytesContent: body.length },
