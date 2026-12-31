@@ -1,10 +1,9 @@
 import type { BaseModel } from '../models/index';
 import { DEFAULT_PROJECT_ID } from '../models/project';
 import { isWorkspace, type Workspace } from '../models/workspace';
-import { guard } from '../utils/guard';
 import { database as db } from './database';
 import { importGlobalEnvironments } from './global-environments';
-import { ResourceCache, withOwnIds } from './import';
+import { withOwnIds } from './import';
 import { importResourcesToNewWorkspace, newIds } from './importResourcesToNewWorkspace';
 
 // Each workspace with what's in it. What says no workspace of its own goes with
@@ -25,23 +24,20 @@ const resourcesByWorkspace = (resources: BaseModel[]) => {
   return groups;
 };
 
-export async function importResourcesToProject({ projectId = DEFAULT_PROJECT_ID, _resources }: { projectId?: string; _resources?: BaseModel[] }) {
-
-  const found = _resources || ResourceCache!.resources;
-  guard(found, 'No resources to import');
-  const scanned = withOwnIds(found);
+export async function importResourcesToProject({ projectId = DEFAULT_PROJECT_ID, _resources }: { projectId?: string; _resources: BaseModel[] }) {
+  const scanned = withOwnIds(_resources);
 
   const bufferId = await db.bufferChanges();
   // globals (Postman's) go to the project, not a new collection
   const resources = await importGlobalEnvironments(projectId, scanned);
   if (!resources.length) {
     await db.flushChanges(bufferId);
-    return { resources: scanned };
+    return { resources: scanned, workspaces: [] };
   }
   if (!resources.find(isWorkspace)) {
-    await importResourcesToNewWorkspace(projectId, resources);
+    const { workspace } = await importResourcesToNewWorkspace(projectId, resources);
     await db.flushChanges(bufferId);
-    return { resources };
+    return { resources, workspaces: [workspace] };
   }
   const byWorkspace = resourcesByWorkspace(resources);
   // one set of new ids, so what refers to another collection's request still does
@@ -50,5 +46,5 @@ export async function importResourcesToProject({ projectId = DEFAULT_PROJECT_ID,
     .map(([workspace, own]) => importResourcesToNewWorkspace(projectId, own, workspace, ids)));
 
   await db.flushChanges(bufferId);
-  return { resources: r.flat() };
+  return { resources: r.flat(), workspaces: r.map(({ workspace }) => workspace) };
 }

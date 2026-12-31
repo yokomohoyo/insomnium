@@ -281,6 +281,36 @@
       "settingFollowRedirects": "global",
       "settingSendCookies": true,
       "settingStoreCookies": true
+    },
+    {
+      "parentId": "wrk_5f1b0c0e2a7f4a3e9d1f6e2b3c4d5e6f",
+      "name": "Socket.IO chat",
+      "description": "",
+      "metaSortKey": 0,
+      "isPrivate": false,
+      "_id": "socketio-req_8192a3b4c5d6e7f80910111213141516",
+      "_type": "websocket_request",
+      "url": "https://socket.example.com/live/socket.io/?v=1",
+      "headers": [],
+      "parameters": [],
+      "authentication": [],
+      "settingEncodeUrl": true,
+      "settingSendCookies": true,
+      "settingStoreCookies": false,
+      "socketIo": {
+        "enabled": true,
+        "namespace": "/rooms/lobby",
+        "auth": "{ \"token\": \"{{ _.token }}\" }",
+        "event": "say"
+      }
+    },
+    {
+      "_id": "socket-io-payload_9192a3b4c5d6e7f80910111213141516",
+      "_type": "websocket_payload",
+      "parentId": "socketio-req_8192a3b4c5d6e7f80910111213141516",
+      "name": "New Payload",
+      "value": "[{\"to\": \"{{ _.tenant }}\"}, \"say \\\"hi\\\"\"]",
+      "mode": "application/json"
     }
   ]
 }

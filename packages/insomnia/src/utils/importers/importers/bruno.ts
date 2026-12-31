@@ -1,6 +1,7 @@
 import type { AssertionOperator, RequestAssertion } from '../../../network/assertions';
 import { translateDynamicVariables } from '../../../templating/faker-functions';
 import type { Converter, Header, ImportRequest, Parameter, UNKNOWN, UNKNOWN_OBJ } from '../entities';
+import { KEPT_AS_TEXT, type LeaveOut, noSuchAuth, reporter, TOKEN_IN_HEADER } from '../left-out';
 import { mapStrings, withTagsAsText } from '../utils';
 
 export const id = 'bruno';
@@ -10,7 +11,7 @@ export const description = 'Bruno collection or environment export (JSON)';
 // Bruno's collection export (Share > Bruno Collection): one JSON file whose
 // items nest folders and requests. The collection and each folder keep their
 // auth, headers, variables and scripts in `root.request`. gRPC and WebSocket
-// requests are left out.
+// requests are left out, which the import says.
 
 interface KeyValue {
   name?: string;
@@ -44,10 +45,25 @@ interface Item {
   request?: BrunoRequest;
   root?: { request?: BrunoRequest; docs?: string };
   docs?: string;
+  examples?: unknown[];
   items?: Item[];
 }
 
 const HTTP = ['http', 'http-request', 'graphql', 'graphql-request'];
+
+// what an item that isn't imported is called
+const OTHER_KINDS: Record<string, string> = {
+  grpc: 'gRPC request',
+  'grpc-request': 'gRPC request',
+  ws: 'WebSocket request',
+  'ws-request': 'WebSocket request',
+  js: 'Script file',
+};
+
+const AUTH_MODES = ['basic', 'bearer', 'digest', 'ntlm', 'awsv4', 'apikey', 'oauth1', 'oauth2'];
+const BODY_MODES = ['json', 'text', 'xml', 'sparql', 'formUrlEncoded', 'multipartForm', 'graphql', 'file'];
+
+const TURNED_OFF = 'It was turned off in Bruno';
 
 const isEnabled = (pair: KeyValue) => pair.enabled !== false;
 const text = (value: unknown) => value === undefined || value === null ? '' : String(value);
@@ -271,6 +287,37 @@ const withNotes = (docs: string | undefined, request: BrunoRequest = {}, keptAss
   ...block('assertions', keptAssertions.join('\n'), ''),
 ].filter(Boolean).join('\n\n');
 
+// What a request, a folder or the collection has that doesn't run or isn't sent
+const leaveOutOf = (leaveOut: LeaveOut, name: unknown, request: BrunoRequest = {}, keptAssertions = 0) => {
+  if (text(request.script?.req).trim()) {
+    leaveOut('Pre-request script', name, KEPT_AS_TEXT);
+  }
+  if (text(request.script?.res).trim()) {
+    leaveOut('Post-response script', name, KEPT_AS_TEXT);
+  }
+  if (text(request.tests).trim()) {
+    leaveOut('Test script', name, KEPT_AS_TEXT);
+  }
+  request.vars?.res?.filter(isEnabled).forEach(pair => leaveOut('Post-response variable', pair.name, "Insomnium doesn't set it: it's kept as text in the description"));
+  for (let count = 0; count < keptAssertions; count++) {
+    leaveOut('Assertion', name, "Insomnium has no check like it: it's kept as text in the description");
+  }
+  request.vars?.req?.filter(pair => !isEnabled(pair)).forEach(pair => leaveOut('Variable', pair.name, TURNED_OFF));
+  const { mode } = request.auth || {};
+  if (mode && mode !== 'none' && mode !== 'inherit' && !AUTH_MODES.includes(mode)) {
+    leaveOut('Auth', name, noSuchAuth(mode));
+  }
+  if (mode === 'oauth2') {
+    const { additionalParameters, tokenPlacement } = request.auth?.oauth2 || {};
+    const parameters: KeyValue[] = Object.values(additionalParameters || {}).flat().filter((pair): pair is KeyValue => !!pair && isEnabled(pair) && !!(pair as KeyValue).name);
+    new Set(parameters.map(pair => pair.name)).forEach(parameter =>
+      leaveOut('OAuth 2 parameter', parameter, "Insomnium has no field for it, so it's not sent when it gets a token"));
+    if (tokenPlacement === 'url') {
+      leaveOut('Auth', name, TOKEN_IN_HEADER);
+    }
+  }
+};
+
 // A request's own variables come first in Bruno, before the folder's and the
 // environment's. Insomnium has no request variables, so they're put in place.
 const withRequestVariables = <T>(value: T, values: Record<string, string>): T => !Object.keys(values).length ? value : mapStrings(value, text =>
@@ -314,8 +361,15 @@ const isLoneEnvironment = (environment: UNKNOWN) =>
 
 // Bruno environments become sub environments: each also gets the collection's
 // variables as defaults, which Bruno puts below the environment's
-const importEnvironments = (environments: UNKNOWN[], defaults: Record<string, string>): ImportRequest[] =>
-  environments.map((environment, index) => ({
+const importEnvironments = (environments: UNKNOWN[], defaults: Record<string, string>, leaveOut: LeaveOut): ImportRequest[] => {
+  environments.flatMap(({ variables }) => variables).forEach((variable: KeyValue & { secret?: boolean }) => {
+    if (!isEnabled(variable)) {
+      leaveOut('Variable', variable.name, TURNED_OFF);
+    } else if (variable.secret && !text(variable.value)) {
+      leaveOut('Secret variable', variable.name, "Bruno's export doesn't have its value: fill it in");
+    }
+  });
+  return environments.map((environment, index) => ({
     _id: `__ENV_${index + 1}__`,
     _type: 'environment',
     parentId: '__BASE_ENVIRONMENT_ID__',
@@ -323,12 +377,14 @@ const importEnvironments = (environments: UNKNOWN[], defaults: Record<string, st
     data: { ...defaults, ...variables(environment.variables) },
     ...(typeof environment.color === 'string' ? { color: environment.color } : {}),
   }));
+};
 
 // Bruno takes Postman's dynamic variables too, {{$randomInt}}, and the OS
 // environment
 const translated = (resources: ImportRequest[]) => withEnvTags(translateDynamicVariables(withTagsAsText(resources)));
 
-export const convert: Converter = rawData => {
+export const convert: Converter = (rawData, report) => {
+  const leaveOut = reporter(report);
   let collection: UNKNOWN;
   try {
     collection = JSON.parse(rawData);
@@ -338,11 +394,11 @@ export const convert: Converter = rawData => {
 
   // An environment export: a file of them, a list, or one
   if (collection?.info?.type === 'bruno-environment' && Array.isArray(collection.environments) && collection.environments.every(isEnvironment)) {
-    return translated(importEnvironments(collection.environments, {}));
+    return translated(importEnvironments(collection.environments, {}, leaveOut));
   }
   const list = Array.isArray(collection) ? collection : [collection];
   if (list.length && list.every(isLoneEnvironment)) {
-    return translated(importEnvironments(list, {}));
+    return translated(importEnvironments(list, {}, leaveOut));
   }
 
   if (
@@ -361,7 +417,16 @@ export const convert: Converter = rawData => {
   const environments: UNKNOWN[] = (collection.environments || []).filter(isEnvironment);
   // the collection's variables go in the collection folder when there's no
   // environment to hold them (an import into a workspace keeps its own base)
-  const resources = importEnvironments(environments, collectionVariables);
+  const resources = importEnvironments(environments, collectionVariables, leaveOut);
+  leaveOutOf(leaveOut, collection.name, root);
+  const { proxy, clientCertificates } = collection.brunoConfig || {};
+  // (later versions say it with inherit and disabled)
+  if (proxy?.enabled === true || proxy?.inherit === false && proxy.disabled !== true) {
+    leaveOut('Proxy', collection.name, 'Set it in Preferences');
+  }
+  if (clientCertificates?.enabled !== false && clientCertificates?.certs?.length) {
+    leaveOut('Client certificate', collection.name, "Add it to the collection's certificates");
+  }
 
   const collectionFolderId = `__GRP_${++count}__`;
   resources.push({
@@ -381,6 +446,7 @@ export const convert: Converter = rawData => {
           const folder: BrunoRequest = item.root?.request || {};
           const folderHeaders = (folder.headers || []).filter(isEnabled).map(({ name, value }) => ({ name: text(name), value: text(value) }));
           const _id = `__GRP_${++count}__`;
+          leaveOutOf(leaveOut, item.name, folder);
           resources.push({
             _id,
             _type: 'request_group',
@@ -399,6 +465,8 @@ export const convert: Converter = rawData => {
           return;
         }
         if (!HTTP.includes(item.type || '') || !item.request) {
+          const kind = Object.prototype.hasOwnProperty.call(OTHER_KINDS, item.type || '') ? OTHER_KINDS[item.type || ''] : undefined;
+          leaveOut(kind || 'Item of an unknown kind', item.name);
           return;
         }
 
@@ -427,6 +495,13 @@ export const convert: Converter = rawData => {
         // the export writes none for a request with no auth
         const auth = request.auth?.mode === 'inherit' ? inheritedAuth : request.auth;
         const { converted, kept } = importAssertions(request.assertions);
+        leaveOutOf(leaveOut, item.name, request, kept.filter(assertion => !assertion.endsWith(' (disabled)')).length);
+        if (request.body?.mode && request.body.mode !== 'none' && !BODY_MODES.includes(request.body.mode)) {
+          leaveOut('Request body', item.name, "It's of a kind that isn't imported");
+        }
+        if (Array.isArray(item.examples)) {
+          item.examples.forEach(example => leaveOut('Response example', (example as { name?: unknown } | null)?.name));
+        }
         const settings = item.settings || {};
         const segments = segmentParams(url, params.filter(param => param.type === 'path'));
 

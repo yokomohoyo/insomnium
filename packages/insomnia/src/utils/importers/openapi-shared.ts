@@ -2,6 +2,7 @@
 // schemas, a path's parameters over its operations', and variables in a path.
 
 import { asLiteralField, unmarked } from '../../templating/literal';
+import type { LeaveOut } from './left-out';
 
 type Doc = Record<string, any>;
 
@@ -102,6 +103,8 @@ interface ExampleOptions {
   document?: Doc;
   // leave out what only a response has
   skipReadOnly?: boolean;
+  // called for a $ref to what isn't in the document
+  onMissing?: (ref: unknown) => void;
 }
 
 // The type a schema says or implies; of several (OpenAPI 3.1), the first
@@ -113,12 +116,15 @@ export const typeOf = (schema: Doc): string | undefined => {
 
 // An example of what a schema describes: the example, default or first enum
 // value it gives, or else one made from its type
-export const exampleOfSchema = (root: unknown, { document, skipReadOnly }: ExampleOptions = {}): unknown => {
+export const exampleOfSchema = (root: unknown, { document, skipReadOnly, onMissing }: ExampleOptions = {}): unknown => {
   let values = 0;
   const next = (unresolved: unknown, ancestors: unknown[]): unknown => {
     const schema = resolveRef(unresolved, document);
     if (!isObject(schema)) {
-      // (a circular $ref, or no schema at all)
+      // (a circular $ref, one to another file, or no schema at all)
+      if (isObject(unresolved)) {
+        onMissing?.(unresolved);
+      }
       return isObject(unresolved) ? null : undefined;
     }
     if (skipReadOnly && schema.readOnly) {
@@ -212,3 +218,73 @@ export const pathWithParamsAsVariables = (path = '') =>
 
 // a specification's extension, x-anything, where it lists paths or methods
 export const isSpecExtension = (key: string) => key.startsWith('x-');
+
+// Whether a $ref that means nothing here leads to another file, itself or by way
+// of others, and not to what this one should have
+const isElsewhere = (ref: unknown, document: Doc, seen = new Set<unknown>()): boolean => {
+  if (!isObject(ref) || typeof ref.$ref !== 'string' || seen.has(ref)) {
+    return false;
+  }
+  if (!ref.$ref.startsWith('#')) {
+    return true;
+  }
+  seen.add(ref);
+  let node: any = document;
+  for (const part of ref.$ref.slice(2).split('/')) {
+    const parent = resolveRef(node, document);
+    if (parent === undefined) {
+      break;
+    }
+    const key = decodePointer(part);
+    node = parent && typeof parent === 'object' && Object.prototype.hasOwnProperty.call(parent, key) ? parent[key] : undefined;
+  }
+  return isElsewhere(node, document, seen);
+};
+
+// What a specification's requests come in without: a sign-in the importer has
+// nothing for (said once, by the scheme's name), and what's in another file: a
+// path, a parameter or a body
+export const leaveOutOfSpec = (document: Doc, schemes: Doc, isImported: (scheme: Doc) => boolean, missingInBody: (operation: Doc) => unknown[], leaveOut: LeaveOut) => {
+  const leftOut = new Set<string>();
+  const schemeOf = (name: string) => Object.prototype.hasOwnProperty.call(schemes, name) ? resolveRef(schemes[name], document) : undefined;
+  const isUsable = (name: string) => {
+    const scheme = schemeOf(name);
+    return isObject(scheme) && isImported(scheme);
+  };
+  // (each of the list is another way to sign in: one that's imported will do)
+  const addSecurity = (security: unknown) => {
+    const alternatives = (Array.isArray(security) ? security : []).filter(isObject).map(requirement => Object.keys(requirement));
+    if (!alternatives.some(names => names.every(isUsable))) {
+      alternatives.flat().filter(name => isObject(schemeOf(name)) && !isUsable(name)).forEach(name => leftOut.add(name));
+    }
+  };
+  const isMissing = (value: unknown) => isObject(value) && resolveRef(value, document) === undefined;
+  // (once for each reason)
+  const leaveOutMissing = (what: string, name: unknown, refs: unknown[], elsewhere = "It's in another file") =>
+    new Set(refs.map(ref => isElsewhere(ref, document) ? elsewhere : "The file doesn't have it")).forEach(why => leaveOut(what, name, why));
+  const leaveOutParameters = (parameters: unknown, name: unknown) =>
+    leaveOutMissing('Parameter', name, Array.isArray(parameters) ? parameters.filter(isMissing) : []);
+  for (const [path, pathItem] of Object.entries(isObject(document.paths) ? document.paths : {})) {
+    if (isSpecExtension(path)) {
+      continue;
+    }
+    const resolved = resolveRef(pathItem, document);
+    if (resolved === undefined && isObject(pathItem)) {
+      leaveOutMissing('Path', path, [pathItem], "It's in another file: put it in this one, and import it again");
+      continue;
+    }
+    leaveOutParameters(resolved?.parameters, path);
+    for (const [method, operation] of Object.entries(isObject(resolved) ? resolved : {})) {
+      if (!isObject(operation) || isSpecExtension(method)) {
+        continue;
+      }
+      addSecurity(operation.security ?? document.security);
+      const name = operation.summary || operation.operationId || path;
+      leaveOutParameters(operation.parameters, name);
+      leaveOutMissing('Request body', name, isMissing(operation.requestBody)
+        ? [operation.requestBody]
+        : missingInBody({ ...operation, parameters: parametersOf(resolved, operation, document) }));
+    }
+  }
+  leftOut.forEach(name => leaveOut('Auth', name, 'The requests come in without it: set it on them'));
+};

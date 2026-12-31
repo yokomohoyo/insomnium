@@ -262,8 +262,6 @@ test('design document', async ({ app, page }) => {
   await page.getByText('Clipboard').click();
   await page.getByRole('button', { name: 'Scan' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-  await page.getByLabel('Bookshop API 1.4.2').click();
-  await page.getByRole('link', { name: 'spec', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Generate Request Collection' })).toBeVisible();
   await page.waitForTimeout(3000);
   await shot(page, 'design-document');

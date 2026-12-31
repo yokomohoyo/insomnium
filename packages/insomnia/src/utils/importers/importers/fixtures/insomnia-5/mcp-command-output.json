@@ -1,0 +1,42 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_date": "2025-10-14T00:00:00.000Z",
+  "__export_source": "insomnia.importers:v0.1.0",
+  "resources": [
+    {
+      "_id": "wrk_0d459dfea8494d02b93b16df8ed958de",
+      "_type": "workspace",
+      "parentId": null,
+      "name": "Files",
+      "description": "",
+      "scope": "collection"
+    },
+    {
+      "parentId": "wrk_0d459dfea8494d02b93b16df8ed958de",
+      "name": "Base Environment",
+      "data": {
+        "root": "/srv"
+      },
+      "_id": "env_a613d1b98cffbf911687e7ceac2131a9e5ffeed8",
+      "_type": "environment",
+      "dataPropertyOrder": null,
+      "color": null,
+      "isPrivate": false,
+      "metaSortKey": 0
+    },
+    {
+      "_id": "mcp-req_0c5cb3a7acdf4074b436e329adf5a7ca",
+      "_type": "mcp_request",
+      "parentId": "wrk_0d459dfea8494d02b93b16df8ed958de",
+      "name": "Files",
+      "description": "",
+      "metaSortKey": 0,
+      "transport": "stdio",
+      "url": "",
+      "headers": [],
+      "command": "npx",
+      "args": "-y\n@example/files server\n--root\n{{ _.root }}"
+    }
+  ]
+}

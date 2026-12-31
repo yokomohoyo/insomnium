@@ -32,7 +32,7 @@ paths:
           description: A pet
 `;
 
-test('generating a collection again updates it instead of adding copies @ci', async ({ app, page }) => {
+test('generating a collection from an imported spec updates its requests instead of adding copies @ci', async ({ app, page }) => {
   await app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), spec);
   // from the collection the app opens in, to the project
   await page.getByTestId('project').click();
@@ -41,12 +41,12 @@ test('generating a collection again updates it instead of adding copies @ci', as
   await page.getByText('Clipboard').click();
   await page.getByRole('button', { name: 'Scan' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-  await page.getByLabel('Pet Sync 1.0.0').click();
+  await expect(page.getByTestId('workspace-dropdown')).toContainText('Pet Sync 1.0.0');
 
   const specTab = page.getByRole('link', { name: 'spec', exact: true });
   const generate = page.getByRole('button', { name: 'Generate Request Collection' });
-  await specTab.click();
-  await generate.click();
+  // the import made the requests too
+  await page.getByRole('link', { name: 'requests', exact: true }).click();
   const collection = page.getByLabel('Request Collection');
   await expect(collection.getByRole('row', { name: 'List pets' })).toHaveCount(1);
   await expect(collection.getByRole('row', { name: 'Get a pet' })).toHaveCount(1);

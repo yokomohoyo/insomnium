@@ -130,6 +130,31 @@ describe('app.import.*', () => {
   });
 });
 
+describe('app.import.raw()', () => {
+  it("says so when it can't read the text, and imports nothing", async () => {
+    await globalBeforeEach();
+    const project = await models.project.create();
+    const { data } = init.init(project._id);
+    await data.import.raw('curl https://example.com/one');
+    await expect(data.import.raw('not a collection')).rejects.toThrow();
+    expect(await db.count(models.request.type)).toBe(1);
+  });
+});
+
+describe('app.import.raw() of what the app has nothing for', () => {
+  const exported = (...resources: object[]) => JSON.stringify({ _type: 'export', __export_format: 4, resources });
+  const mock = { _type: 'mock_server', _id: 'mock_1', name: 'Mock' };
+
+  it('says so when nothing was imported, and only then', async () => {
+    await globalBeforeEach();
+    const project = await models.project.create();
+    const { data } = init.init(project._id);
+    await expect(data.import.raw(exported(mock))).rejects.toThrow('Nothing was imported: the app can\'t import what it has (Mock server)');
+    await data.import.raw(exported(mock, { _type: 'request', _id: 'req_1', name: 'Kept' }));
+    expect((await models.request.all()).map(({ name }) => name)).toEqual(['Kept']);
+  });
+});
+
 describe('app.export.*', () => {
   let project: Project;
   beforeEach(async () => {

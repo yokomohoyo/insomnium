@@ -32,6 +32,8 @@ docker run -p 8080:8080 \
 
 The container runs as the `node` user (uid 1000), so the collection file has to be readable by it.
 
+The file can be in any format the app imports. An OpenAPI or Swagger file has a request for each operation. What a file has that isn't imported, such as a mock server or a script that won't run, is listed on stderr as the server starts: `[import] <file>: not imported: …`.
+
 Then point an MCP client at `http://<host>:8080/mcp` with the header `Authorization: Bearer $TOKEN`. For Claude Code:
 
 ```sh
@@ -69,7 +71,7 @@ The repository's `.insomnium` folder (or `.insomnia`, from Insomnia) is read the
 | `--host`, `--port` | Where to listen (`INSOMNIUM_HOST`, `INSOMNIUM_PORT`; the image uses `0.0.0.0:8080`). |
 | `INSOMNIUM_MCP_TOKEN` | **Required**, 32+ characters. Clients send it as a bearer token. |
 | `INSOMNIUM_ALLOWED_HOSTS` | **Required**. Comma-separated hosts requests may go to: `api.example.com`, `*.example.com` (subdomains), `10.0.0.5`, or `*` for any. |
-| `INSOMNIUM_VAR_<name>` | Sets `<name>` in the chosen environment (or the base one), so secrets come from the deployment rather than the collection file. |
+| `INSOMNIUM_VAR_<name>` | Sets `<name>` in the chosen environment, or without one in the base and active environments, so secrets come from the deployment rather than the collection file. |
 | `INSOMNIUM_VALIDATE_SSL` | `false` to skip certificate validation. |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | The proxy to send through, read as curl reads them. gRPC can only use an `http://` proxy. |
 | `INSOMNIUM_ALLOWED_ENV` | Comma-separated environment variables that collections may read with `{% env 'NAME' %}`: names, or prefixes ending in `*`. None by default, so a collection can't read the container's environment unless you allow it. |

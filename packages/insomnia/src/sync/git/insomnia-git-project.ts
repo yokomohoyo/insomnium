@@ -60,20 +60,19 @@ export async function findInsomniaProjectFiles(
   return found;
 }
 
-// Imports each file into the project, one at a time (an import scans into a
-// shared cache). Returns the new collections and documents, and the files that
-// didn't import, with why.
+// Imports each file into the project, one at a time. Returns the new
+// collections and documents, and the files that didn't import, with why.
 export async function importInsomniaProjectFiles(files: ProjectFile[], projectId: string) {
   const before = new Set((await models.workspace.findByParentId(projectId)).map(({ _id }) => _id));
   const failed: { path: string; error: string }[] = [];
   for (const file of files) {
     const scanned = await scanResources({ content: file.content });
-    if (scanned.errors?.length || scanned.type?.id !== 'insomnia-5') {
+    if (scanned.errors?.length || !scanned.resources || scanned.type?.id !== 'insomnia-5') {
       failed.push({ path: file.path, error: scanned.errors?.join('; ') || 'not an Insomnia v5 file' });
       continue;
     }
     try {
-      await importResourcesToProject({ projectId });
+      await importResourcesToProject({ projectId, _resources: scanned.resources });
     } catch (err) {
       failed.push({ path: file.path, error: err instanceof Error ? err.message : String(err) });
     }

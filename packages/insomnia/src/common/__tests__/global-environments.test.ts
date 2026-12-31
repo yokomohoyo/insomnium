@@ -6,7 +6,7 @@ import { runAfterResponseScript, runPreRequestScript } from '../../scripting/req
 import { GLOBAL_ENVIRONMENT_IMPORT_ID } from '../../utils/importers/entities';
 import { convert as convertPostmanEnvironment } from '../../utils/importers/importers/postman-env';
 import { getGlobalEnvironments, importGlobalEnvironments } from '../global-environments';
-import { importToWorkspace } from '../import';
+import { importResourcesToWorkspace } from '../import';
 import { getRenderedRequestAndContext } from '../render';
 
 describe('global environments', () => {
@@ -89,7 +89,7 @@ describe('global environments', () => {
     const scanned = resources.map(({ _type, ...resource }) => ({ ...resource, type: models.environment.type })) as any[];
 
     expect(await importGlobalEnvironments(projectId, scanned)).toEqual([]);
-    await importToWorkspace({ workspaceId, resources: scanned });
+    await importResourcesToWorkspace({ workspaceId, resources: scanned });
     expect((await models.environment.getById(globalBaseId))?.data).toEqual({ team: 'everyone', token: 'base-token', region: 'us', requestId: "{% faker 'guid' %}" });
     expect(await models.environment.findByParentId((await models.environment.getOrCreateForParentId(workspaceId))._id)).toEqual([]);
   });

@@ -5,7 +5,7 @@ import { exportWorkspacesData } from '../../../common/export-data';
 import { docsFromExport } from '../../../common/export-docs';
 import { toOpenApiYaml } from '../../../common/export-openapi';
 import { toPostmanCollection } from '../../../common/export-postman';
-import { importResourcesToWorkspace, scanResources } from '../../../common/import';
+import { importResourcesToWorkspace, leftOutOfWorkspace, scanResources } from '../../../common/import';
 import { withoutFiles } from '../../../common/request-files';
 import { phaseDurations } from '../../../common/timings';
 import * as models from '../../../models';
@@ -71,7 +71,7 @@ export function registerCollectionTools(server: McpServer) {
 
   server.tool(
     'import_collection',
-    'Import requests into a workspace from text in any format the app imports: an Insomnium or Insomnia export, a Postman collection or environment, Bruno, OpenAPI or Swagger, HAR, a curl command, WSDL.',
+    "Import requests into a workspace from text in any format the app imports: an Insomnium or Insomnia export, a Postman collection or environment, Bruno, OpenAPI or Swagger, HAR, a curl command, WSDL. Its cookies are added to the workspace's own, and its API spec to a design document that has none. notImported lists what the text has that was left out, and why.",
     { workspaceId: z.string(), content: z.string() },
     async ({ workspaceId, content }) => {
       if (!await models.workspace.getById(workspaceId)) {
@@ -84,11 +84,14 @@ export function registerCollectionTools(server: McpServer) {
       // which files of this computer a request sends is the user's to choose
       const stripped = (scanned.resources || []).map(resource => withoutFiles(resource));
       const files = [...new Set(stripped.flatMap(({ files }) => files))];
+      // (before the import, which can fill the spec that decides it)
+      const notImported = [...(scanned.notImported || []), ...await leftOutOfWorkspace(scanned, workspaceId)];
       await importResourcesToWorkspace({ workspaceId, resources: stripped.map(({ doc }) => doc) });
       return text({
         ok: true,
         format: scanned.type?.name,
         imported: { requests: scanned.requests?.length || 0, environments: scanned.environments?.length || 0 },
+        notImported,
         ...(files.length ? { filesLeftOut: files, note: 'choose the files these requests send in the app' } : {}),
       });
     },

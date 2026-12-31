@@ -1,7 +1,9 @@
 import { type ControlOperator, type GlobPattern, parse, type ParseEntry } from 'shell-quote';
 import { URL } from 'url';
+import { v4 as uuidv4 } from 'uuid';
 
 import type { Authentication, Converter, ImportRequest, Parameter, PostData } from '../entities';
+import { type LeaveOut, reporter } from '../left-out';
 import { withTagsAsText } from '../utils';
 
 export const id = 'curl';
@@ -54,15 +56,62 @@ interface Options {
 const noOptions = (): Options => ({ pairsByName: {}, urls: [], dataArguments: [], formArguments: [], authFlags: [] });
 
 // An option is kept by its long name, for those that are read by it
-const LONG_NAMES: Record<string, string> = { A: 'user-agent', e: 'referer', F: 'form', G: 'get', I: 'head', T: 'upload-file', u: 'user', X: 'request' };
+const LONG_NAMES: Record<string, string> = { A: 'user-agent', e: 'referer', F: 'form', G: 'get', I: 'head', T: 'upload-file', u: 'user', x: 'proxy', X: 'request' };
 
 const AUTH_FLAGS = ['basic', 'digest', 'ntlm', 'ntlm-wb', 'negotiate', 'anyauth', 'aws-sigv4', 'oauth2-bearer'];
+
+// Options a request may not work without, which the import leaves out, and what
+// to do instead. Those that only change what curl prints or how it waits aren't.
+const LEFT_OUT_OPTIONS: Record<string, string> = {
+  insecure: 'Turn off certificate checks on the request, or in Preferences',
+  cert: "Add it to the collection's certificates",
+  key: "Add it to the collection's certificates",
+  cacert: "Add it to the collection's certificates",
+  capath: "Add it to the collection's certificates",
+  proxy: 'Set it in Preferences',
+  'proxy-user': 'Set it in Preferences',
+  socks4: 'Set it in Preferences',
+  socks4a: 'Set it in Preferences',
+  socks5: 'Set it in Preferences',
+  'socks5-hostname': 'Set it in Preferences',
+  netrc: 'Choose Netrc as the request\'s auth',
+  'netrc-file': 'Choose Netrc as the request\'s auth',
+  config: 'The options in the file are left out',
+  range: 'Add it as a Range header',
+  resolve: 'Put the address in the URL, and the name in a Host header',
+  'connect-to': 'Put the address in the URL, and the name in a Host header',
+  'unix-socket': "Insomnium doesn't connect to one",
+  'abstract-unix-socket': "Insomnium doesn't connect to one",
+};
+const LEFT_OUT_SHORT: Record<string, string> = { k: 'insecure', E: 'cert', U: 'proxy-user', n: 'netrc', K: 'config', r: 'range' };
+
+const leaveOutOf = ({ pairsByName, authFlags }: Options, leaveOut: LeaveOut) => {
+  const given = Object.keys(pairsByName).map(name => Object.prototype.hasOwnProperty.call(LEFT_OUT_SHORT, name) ? LEFT_OUT_SHORT[name] : name);
+  for (const name of new Set(given)) {
+    // (an empty one is no proxy, whatever the environment says)
+    if (name === 'proxy' && pairsByName.proxy[pairsByName.proxy.length - 1] === '') {
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(LEFT_OUT_OPTIONS, name) && !given.includes(`no-${name}`)) {
+      leaveOut('cURL option', `--${name}`, LEFT_OUT_OPTIONS[name]);
+    }
+  }
+  const flag = authFlags[authFlags.length - 1];
+  const hasUser = /^[^:]/.test(String(getPairValue(pairsByName, '', 'user')));
+  // (--negotiate has a user of its own, with -u :)
+  if (flag === 'negotiate' || flag === 'ntlm-wb' || flag === 'anyauth' && hasUser) {
+    leaveOut('Auth', `--${flag}`, hasUser ? 'Insomnium has no such auth: the user name and password come in as Basic, turned off' : "Insomnium has no such auth, so it's sent without it");
+  }
+  if ([...stringsOf(pairsByName.cookie), ...stringsOf(pairsByName.b)].some(value => value && !value.includes('='))) {
+    leaveOut('Cookie file', undefined, "Insomnium doesn't read it: add its cookies to the collection's");
+  }
+};
 
 // What a second URL looks like, and not a stray word (Windows' ^ at the end of
 // a line, the rest of a value without its quotes)
 const SECOND_URL = /^([a-z][a-z0-9+.-]*:\/\/|{{|(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?([/?#]|$))/i;
 
-const importCommand = (parseEntries: ParseEntry[]): ImportRequest[] => {
+const importCommand = (parseEntries: ParseEntry[], leaveOut: LeaveOut): ImportRequest[] => {
   // ~~~~~~~~~~~~~~~~~~~~~ //
   // Collect all the flags //
   // ~~~~~~~~~~~~~~~~~~~~~ //
@@ -132,7 +181,10 @@ const importCommand = (parseEntries: ParseEntry[]): ImportRequest[] => {
 
   return all
     .filter(({ urls }, index) => index === 0 || urls.length)
-    .flatMap(options => (options.urls.length ? options.urls : ['']).map((url, index) => importRequest(options, url, index)));
+    .flatMap(options => {
+      leaveOutOf(options, leaveOut);
+      return (options.urls.length ? options.urls : ['']).map((url, index) => importRequest(options, url, index));
+    });
 };
 
 const importRequest = ({ pairsByName, dataArguments, formArguments, authFlags }: Options, urlValue: string, index: number): ImportRequest => {
@@ -153,9 +205,11 @@ const importRequest = ({ pairsByName, dataArguments, formArguments, authFlags }:
     // (one in the host makes it no URL)
     new URL(withScheme);
     // one after it is kept as it is too, where the URL would encode its braces
+    // (by a name that the command can't have, in letters that a URL keeps)
     const tags: string[] = [];
-    const masked = withScheme.replace(/{{[\s\S]*?}}|{%[\s\S]*?%}/g, tag => `insomniumtag${tags.push(tag) - 1}x`);
-    const unmasked = (text: string) => text.replace(/insomniumtag(\d+)x/g, (match, index) => tags[index] ?? match);
+    const mark = `tag${uuidv4().replace(/-/g, '').slice(0, 12)}n`;
+    const masked = withScheme.replace(/{{[\s\S]*?}}|{%[\s\S]*?%}/g, tag => `${mark}${tags.push(tag) - 1}x`);
+    const unmasked = (text: string) => text.replace(new RegExp(`${mark}(\\d+)x`, 'g'), (_match, index) => tags[index]);
     const { searchParams, href, search, pathname } = new URL(masked);
     parameters = Array.from(searchParams.entries()).map(([name, value]) => ({
       name: unmasked(name),
@@ -538,8 +592,14 @@ const forShellQuote = (rawData: string): string => {
     // a whole quoted string, or an escaped character, as it is
     const kept = rest(/'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\(?:\r\n|[\s\S])/y);
     if (kept) {
-      out += kept[0];
+      out += kept[0].startsWith('"') ? kept[0].replace(/\\[\s\S]|\$\{(?![^{}"\\]+\})/g, part => part === '${' ? '\\${' : part) : kept[0];
       i += kept[0].length;
+      continue;
+    }
+    // one that names no variable is text, which shell-quote takes for a mistake
+    if (rest(/\$\{(?![^\s{}'"\\$|&;()<>]+\})/y)) {
+      out += '\\${';
+      i += 2;
       continue;
     }
     // (all the blank lines at once, whatever follows them)
@@ -564,15 +624,26 @@ const forShellQuote = (rawData: string): string => {
 // between one command and the next
 const SEPARATORS = new Set([';', '&&', '||', '|', '|&']);
 
-export const convert: Converter = rawData => {
+export const convert: Converter = (rawData, report) => {
   requestCount = 1;
+  const leaveOut = reporter(report);
 
   if (!rawData.match(/^\s*curl /)) {
     return null;
   }
 
   // Parse the whole thing into one big tokenized list
-  const parseEntries = parse(forShellQuote(rawData));
+  const shellVariables = new Set<string>();
+  const parseEntries = parse(forShellQuote(rawData), name => {
+    if (name) {
+      // (its name alone: ${NAME:-value} has a value too)
+      shellVariables.add(/^\w+/.exec(name)?.[0] ?? name[0]);
+      return '';
+    }
+    // (a $ on its own)
+    return undefined;
+  });
+  shellVariables.forEach(name => leaveOut('Shell variable', name, "The command doesn't say its value, so it's left empty: fill it in"));
 
   // ~~~~~~~~~~~~~~~~~~~~~~ //
   // Aggregate the commands //
@@ -612,7 +683,7 @@ export const convert: Converter = rawData => {
 
   const requests: ImportRequest[] = commands
     .filter(command => command[0] === 'curl')
-    .flatMap(importCommand);
+    .flatMap(command => importCommand(command, leaveOut));
 
   return withTagsAsText(requests);
 };

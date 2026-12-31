@@ -39,6 +39,9 @@ let nunjucksVariablesOnly: NunjucksEnvironment | null = null;
 let nunjucksTagsOnly: NunjucksEnvironment | null = null;
 let nunjucksAll: NunjucksEnvironment | null = null;
 
+// one with no whole template in it is as it is
+const isRendered = (text: string) => [['{{', '}}'], ['{%', '%}'], ['{#', '#}']].some(([start, end]) => text.includes(start) && text.includes(end));
+
 /**
  * Render text based on stuff
  * @param {String} text - Nunjucks template in text form
@@ -57,10 +60,7 @@ export function render(
     keepMarks?: boolean;
   } = {},
 ) {
-  const hasNunjucksInterpolationSymbols = text.includes('{{') && text.includes('}}');
-  const hasNunjucksCustomTagSymbols = text.includes('{%') && text.includes('%}');
-  const hasNunjucksCommentSymbols = text.includes('{#') && text.includes('#}');
-  if (!hasNunjucksInterpolationSymbols && !hasNunjucksCustomTagSymbols && !hasNunjucksCommentSymbols) {
+  if (!isRendered(text)) {
     return config.keepMarks ? text : unmarked(text);
   }
   const context = config.context || {};
@@ -103,6 +103,21 @@ export function render(
       }
     });
   }));
+}
+
+/** Whether a text's templates can be read, without rendering them: their variables can still be missing */
+export async function canReadTemplate(text: string) {
+  if (!isRendered(text)) {
+    return true;
+  }
+  const env = await getNunjucks(RENDER_ALL);
+  try {
+    // (compiled at once, which reads it; the browser build's types don't have it)
+    const { Template } = nunjucks as unknown as { Template: new (text: string, env: Environment, path: undefined, eagerCompile: boolean) => unknown };
+    return !!new Template(text, env, undefined, true);
+  } catch {
+    return false;
+  }
 }
 
 /**

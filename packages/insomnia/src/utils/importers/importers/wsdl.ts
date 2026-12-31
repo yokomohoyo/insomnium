@@ -98,7 +98,7 @@ const convertWsdlToPostman = async (input: string) => {
 const isWsdl = (text: string) => /<(?:[\w-]+:)?definitions\s/.test(text)
   && [...text.matchAll(/\sxmlns(?::[\w-]+)?\s*=\s*["']([^"']*)["']/g)].some(([, namespace]) => namespace === 'http://schemas.xmlsoap.org/wsdl/');
 
-export const convert: Converter = async rawData => {
+export const convert: Converter = async (rawData, report) => {
   try {
     if (isWsdl(rawData)) {
       const postmanData = await convertWsdlToPostman(
@@ -107,7 +107,7 @@ export const convert: Converter = async rawData => {
       postmanData.info.schema += 'collection.json';
       // (WSDL has no variables, so what looks like one is text)
       const postmanJson = JSON.stringify(asLiteralField(postmanData));
-      return postman.convert(postmanJson);
+      return postman.convert(postmanJson, report);
     }
   } catch (error) {
     console.error(error);

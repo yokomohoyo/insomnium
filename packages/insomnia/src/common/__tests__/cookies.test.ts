@@ -81,3 +81,14 @@ it('sends a cookie whose expiry was stored as null', () => {
   const jar = jarFromCookies([{ key: 'sid', value: 'v', domain: 'a.test', path: '/', expires: null } as unknown as Cookie]);
   expect(jar.getCookieStringSync('http://a.test/')).toBe('sid=v');
 });
+
+it('skips a cookie it cannot read, and keeps the others', async () => {
+  const good = { key: 'a', value: 'b', domain: 'a.test', path: '/' };
+  const odd = { toString: null };
+  const jar = jarFromCookies([
+    null, 3, 'x', {}, { ...good, key: odd }, { ...good, key: 'c', domain: odd }, { ...good, key: 'd', value: odd },
+    { ...good, key: 'e', expires: odd, creation: 'never', lastAccessed: odd, extensions: odd }, good,
+  ] as unknown as Cookie[]);
+  expect(jar.getCookieStringSync('http://a.test/').split('; ').sort()).toEqual(['a=b', 'e=b']);
+  expect(await cookiesFromJar(jar)).toHaveLength(2);
+});

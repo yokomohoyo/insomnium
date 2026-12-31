@@ -24,8 +24,8 @@ describe('response examples', () => {
     expect(exported.resources.filter(({ _type }: { _type: string }) => _type === 'response_example').map(({ name }: { name: string }) => name)).toEqual(['Found']);
 
     const project = await models.project.create({ name: 'Elsewhere' });
-    await scanResources({ content: JSON.stringify(exported) });
-    await importResourcesToProject({ projectId: project._id });
+    const { resources = [] } = await scanResources({ content: JSON.stringify(exported) });
+    await importResourcesToProject({ projectId: project._id, _resources: resources });
     const imported = (await models.request.all()).find(request => request.name === 'Get pet' && request._id !== getPet._id);
     expect(await models.responseExample.findByParentId(imported!._id)).toEqual([
       expect.objectContaining({ name: 'Found', statusCode: 200, body: '{"id": 1}', headers: [{ name: 'Content-Type', value: 'application/json' }] }),

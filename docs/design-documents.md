@@ -1,6 +1,6 @@
 # Design documents
 
-A design document is a collection with an API spec at its heart: OpenAPI 3, Swagger 2.0, or AsyncAPI 2 or 3. Create one from the dashboard, import a spec file into one, or turn a collection into one with **Convert to Design Document** in its menu. **Convert to Collection** turns it back: the requests and tests stay, and the spec is put aside until it's a design document again.
+A design document is a collection with an API spec at its heart: OpenAPI 3, Swagger 2.0, or AsyncAPI 2 or 3. Create one from the dashboard, [import](import-export.md) a spec file, which makes one with a request for each operation, or turn a collection into one with **Convert to Design Document** in its menu. **Convert to Collection** turns it back: the requests and tests stay, and the spec is put aside until it's a design document again.
 
 It has three tabs, at the top:
 
@@ -18,7 +18,7 @@ An AsyncAPI document (one that starts with `asyncapi: 3.0.0` or `asyncapi: 2.6.0
 
 ### Not yet
 
-- `$ref`s to other files or URLs. They're left as they are; refs within the document work.
+- `$ref`s to other files or URLs. They aren't fetched when the spec is checked; refs within the document work.
 - A visual editor, and specs in other formats (protobuf, GraphQL SDL).
 
 ### Your own lint rules

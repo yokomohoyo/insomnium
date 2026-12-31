@@ -5,7 +5,7 @@ import * as models from '../../models';
 import { isRequest, type Request } from '../../models/request';
 import { isRequestGroup } from '../../models/request-group';
 import { database as db } from '../database';
-import { importToWorkspace, ResourceCache, scanResources } from '../import';
+import { importResourcesToWorkspace, scanResources } from '../import';
 import { specSyncSummary, syncSpecToWorkspace } from '../spec-sync';
 
 const spec = (paths: string) => `openapi: 3.0.0
@@ -61,10 +61,7 @@ describe('syncSpecToWorkspace()', () => {
     workspaceId = (await models.workspace.create({ name: 'Pets', parentId: projectId, scope: 'design' }))._id;
   });
 
-  const resourcesOf = async (content: string) => {
-    await scanResources({ content });
-    return ResourceCache?.resources || [];
-  };
+  const resourcesOf = async (content: string) => (await scanResources({ content })).resources || [];
   const generate = async (content: string) => syncSpecToWorkspace({ workspaceId, resources: await resourcesOf(content) });
   const requests = async () => {
     const workspace = await models.workspace.getById(workspaceId);
@@ -155,7 +152,8 @@ describe('syncSpecToWorkspace()', () => {
 
   it('finds requests generated before they kept their operation', async () => {
     // what Generate Request Collection did before: an import with fresh ids
-    await importToWorkspace({ workspaceId, resources: await resourcesOf(v1) });
+    const withoutOperations = (await resourcesOf(v1)).map(resource => ({ ...resource, specRequestId: undefined }));
+    await importResourcesToWorkspace({ workspaceId, resources: withoutOperations });
     expect((await requests()).every(request => !request.specRequestId)).toBe(true);
 
     const result = await generate(v1);

@@ -21,7 +21,7 @@ export const addSetCookiesToToughCookieJar = async ({ setCookieStrings, currentU
 };
 
 const inTurn = createQueue();
-const hasTemplate = (cookie: Cookie) => [cookie.key, cookie.domain, cookie.path].some(value => /{[{%#]/.test(String(value)));
+export const hasTemplate = (cookie: Cookie) => [cookie.key, cookie.domain, cookie.path].some(value => /{[{%#]/.test(String(value)));
 export const sameCookie = (a: Cookie, b: Cookie) =>
   a.key === b.key && a.path === b.path && canonicalCookieDomain(a.domain || '') === canonicalCookieDomain(b.domain || '');
 

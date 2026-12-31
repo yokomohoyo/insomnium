@@ -2,19 +2,30 @@
 
 ## Import
 
-Import from a collection's menu (the collection's name, top left), or from **Preferences → Data**. Choose a file, a URL or the clipboard, then **Scan**: Insomnium works out the format, and shows what it found before you **Import**.
+Import from a collection's menu (the collection's name, top left), from the project's dashboard, or from **Preferences → Data**. Choose a file, a URL or the clipboard, then **Scan**: Insomnium works out the format, and shows what it found before you **Import**.
 
-Imported into a collection you already have, the requests and folders are added to it, and so are the imported collection's variables (its base environment) that yours doesn't have; a variable you've already set keeps its value.
+**Import into** then chooses where it goes:
+
+- **New Collection** makes a collection of its own in the project (a design document, for an API spec or an exported design document). It's what Preferences and the dashboard do. A file with several collections makes each of them a new one.
+- **Add to** adds it to the collection you opened the menu of:
+  - its requests and folders are added;
+  - so are its variables (its base environment) that yours doesn't have, and a variable you've already set keeps its value;
+  - so are its cookies, except one whose name yours already has a cookie of for that site, and one with a [template](template-tags.md) in it: those are left out, and listed. Your own cookies stay as they are;
+  - its API spec is added only to a design document whose spec is empty. It never replaces a spec.
+
+Afterwards the collection, or the document's spec, opens. Several new ones are on the project's dashboard.
+
+**Not imported**, under what was found, lists what the file has that Insomnium leaves out, such as a mock server, or a script that won't run, with its name and the reason. Everything else in the file is imported.
 
 | Format | Notes |
 |---|---|
 | **Postman** collections, v2.0 and v2.1 | Folders, auth (including auth inherited from a folder or the collection), path variables, bodies and collection variables. Saved responses become [examples](getting-started.md#requests). Scripts become [request scripts](scripts.md): see below. `{{$randomEmail}}`-style dynamic variables become [Faker tags](template-tags.md). |
 | **Postman** environments and globals | An environment's values become a sub environment. Globals are added to the project's [global environment](getting-started.md#global-environments). |
-| **Insomnia v5** (YAML), from Insomnia 11 and later | Folders, requests, gRPC and WebSocket requests, environments, the cookie jar, the API spec, unit tests, and scripts. Socket.IO requests, MCP clients and mock servers have no counterpart in Insomnium, so they're left out. |
+| **Insomnia v5** (YAML), from Insomnia 11 and later | Folders, requests, gRPC, WebSocket and Socket.IO requests, MCP clients, environments, the cookie jar, the API spec, unit tests, saved examples, and scripts. A collection's own auth, headers and scripts are copied to its requests. Mock servers and an MCP client's environment variables aren't imported. |
 | **Insomnium and Insomnia v1 to v4** (JSON or YAML) | Insomnium's own export format, and Insomnia's before v5. |
 | **Bruno** collection and environment exports (JSON) | Folders, requests, auth, headers, variables, environments and assertions, which become [assertions](testing.md#assertions). Bruno's scripts and tests use its own API, so they're kept as text in the request's description. `{{process.env.NAME}}` becomes the [`env` tag](template-tags.md#os-environment-variables-and-dotenv). |
-| **Hoppscotch** v2 collections | |
-| **OpenAPI 3.0** and **Swagger 2.0** | A request for each operation, sent to the operation's own server if it has one. A `{{ }}` or `{% %}` in the spec is text. Import into a [design document](design-documents.md) to keep the spec too. |
+| **Hoppscotch** v2 collections | Folders and requests. Scripts, and files to upload, aren't imported. |
+| **OpenAPI 3.0** and **Swagger 2.0** | A request for each operation, sent to the operation's own server if it has one. A `{{ }}` or `{% %}` in the spec is text. Imported as new, it's a [design document](design-documents.md) with the spec and those requests. Added to a collection, only the requests are, unless it's a design document with no spec yet. |
 | **HAR 1.2** | Requests from a browser's network log, sent as they were recorded: a `{{ }}` or `{% %}` in one is text. |
 | **cURL** | A request for each `curl` command, and for each URL or `--next` in one. `-u` is Basic auth, or what `--digest`, `--ntlm` or `--aws-sigv4` says; with `--negotiate` or `--anyauth`, which have no counterpart, the auth is kept but turned off. Pasting a command into a request's URL bar offers to turn that request into it. |
 | **WSDL** | A request for each SOAP operation. |
