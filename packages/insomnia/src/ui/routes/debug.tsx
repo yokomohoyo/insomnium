@@ -56,6 +56,7 @@ import {
   type WebSocketRequest,
 } from '../../models/websocket-request';
 import { guard } from '../../utils/guard';
+import { useActions } from '../actions';
 import { RequestActionsDropdown } from '../components/dropdowns/request-actions-dropdown';
 import { RequestGroupActionsDropdown } from '../components/dropdowns/request-group-actions-dropdown';
 import { WorkspaceSyncDropdown } from '../components/dropdowns/workspace-sync-dropdown';
@@ -76,7 +77,6 @@ import { HistoryModal } from '../components/modals/history-modal';
 import { PasteCurlModal } from '../components/modals/paste-curl-modal';
 import { PromptModal } from '../components/modals/prompt-modal';
 import { RequestSettingsModal } from '../components/modals/request-settings-modal';
-import { RequestSwitcherModal } from '../components/modals/request-switcher-modal';
 import { WorkspaceEnvironmentsEditModal } from '../components/modals/workspace-environments-edit-modal';
 import { GrpcRequestPane } from '../components/panes/grpc-request-pane';
 import { GrpcResponsePane } from '../components/panes/grpc-response-pane';
@@ -103,7 +103,7 @@ import type {
   RequestLoaderData,
   WebSocketRequestLoaderData,
 } from './request';
-import { QUICK_SWITCH_EVENT, type RootLoaderData } from './root';
+import type { RootLoaderData } from './root';
 import type { Child, WorkspaceLoaderData } from './workspace';
 
 export interface GrpcMessage {
@@ -219,7 +219,6 @@ export const Debug: FC = () => {
     })),
   );
   const [isCookieModalOpen, setIsCookieModalOpen] = useState(false);
-  const [requestSwitcher, setRequestSwitcher] = useState<'all' | 'recent' | null>(null);
   const [isRequestSettingsModalOpen, setIsRequestSettingsModalOpen] =
     useState(false);
   const [isEnvironmentModalOpen, setEnvironmentModalOpen] = useState(false);
@@ -333,6 +332,52 @@ export const Debug: FC = () => {
     [],
   );
 
+  const createHttpRequest = () => {
+    const parentId = activeRequest
+      ? activeRequest.parentId
+      : activeWorkspace._id;
+    requestFetcher.submit(
+      { requestType: 'HTTP', parentId },
+      {
+        action: debugPath({ organizationId, projectId, workspaceId }, 'request/new'),
+        method: 'post',
+        encType: 'application/json',
+      },
+    );
+  };
+  const createFolder = () => {
+    const parentId = activeRequest ? activeRequest.parentId : workspaceId;
+    showPrompt({
+      title: t('New Folder'),
+      defaultValue: t('My Folder'),
+      submitName: t('Create'),
+      label: t('Name'),
+      selectText: true,
+      onComplete: name =>
+        requestFetcher.submit(
+          { parentId, name },
+          {
+            action: debugPath({ organizationId, projectId, workspaceId }, 'request-group/new'),
+            method: 'post',
+          },
+        ),
+    });
+  };
+  const generateCode = () => {
+    if (activeRequest && isRequest(activeRequest)) {
+      showModal(GenerateCodeModal, { request: activeRequest });
+    }
+  };
+  useActions('debug', [
+    { id: 'new-http-request', label: t('New HTTP Request'), icon: 'plus-circle', group: 'page', hotKey: 'request_createHTTP', run: createHttpRequest },
+    { id: 'new-folder', label: t('New Folder'), icon: 'folder', group: 'page', hotKey: 'request_showCreateFolder', run: createFolder },
+    { id: 'environments', label: t('Manage Environments'), icon: 'globe', group: 'page', hotKey: 'environment_showEditor', run: () => setEnvironmentModalOpen(true) },
+    { id: 'cookies', label: t('Cookies'), icon: 'cookie-bite', group: 'page', hotKey: 'showCookiesEditor', run: () => setIsCookieModalOpen(true) },
+    ...(activeRequest && isRequest(activeRequest)
+      ? [{ id: 'generate-code', label: t('Generate Code'), icon: 'code', group: 'page', hotKey: 'request_showGenerateCodeEditor', run: generateCode } as const]
+      : []),
+  ]);
+
   useDocBodyKeyboardShortcuts({
     request_togglePin: async () => {
       if (requestId) {
@@ -387,53 +432,12 @@ export const Debug: FC = () => {
         });
       }
     },
-    request_createHTTP: async () => {
-      const parentId = activeRequest
-        ? activeRequest.parentId
-        : activeWorkspace._id;
-      requestFetcher.submit(
-        { requestType: 'HTTP', parentId },
-        {
-          action: debugPath({ organizationId, projectId, workspaceId }, 'request/new'),
-          method: 'post',
-          encType: 'application/json',
-        },
-      );
-    },
-    request_showCreateFolder: () => {
-      const parentId = activeRequest ? activeRequest.parentId : workspaceId;
-      showPrompt({
-        title: 'New Folder',
-        defaultValue: 'My Folder',
-        submitName: 'Create',
-        label: 'Name',
-        selectText: true,
-        onComplete: name =>
-          requestFetcher.submit(
-            { parentId, name },
-            {
-              action: debugPath({ organizationId, projectId, workspaceId }, 'request-group/new'),
-              method: 'post',
-            },
-          ),
-      });
-    },
-    request_showRecent: () => setRequestSwitcher('recent'),
-    request_showRecentPrevious: () => setRequestSwitcher('recent'),
-    request_quickSwitch: () => setRequestSwitcher('all'),
+    request_createHTTP: createHttpRequest,
+    request_showCreateFolder: createFolder,
     environment_showEditor: () => setEnvironmentModalOpen(true),
     showCookiesEditor: () => setIsCookieModalOpen(true),
-    request_showGenerateCodeEditor: () => {
-      if (activeRequest && isRequest(activeRequest)) {
-        showModal(GenerateCodeModal, { request: activeRequest });
-      }
-    },
+    request_showGenerateCodeEditor: generateCode,
   });
-  useEffect(() => {
-    const openSwitcher = () => setRequestSwitcher('all');
-    window.addEventListener(QUICK_SWITCH_EVENT, openSwitcher);
-    return () => window.removeEventListener(QUICK_SWITCH_EVENT, openSwitcher);
-  }, []);
   // Close this window's connections when the active environment changes, or the page closes
   useEffect(() => {
     return () => {
@@ -1163,9 +1167,6 @@ export const Debug: FC = () => {
             <WorkspaceEnvironmentsEditModal
               onHide={() => setEnvironmentModalOpen(false)}
             />
-          )}
-          {requestSwitcher && (
-            <RequestSwitcherModal mode={requestSwitcher} onHide={() => setRequestSwitcher(null)} />
           )}
           {isCookieModalOpen && (
             <CookiesModal onHide={() => setIsCookieModalOpen(false)} />

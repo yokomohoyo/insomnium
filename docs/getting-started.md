@@ -19,7 +19,7 @@ From the first release after 0.18.0, a collection with nothing to send yet offer
 
 - The rail on the left switches between a collection's **Requests**, **Test** and **Flows** (and **Spec**, for a design document).
 - The top bar shows where you are. The project's name leads back to all its collections, and the collection's name opens its menu, with **Switch to** for another one.
-- Ctrl+P (⌘P) searches the collection's requests, and jumps to other collections too.
+- Ctrl+P (⌘P) searches the collection's requests, and jumps to other collections too. From the first release after 0.18.0 it works on every page of a collection, and finds actions as well, such as **Mock Server**, **Run Collection** or **Security Checks**: type **>** first to see only those.
 - On Windows and Linux the menu bar is hidden in new installs: press **Alt** to show it, or turn off **Hide menu bar** in Preferences to keep it there.
 
 ## Requests

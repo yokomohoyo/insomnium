@@ -16,9 +16,12 @@ import type { WorkspaceAction } from '../../../plugins';
 import { getWorkspaceActions } from '../../../plugins';
 import * as pluginContexts from '../../../plugins/context';
 import { guard } from '../../../utils/guard';
+import { type Action, useActions } from '../../actions';
 import { projectPath, workspaceHomePath, workspacePath } from '../../routes/paths';
 import type { WorkspaceLoaderData } from '../../routes/workspace';
 import { Dropdown, DropdownButton, type DropdownHandle, DropdownItem, DropdownSection, ItemContent } from '../base/dropdown';
+import { inDialog } from '../base/modal';
+import { useDocBodyKeyboardShortcuts } from '../keydown-binder';
 import { showAlert, showError, showModal, showPrompt } from '../modals';
 import { AskModal } from '../modals/ask-modal';
 import { CaptureModal } from '../modals/capture-modal';
@@ -33,6 +36,21 @@ import { WorkspaceDuplicateModal } from '../modals/workspace-duplicate-modal';
 import { WorkspaceSettingsModal } from '../modals/workspace-settings-modal';
 
 console.log('[configGenerators] ', configGenerators);
+
+const problemOf = (err: unknown) => (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+interface MenuEntry {
+  id: string;
+  name: string;
+  // where it isn't the name
+  label?: string;
+  icon: string;
+  iconStyle?: React.CSSProperties;
+  isDisabled?: boolean;
+  onClick: () => void;
+  // the quick switcher has it too, under a label that says what it's of
+  action?: Pick<Action, 'label' | 'words' | 'hotKey'>;
+}
 
 export const WorkspaceDropdown: FC = () => {
   const { organizationId, projectId, workspaceId } = useParams<{ organizationId: string; projectId: string; workspaceId: string }>();
@@ -131,14 +149,31 @@ export const WorkspaceDropdown: FC = () => {
   // the folder this collection is kept in step with, as readable files
   const [folderSync, setFolderSync] = useState<FolderSyncStatus | null>(null);
   const syncFolder = folderSync?.synced ? folderSync.folder : null;
+  const openId = useRef(activeWorkspace._id);
+  openId.current = activeWorkspace._id;
+  // Asked each time it matters: a sync is taken up again a while after the app
+  // opens, and another window can start or stop one
+  const readFolderSync = useCallback(async () => {
+    const status = await window.main.folderSync.status({ workspaceId: activeWorkspace._id });
+    if (openId.current === activeWorkspace._id) {
+      setFolderSync(status);
+    }
+    return status;
+  }, [activeWorkspace._id]);
+  // (for the label: choosing it asks again, and says when that fails)
+  const refreshFolderSync = useCallback(() => readFolderSync().then(() => {}, () => {}), [readFolderSync]);
+  useEffect(() => {
+    setFolderSync(null);
+    refreshFolderSync();
+  }, [refreshFolderSync]);
   // the project's other collections and documents, to switch to
   const [siblings, setSiblings] = useState<Workspace[]>([]);
   const handleDropdownOpen = useCallback(async () => {
     const actionPlugins = await getWorkspaceActions();
     setActionPlugins(actionPlugins);
-    setFolderSync(await window.main.folderSync.status({ workspaceId: activeWorkspace._id }));
+    await refreshFolderSync();
     setSiblings((await models.workspace.findByParentId(activeWorkspace.parentId)).filter(workspace => workspace._id !== activeWorkspace._id).sort(ascendingNameSort));
-  }, [activeWorkspace._id, activeWorkspace.parentId]);
+  }, [activeWorkspace._id, activeWorkspace.parentId, refreshFolderSync]);
   const showSyncProblems = ({ folder, synced, problems }: FolderSyncStatus) => showAlert({
     title: t('Folder Sync Problems'),
     message: (
@@ -183,10 +218,20 @@ export const WorkspaceDropdown: FC = () => {
         showSyncProblems(started);
       }
     } catch (err) {
-      showAlert({ title: t('Sync to a Folder'), message: err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err) });
+      showAlert({ title: t('Sync to a Folder'), message: problemOf(err) });
     }
   };
   const syncToFolder = async () => {
+    try {
+      const status = await readFolderSync();
+      if (status?.synced) {
+        window.shell.showItemInFolder(status.folder);
+        return;
+      }
+    } catch (err) {
+      showAlert({ title: t('Sync to a Folder'), message: problemOf(err) });
+      return;
+    }
     const { canceled, filePath } = await selectFileOrFolder({ itemTypes: ['directory'] });
     if (canceled || !filePath) {
       return;
@@ -197,6 +242,139 @@ export const WorkspaceDropdown: FC = () => {
     await window.main.folderSync.stop({ workspaceId: activeWorkspace._id });
     setFolderSync(null);
   };
+
+  const rename = () => showPrompt({
+    title: isDocument ? t('Rename Document') : t('Rename Collection'),
+    defaultValue: activeWorkspaceName,
+    submitName: t('Rename'),
+    selectText: true,
+    label: t('Name'),
+    onComplete: name =>
+      fetcher.submit(
+        { name, workspaceId: activeWorkspace._id },
+        {
+          action: projectPath({ organizationId, projectId: activeWorkspace.parentId }, 'workspace/update'),
+          method: 'post',
+          encType: 'application/json',
+        }
+      ),
+  });
+
+  const topEntries: MenuEntry[] = [
+    {
+      id: 'collection-duplicate',
+      name: t('Duplicate'),
+      icon: 'copy',
+      onClick: () => setIsDuplicateModalOpen(true),
+      action: { label: isDocument ? t('Duplicate Document') : t('Duplicate Collection') },
+    },
+    {
+      id: 'collection-rename',
+      name: t('Rename'),
+      icon: 'pen-to-square',
+      onClick: rename,
+      action: { label: isDocument ? t('Rename Document') : t('Rename Collection') },
+    },
+  ];
+  const entries: MenuEntry[] = [
+    {
+      id: 'collection-run',
+      name: t('Run Collection'),
+      icon: 'play',
+      onClick: () => setIsRunnerOpen(true),
+      action: { label: t('Run Collection'), words: t('load test') },
+    },
+    {
+      id: 'collection-security-checks',
+      name: t('Security Checks'),
+      icon: 'shield-halved',
+      onClick: () => setIsSecurityRunOpen(true),
+      action: { label: t('Security Checks') },
+    },
+    {
+      id: 'collection-findings',
+      name: t('Security Findings'),
+      icon: 'bookmark',
+      onClick: () => setIsFindingsOpen(true),
+      action: { label: t('Security Findings') },
+    },
+    {
+      id: 'collection-mock-server',
+      name: t('Mock Server'),
+      icon: 'server',
+      onClick: () => setIsMockServerOpen(true),
+      action: { label: t('Mock Server') },
+    },
+    {
+      id: 'collection-capture',
+      name: t('Capture Traffic'),
+      label: t('Capture Traffic…'),
+      icon: 'satellite-dish',
+      onClick: () => setIsCaptureOpen(true),
+      action: { label: t('Capture Traffic'), words: 'proxy' },
+    },
+    {
+      id: 'collection-import',
+      name: t('Import'),
+      icon: 'file-import',
+      onClick: () => setIsImportModalOpen(true),
+      action: { label: t('Import') },
+    },
+    {
+      id: 'collection-export',
+      name: t('Export'),
+      icon: 'file-export',
+      onClick: () => setIsExportModalOpen(true),
+      action: { label: t('Export') },
+    },
+    {
+      id: 'collection-convert',
+      name: isDocument ? t('Convert to Collection') : t('Convert to Design Document'),
+      icon: isDocument ? 'bars' : 'file-code',
+      onClick: convert,
+    },
+    {
+      id: 'collection-sync',
+      name: syncFolder ? t('Show the Synced Folder') : t('Sync to a Folder'),
+      label: syncFolder ? t('Show the Synced Folder') : t('Sync to a Folder…'),
+      icon: 'folder-open',
+      onClick: syncToFolder,
+      action: { label: syncFolder ? t('Show the Synced Folder') : t('Sync to a Folder') },
+    },
+    ...(folderSync?.problems.length ? [{
+      id: 'collection-sync-problems',
+      name: t('Folder Sync Problems'),
+      label: t('Folder Sync Problems…'),
+      icon: 'triangle-exclamation',
+      iconStyle: { color: 'var(--color-warning)' },
+      onClick: () => showSyncProblems(folderSync),
+    }] : []),
+    {
+      id: 'collection-stop-sync',
+      name: t('Stop Syncing to the Folder'),
+      icon: 'link-slash',
+      isDisabled: !folderSync,
+      onClick: stopSyncingToFolder,
+    },
+    {
+      id: 'collection-settings',
+      name: t('Settings'),
+      icon: 'wrench',
+      onClick: () => setIsSettingsModalOpen(true),
+      action: { label: isDocument ? t('Document Settings') : t('Collection Settings'), hotKey: 'workspace_showSettings' },
+    },
+  ];
+  useActions('collection', [...topEntries, ...entries].flatMap(({ id, icon, onClick, action }): Action[] =>
+    action ? [{ id, icon, group: 'collection', run: onClick, ...action }] : []), refreshFolderSync);
+  useDocBodyKeyboardShortcuts({
+    workspace_showSettings: () => !inDialog() && setIsSettingsModalOpen(true),
+  });
+  // (called, not rendered: the menu reads its items' own elements)
+  const menuItem = ({ id, name, label = name, icon, iconStyle, isDisabled, onClick }: MenuEntry) => (
+    <DropdownItem key={id} aria-label={name}>
+      <ItemContent icon={icon} iconStyle={iconStyle} label={label} isDisabled={isDisabled} onClick={onClick} />
+    </DropdownItem>
+  );
 
   return (
     <>
@@ -222,139 +400,10 @@ export const WorkspaceDropdown: FC = () => {
           </DropdownButton>
         }
       >
-        <DropdownItem aria-label={t('Duplicate')}>
-          <ItemContent
-            label={t('Duplicate')}
-            icon="copy"
-            onClick={() => setIsDuplicateModalOpen(true)}
-          />
-        </DropdownItem>
-        <DropdownItem aria-label={t('Rename')}>
-          <ItemContent
-            label={t('Rename')}
-            icon="pen-to-square"
-            onClick={() => {
-              showPrompt({
-                title: isDocument ? t('Rename Document') : t('Rename Collection'),
-                defaultValue: activeWorkspaceName,
-                submitName: t('Rename'),
-                selectText: true,
-                label: t('Name'),
-                onComplete: name =>
-                  fetcher.submit(
-                    { name, workspaceId: activeWorkspace._id },
-                    {
-                      action: projectPath({ organizationId, projectId: activeWorkspace.parentId }, 'workspace/update'),
-                      method: 'post',
-                      encType: 'application/json',
-                    }
-                  ),
-              });
-            }}
-          />
-        </DropdownItem>
+        {/* (the menu takes a list among its items, though its types don't say so) */}
+        {topEntries.map(menuItem) as unknown as JSX.Element}
         <DropdownSection aria-label={t('Meta section')}>
-
-          <DropdownItem aria-label={t('Run Collection')}>
-            <ItemContent
-              icon="play"
-              label={t('Run Collection')}
-              onClick={() => setIsRunnerOpen(true)}
-            />
-          </DropdownItem>
-
-          <DropdownItem aria-label={t('Security Checks')}>
-            <ItemContent
-              icon="shield-halved"
-              label={t('Security Checks')}
-              onClick={() => setIsSecurityRunOpen(true)}
-            />
-          </DropdownItem>
-
-          <DropdownItem aria-label={t('Security Findings')}>
-            <ItemContent
-              icon="bookmark"
-              label={t('Security Findings')}
-              onClick={() => setIsFindingsOpen(true)}
-            />
-          </DropdownItem>
-
-          <DropdownItem aria-label={t('Mock Server')}>
-            <ItemContent
-              icon="server"
-              label={t('Mock Server')}
-              onClick={() => setIsMockServerOpen(true)}
-            />
-          </DropdownItem>
-
-          <DropdownItem aria-label={t('Capture Traffic')}>
-            <ItemContent
-              icon="satellite-dish"
-              label={t('Capture Traffic…')}
-              onClick={() => setIsCaptureOpen(true)}
-            />
-          </DropdownItem>
-
-          <DropdownItem aria-label={t('Import')}>
-            <ItemContent
-              icon="file-import"
-              label={t('Import')}
-              onClick={() => setIsImportModalOpen(true)}
-            />
-          </DropdownItem>
-
-        <DropdownItem aria-label={t('Export')}>
-          <ItemContent
-            icon="file-export"
-            label={t('Export')}
-            onClick={() => setIsExportModalOpen(true)}
-          />
-        </DropdownItem>
-
-          <DropdownItem aria-label={isDocument ? t('Convert to Collection') : t('Convert to Design Document')}>
-            <ItemContent
-              icon={isDocument ? 'bars' : 'file-code'}
-              label={isDocument ? t('Convert to Collection') : t('Convert to Design Document')}
-              onClick={convert}
-            />
-          </DropdownItem>
-
-          <DropdownItem aria-label={syncFolder ? t('Show the Synced Folder') : t('Sync to a Folder')}>
-            <ItemContent
-              icon="folder-open"
-              label={syncFolder ? t('Show the Synced Folder') : t('Sync to a Folder…')}
-              onClick={() => (syncFolder ? window.shell.showItemInFolder(syncFolder) : syncToFolder())}
-            />
-          </DropdownItem>
-
-          {(folderSync?.problems.length ? (
-            <DropdownItem aria-label={t('Folder Sync Problems')}>
-              <ItemContent
-                icon="triangle-exclamation"
-                iconStyle={{ color: 'var(--color-warning)' }}
-                label={t('Folder Sync Problems…')}
-                onClick={() => showSyncProblems(folderSync)}
-              />
-            </DropdownItem>
-          // (the menu leaves out a null, though its types don't say so)
-          ) : null) as JSX.Element}
-
-          <DropdownItem aria-label={t('Stop Syncing to the Folder')}>
-            <ItemContent
-              icon="link-slash"
-              label={t('Stop Syncing to the Folder')}
-              isDisabled={!folderSync}
-              onClick={stopSyncingToFolder}
-            />
-          </DropdownItem>
-
-          <DropdownItem aria-label={t('Settings')}>
-            <ItemContent
-              icon="wrench"
-              label={t('Settings')}
-              onClick={() => setIsSettingsModalOpen(true)}
-            />
-          </DropdownItem>
+          {entries.map(menuItem)}
         </DropdownSection>
         <DropdownSection
           aria-label={t('Switch to')}

@@ -13,7 +13,6 @@ import { useToggle } from 'react-use';
 import styled from 'styled-components';
 
 import { parseApiSpec } from '../../common/api-specs';
-import { debounce } from '../../common/misc';
 import { selectFileOrFolder } from '../../common/select-file-or-folder';
 import { isOwaspCode, type RulesetSource, spectralRulesetFor } from '../../common/spectral-ruleset-path';
 import type { ApiSpec } from '../../models/api-spec';
@@ -37,6 +36,7 @@ import {
   useActiveApiSpecSyncVCSVersion,
   useGitVCSVersion,
 } from '../hooks/use-vcs-version';
+import { debounceEdit } from '../pending-edits';
 import { debugPath, designPath, workspacePath } from './paths';
 const EmptySpaceHelper = styled.div({
   display: 'flex',
@@ -216,21 +216,35 @@ const Design: FC = () => {
     return () => CodeMirror.registerHelper('lint', 'openapi', () => []);
   }, [rulesetPath, owasp]);
 
-  const onCodeEditorChange = useMemo(() => {
-    const handler = async (contents: string) => {
-      updateApiSpecFetcher.submit(
-        {
-          contents: contents,
-        },
+  const { submit } = updateApiSpecFetcher;
+  const specEdit = useMemo(() => {
+    const { call, flush } = debounceEdit((contents: string) => {
+      submit(
+        { contents },
         {
           action: designPath({ organizationId, projectId, workspaceId }, 'update'),
           method: 'post',
         }
       );
+    }, 500);
+    let left = false;
+    return {
+      change: (contents: string) => {
+        call(contents);
+        if (left) {
+          flush();
+        }
+      },
+      leave: () => {
+        left = true;
+        flush();
+      },
     };
-
-    return debounce(handler, 500);
-  }, [organizationId, projectId, updateApiSpecFetcher, workspaceId]);
+  }, [organizationId, projectId, submit, workspaceId]);
+  // Saved at once on leaving, with what the editor hands over as it goes: come
+  // back to before it was saved, the page had the old text, and typing in that
+  // wrote over the edit
+  useEffect(() => specEdit.leave, [specEdit]);
 
   const handleScrollToSelection = useCallback(
     (chStart: number, chEnd: number, lineStart: number, lineEnd: number) => {
@@ -322,7 +336,7 @@ const Design: FC = () => {
                 lintOptions={{ delay: 1000 }}
                 mode="openapi"
                 defaultValue={apiSpec.contents || ''}
-                onChange={onCodeEditorChange}
+                onChange={specEdit.change}
                 uniquenessKey={uniquenessKey}
               />
               {apiSpec.contents ? null : (

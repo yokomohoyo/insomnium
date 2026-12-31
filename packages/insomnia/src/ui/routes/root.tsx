@@ -33,22 +33,27 @@ import { isDesign } from '../../models/workspace';
 import { reloadPlugins } from '../../plugins';
 import { createPlugin } from '../../plugins/create';
 import { type PluginTheme, setTheme, themeFromLinkParam } from '../../plugins/misc';
+import { type Action, useActions } from '../actions';
 /**** ><> ↑ --------- Account and Models */
+import { inDialog } from '../components/base/modal';
 import { ConsoleDrawer } from '../components/console-drawer';
 import { WorkspaceDropdown } from '../components/dropdowns/workspace-dropdown';
 import { Hotkey } from '../components/hotkey';
 import { Icon } from '../components/icon';
+import { useDocBodyKeyboardShortcuts } from '../components/keydown-binder';
 import { showError, showModal } from '../components/modals';
 import { AlertModal } from '../components/modals/alert-modal';
 import { AskModal } from '../components/modals/ask-modal';
 import { DecoderModal } from '../components/modals/decoder-modal';
 import { ImportModal } from '../components/modals/import-modal';
 import { LinkMessage } from '../components/modals/link-message';
+import { RequestSwitcherModal } from '../components/modals/request-switcher-modal';
 import {
   /**** ><> ↑ --------- Modal Components */
   SettingsModal,
   showSettingsModal,
   TAB_INDEX_PLUGINS,
+  TAB_INDEX_SHORTCUTS,
   TAB_INDEX_THEMES } from '../components/modals/settings-modal';
 import { Toast } from '../components/toast';
 import { AppHooks } from '../containers/app-hooks';
@@ -75,11 +80,8 @@ export const loader: LoaderFunction = async (): Promise<RootLoaderData> => {
 
 /**** ><> ↑ --------- Helper Function */
 
-// the request switcher's own event, so the header's search box can open it
-export const QUICK_SWITCH_EVENT = 'insomnium:quick-switch';
-
 // a workspace's views, in the rail; each link's text stays the route's own word
-const WORKSPACE_VIEWS: { path: string; icon: IconProp; label: () => string }[] = [
+const WORKSPACE_VIEWS: { path: string; icon: IconProp & string; label: () => string }[] = [
   { path: 'spec', icon: 'file-lines', label: () => t('spec') },
   { path: 'debug', icon: 'arrow-right-arrow-left', label: () => t('requests') },
   { path: 'test', icon: 'flask', label: () => t('test') },
@@ -260,6 +262,33 @@ const Root = () => {
     workspaceId?: string;
   };
 
+  const [switcher, setSwitcher] = useState<'all' | 'recent' | null>(null);
+  // it's of the collection it was opened in, which can go meanwhile (deleted in another window)
+  useEffect(() => setSwitcher(null), [workspaceId]);
+  const onRequests = /\/debug(\/|$)/.test(location.pathname);
+  useDocBodyKeyboardShortcuts({
+    // (in the switcher, which is a dialog, these keys move the selection)
+    request_showRecent: () => onRequests && !inDialog() && setSwitcher('recent'),
+    request_showRecentPrevious: () => onRequests && !inDialog() && setSwitcher('recent'),
+    request_quickSwitch: () => workspaceData && !inDialog() && setSwitcher('all'),
+  });
+  const views = WORKSPACE_VIEWS.filter(({ path }) => path !== 'spec' || (workspaceData && isDesign(workspaceData.activeWorkspace)));
+  useActions('app', [
+    ...views.map(({ path, icon, label }): Action => ({
+      id: `view-${path}`,
+      // the route's word, with a capital as in the rail
+      label: label().replace(/^./u, first => first.toUpperCase()),
+      icon,
+      group: 'view',
+      run: () => navigate(workspacePath({ organizationId, projectId, workspaceId }, path)),
+    })),
+    { id: 'projects', label: t('Projects'), icon: 'folder-open', group: 'view', run: () => navigate(projectPath({ organizationId, projectId })) },
+    { id: 'console', label: t('Console'), icon: 'terminal', group: 'app', run: () => setConsoleOpen(true) },
+    { id: 'decoder', label: t('Decoder'), words: 'base64 jwt', icon: 'code', group: 'app', run: () => setDecoderOpen(true) },
+    { id: 'preferences', label: t('Preferences'), words: t('Settings'), icon: 'gear', group: 'app', hotKey: 'preferences_showGeneral', run: showSettingsModal },
+    { id: 'keyboard-shortcuts', label: t('Keyboard Shortcuts'), icon: 'gear', group: 'app', hotKey: 'preferences_showKeyboardShortcuts', run: () => showModal(SettingsModal, { tab: TAB_INDEX_SHORTCUTS }) },
+  ]);
+
   const crumbs = workspaceData
     ? [
         {
@@ -311,17 +340,15 @@ const Root = () => {
                   )}
                 </Breadcrumbs>
                 <span className="flex-1" />
-                {/\/debug(\/|$)/.test(location.pathname) && (
-                  <Button
-                    aria-label={t('Search requests')}
-                    onPress={() => window.dispatchEvent(new Event(QUICK_SWITCH_EVENT))}
-                    className="flex items-center gap-2 w-64 max-w-[30vw] px-[--padding-sm] py-[--padding-xxs] rounded-md border border-solid border-[--hl-md] text-[--hl] text-xs hover:border-[--hl] hover:bg-[--hl-xxs] focus:ring-1 focus:ring-[--hl-md] transition-colors"
-                  >
-                    <Icon icon="search" />
-                    <span className="flex-1 text-left">{t('Search requests')}</span>
-                    <Hotkey keyBindings={settings.hotKeyRegistry.request_quickSwitch} />
-                  </Button>
-                )}
+                <Button
+                  aria-label={t('Search requests and actions')}
+                  onPress={() => setSwitcher('all')}
+                  className="flex items-center gap-2 w-64 max-w-[30vw] px-[--padding-sm] py-[--padding-xxs] rounded-md border border-solid border-[--hl-md] text-[--hl] text-xs hover:border-[--hl] hover:bg-[--hl-xxs] focus:ring-1 focus:ring-[--hl-md] transition-colors"
+                >
+                  <Icon icon="search" />
+                  <span className="flex-1 truncate text-left">{t('Search requests and actions')}</span>
+                  <Hotkey className="flex-shrink-0" keyBindings={settings.hotKeyRegistry.request_quickSwitch} />
+                </Button>
                 <span className="flex-1" />
               </header>
             )}
@@ -337,7 +364,7 @@ const Root = () => {
               )}
               {workspaceData?.activeWorkspace && (
                 <Fragment>
-                  {(isDesign(workspaceData.activeWorkspace) ? WORKSPACE_VIEWS : WORKSPACE_VIEWS.filter(view => view.path !== 'spec')).map(view => (
+                  {views.map(view => (
                     <RailLink
                       key={view.path}
                       label={view.label()}
@@ -388,6 +415,7 @@ const Root = () => {
             </nav>
             <Outlet />
             {isConsoleOpen && <ConsoleDrawer onClose={() => setConsoleOpen(false)} />}
+            {workspaceData && switcher && <RequestSwitcherModal mode={switcher} onHide={() => setSwitcher(null)} />}
             {isDecoderOpen && <DecoderModal onHide={() => setDecoderOpen(false)} />}
           </div>
 

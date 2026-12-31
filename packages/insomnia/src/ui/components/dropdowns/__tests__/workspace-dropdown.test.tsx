@@ -17,6 +17,7 @@ jest.mock('../../../../plugins/context', () => ({}));
 jest.mock('../../../../models', () => ({ workspace: { findByParentId: async () => [] } }));
 jest.mock('../../../../common/database', () => ({ database: {} }));
 jest.mock('../../../../common/render', () => ({}));
+jest.mock('../../keydown-binder', () => ({ createKeybindingsHandler: () => () => {}, useDocBodyKeyboardShortcuts: () => {} }));
 jest.mock('../../modals', () => ({ showAlert: jest.fn(), showError: jest.fn(), showModal: jest.fn(), showPrompt: jest.fn() }));
 // the dialogs of the menu's other items
 jest.mock('../../modals/capture-modal', () => ({}));
@@ -30,6 +31,7 @@ jest.mock('../../modals/workspace-duplicate-modal', () => ({}));
 jest.mock('../../modals/workspace-settings-modal', () => ({}));
 
 const { WorkspaceDropdown } = require('../workspace-dropdown');
+const { publishedActions, usePublishedActions } = require('../../../actions') as typeof import('../../../actions');
 const { showAlert, showModal } = require('../../modals') as { showAlert: jest.Mock; showModal: jest.Mock };
 
 const start = jest.fn<FolderSyncBridgeAPI['start']>();
@@ -102,5 +104,92 @@ describe('<WorkspaceDropdown /> folder sync', () => {
     await findByText('Folder Sync Problems…');
     await findByText('Sync to a Folder…');
     expect(getByRole('menuitem', { name: 'Stop Syncing to the Folder' }).getAttribute('aria-disabled')).not.toBe('true');
+  });
+});
+
+describe('<WorkspaceDropdown /> and the quick switcher', () => {
+  beforeEach(() => {
+    [showAlert, showModal, start, status].forEach(mock => mock.mockReset());
+    status.mockResolvedValue(null);
+    (window as any).main = { folderSync: { start, status, stop: jest.fn() } };
+  });
+  afterEach(async () => {
+    mockWorkspace.scope = 'collection';
+    cleanup();
+    await new Promise(resolve => setTimeout(resolve, 50));
+  });
+  const open = async () => {
+    const view = render(<WorkspaceDropdown />);
+    await act(async () => {});
+    fireEvent.click(view.getByRole('button'));
+    await view.findByRole('menu');
+    await act(async () => {});
+    return view;
+  };
+
+  it('have the same items, but for those that do something at once', async () => {
+    const view = await open();
+    const menu = view.getAllByRole('menuitem').map(item => item.getAttribute('aria-label'));
+    expect(menu).toEqual([
+      'Duplicate', 'Rename', 'Run Collection', 'Security Checks', 'Security Findings', 'Mock Server', 'Capture Traffic', 'Import', 'Export',
+      'Convert to Design Document', 'Sync to a Folder', 'Stop Syncing to the Folder', 'Settings',
+    ]);
+    expect(view.getByRole('menuitem', { name: 'Stop Syncing to the Folder' }).getAttribute('aria-disabled')).toBe('true');
+    // each named after the menu's, with what it's of where that alone doesn't say
+    expect(publishedActions().map(({ label }) => label)).toEqual([
+      'Duplicate Collection', 'Rename Collection', 'Run Collection', 'Security Checks', 'Security Findings', 'Mock Server', 'Capture Traffic', 'Import', 'Export',
+      'Sync to a Folder', 'Collection Settings',
+    ]);
+
+    view.unmount();
+    expect(publishedActions()).toEqual([]);
+  });
+
+  it("say what a document's are of, and where its folder is before the menu has been opened", async () => {
+    mockWorkspace.scope = 'design';
+    status.mockResolvedValue(synced);
+    render(<WorkspaceDropdown />);
+    await act(async () => {});
+    const labels = publishedActions().map(({ label }) => label);
+    expect(labels).toEqual(expect.arrayContaining(['Duplicate Document', 'Rename Document', 'Show the Synced Folder', 'Document Settings']));
+    expect(labels).not.toContain('Sync to a Folder');
+  });
+
+  const sync = () => publishedActions().find(({ id }) => id === 'collection-sync')!;
+
+  it('asks where the folder is when it is chosen, and shows the one a sync has started in since', async () => {
+    const showItemInFolder = jest.fn();
+    const showOpenDialog = jest.fn();
+    (window as any).shell = { showItemInFolder };
+    (window as any).dialog = { showOpenDialog };
+    render(<WorkspaceDropdown />);
+    await act(async () => {});
+    expect(sync().label).toBe('Sync to a Folder');
+    // taken up again since, or started in another window
+    status.mockResolvedValue(synced);
+    await act(async () => sync().run());
+    expect(showItemInFolder).toHaveBeenCalledWith('/repo/api');
+    expect(showOpenDialog).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("says so when it can't tell, and starts nothing", async () => {
+    const showOpenDialog = jest.fn();
+    (window as any).dialog = { showOpenDialog };
+    status.mockRejectedValue(new Error("Error invoking remote method 'folderSync.status': Error: no answer"));
+    render(<WorkspaceDropdown />);
+    await act(async () => {});
+    await act(async () => sync().run());
+    expect(showAlert).toHaveBeenCalledWith({ title: 'Sync to a Folder', message: 'no answer' });
+    expect(showOpenDialog).not.toHaveBeenCalled();
+  });
+
+  it('has the label right as the quick switcher lists it', async () => {
+    const Switcher = () => <p>{usePublishedActions().map(({ label }) => label).join()}</p>;
+    const view = render(<WorkspaceDropdown />);
+    await act(async () => {});
+    status.mockResolvedValue(synced);
+    view.rerender(<><WorkspaceDropdown /><Switcher /></>);
+    expect(await view.findByText(/Show the Synced Folder/)).toBeTruthy();
   });
 });
