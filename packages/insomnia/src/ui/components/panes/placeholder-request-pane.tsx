@@ -1,11 +1,21 @@
 import React, { type FC, useCallback } from 'react';
 import { useFetcher, useParams, useRouteLoaderData  } from 'react-router-dom';
+import styled from 'styled-components';
 
 import { t } from '../../../common/i18n';
 import { debugPath } from '../../routes/paths';
 import type { RootLoaderData } from '../../routes/root';
 import { Hotkey } from '../hotkey';
 import { Pane, PaneBody, PaneHeader } from './pane';
+
+// scrolls where the pane is low, and is no wider than it where it's narrow
+const Content = styled.div({
+  maxHeight: '100%',
+  overflowY: 'auto',
+  '&&&': {
+    minWidth: 'min(20em, 100%)',
+  },
+});
 
 export const PlaceholderRequestPane: FC = () => {
   const {
@@ -26,7 +36,7 @@ export const PlaceholderRequestPane: FC = () => {
     <Pane type="request">
       <PaneHeader />
       <PaneBody placeholder>
-        <div>
+        <Content>
           <table className="table--fancy">
             <tbody>
               <tr>
@@ -70,7 +80,7 @@ export const PlaceholderRequestPane: FC = () => {
               {t('New HTTP Request')}
             </button>
           </div>
-        </div>
+        </Content>
       </PaneBody>
     </Pane>
   );

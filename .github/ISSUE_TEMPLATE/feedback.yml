@@ -1,0 +1,24 @@
+name: Feedback
+description: Say what you were trying to do, and what got in the way or is missing
+body:
+- type: textarea
+  id: goal
+  attributes:
+    label: What were you trying to do?
+  validations:
+    required: true
+- type: textarea
+  id: obstacle
+  attributes:
+    label: What got in the way, or what's missing?
+  validations:
+    required: true
+- type: input
+  id: version
+  attributes:
+    label: Insomnium version
+    description: Help > About shows it.
+- type: input
+  id: system
+  attributes:
+    label: Operating system and version

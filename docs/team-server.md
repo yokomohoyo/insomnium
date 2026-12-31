@@ -256,7 +256,7 @@ Enter your user name, and the token as the password. API calls take it as `Autho
 
 From then on it's a Git Sync repository: commit, pull and push from the **Git Sync** menu as described in [Git Sync](git-sync.md).
 
-Signing in with a password doesn't keep it. Insomnium makes an access token labelled "Insomnium on" and your computer's name, and keeps only that, encrypted (see [Saved credentials](../README.md#saved-credentials)). The repositories you set up from the tab use the same token. If you sign in with an access token instead, Insomnium keeps that token.
+Signing in with a password doesn't keep it. Insomnium makes an access token labelled "Insomnium on" and your computer's name, and keeps only that, encrypted (see [Saved credentials](saved-credentials.md)). The repositories you set up from the tab use the same token. If you sign in with an access token instead, Insomnium keeps that token.
 
 The sign-in stays in the **Team Server** list, so other collections on the same server need no new sign-in. You can sign in to several servers, or as several people.
 

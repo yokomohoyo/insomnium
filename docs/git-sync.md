@@ -32,7 +32,7 @@ The **Team Server** tab, in **Git Clone** and in a workspace's **Git Settings**,
 
 Leave the URL empty, and enter only the name and email for your commits, for a repository kept on this computer. It has commits, branches, history and the commit dialog's list of changes, but no push, pull or fetch. To share it later, enter a URL in **Repository Settings**, then push.
 
-The token is saved encrypted with your operating system's keychain: see [Saved credentials](../README.md#saved-credentials).
+The token is saved encrypted with your operating system's keychain: see [Saved credentials](saved-credentials.md).
 
 ## Clone a repository
 
@@ -43,6 +43,9 @@ The token is saved encrypted with your operating system's keychain: see [Saved c
 The **Git Sync** menu, at the bottom of the sidebar, shows the branch and has:
 
 - **Commit**: lists what changed since the last commit. Under each change, **Changed** lists its fields, from what to what. For headers, parameters and form fields, it says which were added, removed or changed. A change to only the order or timestamps says so. Choose what to stage, write a message, and commit. Changes can also be rolled back from there.
+
+  ![The commit dialog, listing the changed requests and what changed in each](../screenshots/git-sync.png)
+
 - **Push** and **Pull**. A pull applies changes made upstream, including requests that were deleted there. It never writes over changes you haven't committed. If upstream changed a request you've changed and not committed, the pull stops before changing anything and names the request: commit your change (the pull then merges the two) or undo it, and pull again. A request deleted upstream that you've changed is kept. Switching branches and merging work the same way. When the remote has commits your branch doesn't, a push is turned down: pull them in first, or **Force Push** to replace the remote's branch with yours, which drops the commits you don't have.
 - **Pull with Rebase**: your branch's own commits go on top of what came, one at a time, so the history stays a line, with no merge commit. A request both sides changed merges field by field, as a pull does. If a field clashes, nothing changes until you choose (see below). A branch with a merge commit of its own can't be rebased: pull instead.
 - **Fetch**, to see whether the remote has new commits, and its tags.

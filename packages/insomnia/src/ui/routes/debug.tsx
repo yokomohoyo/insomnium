@@ -60,6 +60,8 @@ import { RequestActionsDropdown } from '../components/dropdowns/request-actions-
 import { RequestGroupActionsDropdown } from '../components/dropdowns/request-group-actions-dropdown';
 import { WorkspaceSyncDropdown } from '../components/dropdowns/workspace-sync-dropdown';
 import { ErrorBoundary } from '../components/error-boundary';
+import { ExampleMockNotice } from '../components/example-mock-notice';
+import { GetStartedPane } from '../components/get-started';
 import { Icon } from '../components/icon';
 import { useDocBodyKeyboardShortcuts } from '../components/keydown-binder';
 import { McpRequestPane } from '../components/mcp/mcp-request-pane';
@@ -1196,7 +1198,12 @@ export const Debug: FC = () => {
           )}
         </div>
       }
-      renderPaneHeader={<RequestTabs key={workspaceId} />}
+      renderPaneHeader={
+        <>
+          <RequestTabs key={workspaceId} />
+          <ExampleMockNotice />
+        </>
+      }
       renderPaneOne={
         workspaceId ? (
           <ErrorBoundary showAlert>
@@ -1236,6 +1243,7 @@ export const Debug: FC = () => {
       }
       renderPaneTwo={
         <ErrorBoundary showAlert>
+          {!activeRequest && <GetStartedPane />}
           {activeRequest && isGrpcRequest(activeRequest) && grpcState && (
             <GrpcResponsePane grpcState={grpcState} />
           )}

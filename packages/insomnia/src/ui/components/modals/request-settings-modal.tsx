@@ -2,6 +2,7 @@ import React, { type ChangeEventHandler, type ReactNode, useEffect, useRef, useS
 import { OverlayContainer } from 'react-aria';
 import { useFetcher, useNavigate, useParams } from 'react-router-dom';
 
+import { feedbackUrl } from '../../../common/feedback';
 import { t } from '../../../common/i18n';
 import { HttpVersions } from '../../../common/settings';
 import { DEFAULT_RECONNECT } from '../../../main/network/websocket-frames';
@@ -347,7 +348,7 @@ export const RequestSettingsModal = ({ request, onHide }: ModalProps & RequestSe
             {request && isGrpcRequest(request) && (
               <p className="faint italic">
                 {tx('Are there any gRPC settings you expect to see? Ask for them in a {link}.', {
-                  link: <a href={'https://github.com/yokomohoyo/insomnium/issues/new/choose'}>{t('feature request')}</a>,
+                  link: <a href={feedbackUrl()}>{t('feature request')}</a>,
                 })}
               </p>
             )}

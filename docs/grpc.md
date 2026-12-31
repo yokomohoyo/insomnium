@@ -2,6 +2,8 @@
 
 A **gRPC Request** calls a gRPC service: unary calls, and server, client and bidirectional streams. It learns the service's methods from `.proto` files or from the server itself, by reflection.
 
+![A server-streaming gRPC call, with the messages it received](../screenshots/grpc.png)
+
 ## Set one up
 
 1. Add one with the **+** button above the sidebar, choosing **gRPC Request**.

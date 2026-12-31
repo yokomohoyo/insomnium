@@ -2,6 +2,8 @@
 
 A flow sends a collection's requests in the order you draw them on a canvas. Between them it can check a response and go one way or the other, take a value from a response for the requests after, or wait. Log in, keep the token, then fetch with it; poll until a job is done; try the next request only when the last one worked.
 
+![A flow of requests, a condition and a variable, after a run](../screenshots/flows.png)
+
 Flows are under **Flows** at the top of a collection or design document, beside **Debug** and **Test**.
 
 ## Drawing a flow

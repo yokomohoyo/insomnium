@@ -2,6 +2,8 @@
 
 A **WebSocket Request** keeps a connection open to send messages and see what comes back. It can also speak three protocols that run over a WebSocket: [GraphQL subscriptions](#graphql-subscriptions), [Socket.IO](#socketio) and [MQTT](#mqtt).
 
+![A WebSocket connection with the messages sent and received](../screenshots/websocket.png)
+
 ## Connect
 
 Add one with the **+** button above the sidebar, choosing **WebSocket Request**, and enter the address, such as `wss://example.com/chat` (`ws://` for an unencrypted one).

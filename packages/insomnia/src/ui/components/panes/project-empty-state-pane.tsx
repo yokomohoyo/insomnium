@@ -2,17 +2,27 @@ import React, { type FC } from 'react';
 import styled from 'styled-components';
 
 import { t } from '../../../common/i18n';
+import { DocumentationButton, OpenExampleButton } from '../get-started';
 import { Button } from '../themed-button';
 
 const Wrapper = styled.div({
-  height: '100%',
+  minHeight: '100%',
+  minWidth: 0,
   boxSizing: 'border-box',
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'center',
   justifyContent: 'center',
   textAlign: 'center',
-  opacity: 'calc(var(--opacity-subtle) * 0.8)',
+});
+
+// two buttons, as wide as each other and as the rows above and below; one
+// over the other where the pane is narrow
+const Row = styled.div({
+  width: '100%',
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(12rem, 100%), 1fr))',
+  gap: 'var(--padding-md)',
 });
 
 const Divider = styled.div({
@@ -56,8 +66,8 @@ export const EmptyStatePane: FC<Props> = ({ createRequestCollection, createDesig
   return (
     <Wrapper>
       <Title>{t('This is an empty project, to get started create your first resource:')}</Title>
-      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', marginTop: 'var(--padding-md)' }}>
-        <div style={{ width: '100%', display: 'flex', flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 'var(--padding-md)', gap: 'var(--padding-md)' }}>
+      <div style={{ width: '26rem', maxWidth: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', marginTop: 'var(--padding-md)' }}>
+        <Row style={{ marginTop: 'var(--padding-md)' }}>
           <Button
             style={{
               gap: 'var(--padding-xs)',
@@ -76,9 +86,9 @@ export const EmptyStatePane: FC<Props> = ({ createRequestCollection, createDesig
           >
             <i className='fa fa-file-o' /> {t('New Document')}
           </Button>
-        </div>
+        </Row>
         <Divider>{t('or')}</Divider>
-        <div style={{ width: '100%', display: 'flex', flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 'var(--padding-md)' }}>
+        <Row>
           <Button
             style={{
               gap: 'var(--padding-xs)',
@@ -97,7 +107,12 @@ export const EmptyStatePane: FC<Props> = ({ createRequestCollection, createDesig
           >
             <i className='fa fa-code-fork' /> {t('Git Clone')}
           </Button>
-        </div>
+        </Row>
+        <Divider>{t('or')}</Divider>
+        <Row>
+          <OpenExampleButton />
+          <DocumentationButton />
+        </Row>
       </div>
     </Wrapper>
   );

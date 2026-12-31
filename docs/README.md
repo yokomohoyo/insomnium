@@ -2,6 +2,7 @@
 
 Insomnium is a local API client for HTTP, GraphQL, gRPC, WebSocket and Server-Sent Events. It has no account and no telemetry, and your data stays on your computer unless you sync it to a Git repository of your own.
 
+- [Installing](installing.md): macOS, Windows and Linux, checking a download, and moving from Insomnia.
 - [Getting started](getting-started.md): collections, requests, environments and responses.
 
 Each kind of request:
@@ -35,12 +36,15 @@ Working with them:
 - [AI assistant](ai-assistant.md): write a request from a description, or a commit message, with a model you choose, on your computer or with your own key.
 - [Keyboard shortcuts](keyboard-shortcuts.md).
 - [Translating](translating.md): the languages the app comes in, and how to improve one or add one.
-- [Building offline](building-offline.md): building from source with no network, for packagers.
+- [Building from source](building.md): what you need, and the commands to run, test and package the app.
+- [Building offline](building-offline.md): the same with no network, for packagers.
 
 Also:
 
-- [Install with APT](apt-repository.md) on Debian and Ubuntu; other downloads are on the [releases page](https://github.com/yokomohoyo/insomnium/releases).
+- [The APT, RPM and pacman repositories](apt-repository.md): how they are built, signed and published.
 - [The MCP automation server](mcp-server.md), which lets AI assistants and coding agents find, send, run and change your requests, and `insomnium-cli`, which does the same from a terminal. [insomnium-server](../packages/insomnium-server/README.md) runs the read and send tools, and the collection runner, without the app.
-- [Saved credentials](../README.md#saved-credentials): what is encrypted at rest, and how.
+- [Saved credentials](saved-credentials.md): what is encrypted at rest, and how.
+- [Releasing](releasing.md): how a release is made.
+- [Backstory](backstory.md): why Insomnium was forked from Insomnia.
 
 Something missing or wrong? [Open an issue](https://github.com/yokomohoyo/insomnium/issues).
