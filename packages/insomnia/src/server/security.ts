@@ -7,7 +7,7 @@ import * as models from '../models';
 import type { Workspace } from '../models/workspace';
 import { describeCell, notableCells, noteOf } from '../network/access-matrix-report';
 import type { AccessMatrixSummary, MatrixUser } from '../network/access-matrix-run';
-import type { BaselineComparison } from '../network/security-baseline';
+import type { BaselineComparison, BaselineEntry } from '../network/security-baseline';
 import type { SecurityRunItem, SecurityRunSummary } from '../network/security-run';
 import { sendingEnvironment } from './run';
 import { emptySources, GIT_USAGE, requireSources, type Sources, SOURCES_USAGE, takeSourceOption } from './sources';
@@ -101,7 +101,8 @@ ${SOURCES_USAGE}
   --ignore      rules to leave out, by id, comma-separated (the ids are in a JSON report)
   --baseline    an earlier run's JSON report (written with --json). Findings it has
                 are known: they are still listed, and don't fail the run. What it
-                has that this run no longer finds is listed too
+                has that this run no longer finds is listed too, and what this
+                run couldn't check
   --markdown    write a Markdown report to this file
   --html        write an HTML report to this file: one page that stands alone
   --json        write a JSON report to this file
@@ -276,11 +277,13 @@ export const formatInventory = ({ operations, uncovered }: NonNullable<SecurityR
   : `Against the spec: each of its ${operations} ${operations === 1 ? 'operation has' : 'operations has'} a request`;
 
 // the run against the baseline: how many findings are new, and what's gone
-export const formatBaseline = ({ known, fresh, fixed }: BaselineComparison) => {
+export const formatBaseline = ({ known, fresh, fixed, unchecked }: BaselineComparison) => {
   const added = SEVERITIES.reduce((sum, severity) => sum + fresh[severity], 0);
+  const listed = (entries: BaselineEntry[]) => entries.map(({ title, evidence, request, id }) => `  - ${request}: ${title}${evidence ? ` (${evidence})` : ''}  [${id}]`);
   return [
-    `Against the baseline: ${added} new, ${known} known${fixed.length ? `, ${fixed.length} no longer found` : ''}`,
-    ...fixed.map(({ title, evidence, request, id }) => `  - ${request}: ${title}${evidence ? ` (${evidence})` : ''}  [${id}]`),
+    `Against the baseline: ${added} new, ${known} known${fixed.length ? `, ${fixed.length} no longer found` : ''}${unchecked.length ? `, ${unchecked.length} not checked this time` : ''}`,
+    ...(fixed.length ? ['  No longer found:', ...listed(fixed)] : []),
+    ...(unchecked.length ? ['  Not checked this time, so they may still be there:', ...listed(unchecked)] : []),
   ].join('\n');
 };
 

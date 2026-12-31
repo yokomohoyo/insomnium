@@ -109,7 +109,7 @@ describe('sameAnswer()', () => {
 
 describe('runSecurityTests()', () => {
   it('finds nothing in a careful API, and says what each test saw', async () => {
-    const { findings, outcomes, requests, checks } = await run(careful, { hasOther: true, hasLower: true });
+    const { findings, outcomes, requests, checks } = await run(careful, { hasOther: true, hasLower: true, proveOther: async () => ({ proved: true, note: 'seen', requests: 5 }) });
 
     expect(findings).toEqual([]);
     expect(outcomes).toEqual({
@@ -118,7 +118,8 @@ describe('runSecurityTests()', () => {
       'token-signature': 'passed',
       'token-unsigned': 'passed',
       'other-user': 'passed',
-      'lower-privilege': 'passed',
+      // (nothing shows that this one was signed in)
+      'lower-privilege': 'refused',
       'cors-any-origin': 'passed',
       'answers-plain-http': 'passed',
       'quote-in-parameter': 'skipped',
@@ -128,7 +129,8 @@ describe('runSecurityTests()', () => {
     expect(checks.find(({ id }) => id === 'answers-plain-http')?.note).toBe('It answered 301. It sends the caller on to https.');
     // (the request, then what each test sent: the tokens' are seven, with the
     // request without its token before them and as it is after)
-    expect(requests).toBe(13);
+    // (and what showed that the other user was signed in)
+    expect(requests).toBe(13 + 5);
   });
 
   it('never sends more than it says it may', async () => {
@@ -139,10 +141,12 @@ describe('runSecurityTests()', () => {
       if (!sent.has('authorization')) {
         return answer(401);
       }
-      return signature || Buffer.from(head, 'base64url').toString().includes('nOnE') || !head.startsWith('eyJ') ? answer(200, ORDERS) : answer(401);
+      return signature || Buffer.from(head, 'base64url').toString().includes('nOnE') ? answer(200, ORDERS) : answer(401);
     };
+    // (the other users are refused, and it's seen that they were signed in)
+    const prove = async () => ({ proved: true, note: '', requests: 5 });
     let quotes = 0;
-    const { requests } = await run((variant, sent) => variant.url?.includes('%27') && ++quotes === 3 ? answer(500) : { ...worst(variant, sent), sentHeaders }, { hasOther: true, hasLower: true, url: 'https://api.example.com/orders?a=1&b=2&c=3&d=4' });
+    const { requests } = await run((variant, sent) => variant.url?.includes('%27') && ++quotes === 3 ? answer(500) : { ...worst(variant, sent), sentHeaders }, { hasOther: true, hasLower: true, proveOther: prove, proveLower: prove, url: 'https://api.example.com/orders?a=1&b=2&c=3&d=4' });
 
     expect(requests).toBe(securityTestMaxRequests());
   });
@@ -249,15 +253,15 @@ describe('runSecurityTests()', () => {
     it('passes when it is refused', async () => {
       for (const status of [401, 403]) {
         const { outcomes, findings } = await run(forAdmins(() => answer(status, '{"error":"no"}')), { hasLower: true });
-        expect(outcomes['lower-privilege']).toBe('passed');
+        expect(outcomes['lower-privilege']).toBe('refused');
         expect(findings).toEqual([]);
       }
     });
 
-    it('is only passed, not shown, as that user may not have been signed in', async () => {
+    it('is only refused, not passed, as that user may not have been signed in', async () => {
       const { checks } = await run(forAdmins(() => answer(403)), { hasLower: true, hasOther: true });
       for (const id of ['lower-privilege', 'other-user']) {
-        expect(checks.find(check => check.id === id)).toEqual({ id, title: expect.any(String), outcome: 'passed', note: expect.stringContaining('if that user was signed in') });
+        expect(checks.find(check => check.id === id)).toEqual({ id, title: expect.any(String), outcome: 'refused', note: expect.stringContaining('Nothing shows that this user was signed in') });
       }
     });
 
@@ -308,7 +312,7 @@ describe('runSecurityTests()', () => {
 
     it('passes when the other user is refused, and leaves their own answer to be looked at', async () => {
       const own = (status: number) => (variant: ProbeVariant, sent: Map<string, string>) => sent.get('authorization') === 'Bearer ana' ? shared() : sent.get('authorization') === 'Bearer other' ? answer(variant.asOther ? status : 200) : answer(401);
-      expect((await run(own(403), { hasOther: true, sends: { authorization: 'Bearer ana' } })).outcomes['other-user']).toBe('passed');
+      expect((await run(own(403), { hasOther: true, sends: { authorization: 'Bearer ana' } })).outcomes['other-user']).toBe('refused');
       // (many say that of what isn't the caller's, and of what isn't there)
       expect((await run(own(404), { hasOther: true, sends: { authorization: 'Bearer ana' } })).outcomes['other-user']).toBe('unclear');
       const different = (_variant: ProbeVariant, sent: Map<string, string>) => sent.get('authorization') === 'Bearer ana' ? shared() : sent.has('authorization') ? answer(200, '{"orders":[]}') : answer(401);
@@ -418,8 +422,8 @@ describe('runSecurityTests()', () => {
       expect(rateLimitBurst(12.9)).toBe(12);
       expect(rateLimitBurst(undefined)).toBe(100);
       expect(rateLimitBurst(NaN)).toBe(100);
-      expect(securityTestMaxRequests()).toBe(119);
-      expect(securityTestMaxRequests(0)).toBe(19);
+      expect(securityTestMaxRequests()).toBe(129);
+      expect(securityTestMaxRequests(0)).toBe(29);
     });
 
     it('stops at the first 429', async () => {
@@ -434,6 +438,25 @@ describe('runSecurityTests()', () => {
       expect(outcomes['rate-limit']).toBe('passed');
       expect(checks.find(({ id }) => id === 'rate-limit')?.note).toBe('It answered 429 to request 4.');
     });
+  });
+
+  it.each<['other-user' | 'lower-privilege', 'proveOther' | 'proveLower']>([['other-user', 'proveOther'], ['lower-privilege', 'proveLower']])('passes %s only when that user was seen to be signed in', async (id, prove) => {
+    const of = async (proof?: SecurityTestInput['proveOther'], signal?: AbortSignal) => {
+      const { checks, findings } = await run(careful, { hasOther: true, hasLower: true, ...(proof ? { [prove]: proof } : {}), ...(signal ? { signal } : {}) });
+      expect(findings).toEqual([]);
+      return checks.find(check => check.id === id);
+    };
+    expect(await of(async () => ({ proved: true, note: '"Me" answered.', requests: 5 }))).toEqual({ id, title: expect.any(String), outcome: 'passed', shown: true, note: 'It answered 403. The user was signed in: "Me" answered.' });
+    const others = [await of(), await of(async () => ({ proved: false, note: 'Its login has ended.', requests: 3 })), await of(async () => {
+      throw new Error('no such host');
+    })];
+    expect(others.map(check => [check?.outcome, check?.shown])).toEqual([['refused', undefined], ['refused', undefined], ['refused', undefined]]);
+    expect(others.map(check => check?.note)).toEqual([expect.stringContaining('choose its check request'), expect.stringContaining('Its login has ended.'), expect.stringContaining('no such host')]);
+  });
+
+  it('says which parameters were seen to take a quote', async () => {
+    const { checks } = await run((variant, sent) => variant.url?.includes('sort=x%27') ? answer(500) : variant.url?.includes('to=1%27') ? answer(429) : careful(variant, sent), { url: 'https://api.example.com/orders?page=1&sort=x&to=1' });
+    expect(checks.find(({ id }) => id === 'quote-in-parameter')).toMatchObject({ outcome: 'found', clear: ['page'] });
   });
 
   // an answer that's no refusal, to each test's own request: never a pass that

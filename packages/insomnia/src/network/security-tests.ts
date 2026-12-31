@@ -14,6 +14,8 @@ import { isRequest } from '../models/request';
 import { authHeaderNames, getAuthHeaders, getAuthQueryParamsList } from './authentication';
 import { cancelOn, environmentSecrets, freeze, renderForTest, signsEachSend, TestSender, withoutCredentials } from './frozen-send';
 import { fetchRequestData, transformUrl } from './network';
+import { provableUser, proveRefusal } from './prove-refusal';
+import { sleep } from './runner';
 
 export interface SecurityTestOptions {
   // in place of the workspace's active environment
@@ -84,6 +86,15 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
   const base = await render(envId);
   const other = otherEnvironmentId ? withoutCookiesOf(base, await render(otherEnvironmentId)) : null;
   const lower = lowerEnvironmentId ? withoutCookiesOf(base, await render(lowerEnvironmentId)) : null;
+
+  // whether a user who's refused was signed in, when their environment has a way to tell
+  const proofFor = async (id?: string | null) => {
+    const user = id ? provableUser(await models.environment.getById(id)) : undefined;
+    return user && (async () => {
+      await sleep(pause, signal);
+      return proveRefusal(request, workspace._id, user, { firstEnvironmentId: envId || baseEnvironment._id, checkUrl, signal, pause });
+    });
+  };
 
   // the URL every variant starts from: the request's own, before its auth adds to it
   const { finalUrl: url, socketPath } = transformUrl(base.url, base.parameters, base.segmentParams, [], base.settingEncodeUrl);
@@ -160,6 +171,8 @@ export async function runRequestSecurityTests(requestId: string, { environmentId
       credentialInQuery: getAuthQueryParamsList(base.authentication).length > 0,
       hasOther: Boolean(other),
       hasLower: Boolean(lower),
+      proveOther: await proofFor(otherEnvironmentId),
+      proveLower: await proofFor(lowerEnvironmentId),
       rateLimitRequests,
       refusalText: refusalTextOf(workspace),
       signedEachTime: signsEachSend(base.authentication),

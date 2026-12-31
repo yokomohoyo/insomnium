@@ -7,13 +7,13 @@ import {
 proofOf, proofRow, refusalTextOf, rolesWithoutUser, SIGNED_OUT_ROLE, whyNotSent,
 } from '../common/access-matrix';
 import { database as db } from '../common/database';
+import { shownUrl } from '../common/shown-url';
 import { testUserOf } from '../common/test-users';
 import type { BaseModel } from '../models';
 import * as models from '../models';
 import type { Environment } from '../models/environment';
 import { isEventStreamRequest, type Request } from '../models/request';
 import { type RunnableRequest, sleep } from './runner';
-import { shownUrl } from './security-run';
 import { openTestUser, sendAsTestUser, signInTestUser, type TestExchange, type TestScope, type TestUserColumn } from './test-send';
 
 // a run stops after this many 429s and 5xx in a row: the API isn't coping
@@ -134,6 +134,8 @@ export interface AccessMatrixOptions extends TestScope {
   workspaceId: string;
   requests: RunnableRequest[];
   users: MatrixUser[];
+  // environments that aren't sent as, to tell a user's own values from what everyone sends
+  compareWith?: string[];
   // signs each user that has a sign-in request in first, into the run's own cookies
   signIn?: boolean;
   // ms between sends
@@ -156,7 +158,7 @@ const asSent = ({ method, url, headers, parameters, segmentParams, authenticatio
 class Ended extends Error {}
 
 export async function runAccessMatrix({
-  workspaceId, requests, users, signIn = false, pause = 0, checkUrl, signal, onProgress,
+  workspaceId, requests, users, compareWith = [], signIn = false, pause = 0, checkUrl, signal, onProgress,
   open = openTestUser, send = sendAsTestUser, signInWith = signInTestUser,
 }: AccessMatrixOptions): Promise<AccessMatrixSummary> {
   if (!users.length) {
@@ -264,7 +266,7 @@ export async function runAccessMatrix({
   };
 
   // (what tells a user's own credentials from what everyone sends)
-  const otherThan = (user: MatrixUser) => users.map(({ environmentId }) => environmentId).filter(id => id !== user.environmentId);
+  const otherThan = (user: MatrixUser) => [...users.map(({ environmentId }) => environmentId), ...compareWith].filter(id => id !== user.environmentId);
 
   // the check a user has chosen, or why it can't be used: its request may be gone, or one that isn't sent
   const chosenCheck = async (checkRequestId: string): Promise<MatrixColumn['check']> => {

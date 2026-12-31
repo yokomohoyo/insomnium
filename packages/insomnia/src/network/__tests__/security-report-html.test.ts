@@ -90,7 +90,7 @@ describe('securityHtmlReport()', () => {
 
   it('against a baseline, says which findings are new, the new ones first, and what is gone', () => {
     const before = readBaseline(securityJsonReport(summary([item('list', [finding('no-credentials', 'high'), finding('hsts-missing', 'low')])]), 'Shop', at));
-    const now = summary([item('list', [finding('no-credentials', 'high'), finding('token-unsigned', 'high')])]);
+    const now = summary([item('list', [finding('no-credentials', 'high'), finding('token-unsigned', 'high')], { checks: [{ id: 'baseline', title: 'The request as it is', outcome: 'passed', note: '' }] })]);
     const html = securityHtmlReport(now, 'Shop', at, compareWithBaseline(now, before));
 
     expect(html).toContain('Against the baseline: <strong>1 new</strong>, 1 known, 1 no longer found.');

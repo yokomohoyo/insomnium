@@ -86,11 +86,12 @@ const RunSecurityTestsModal: FC<{
   workspaceId: string;
   requestId: string;
   environmentIds: string[];
+  checkedIds: string[];
   onRun: (scope: Scope) => void;
   onHide: () => void;
-}> = ({ requests, workspaceId, requestId, environmentIds, onRun, onHide }) => {
+}> = ({ requests, workspaceId, requestId, environmentIds, checkedIds, onRun, onHide }) => {
   const modalRef = useRef<ModalHandle>(null);
-  const hosts = useTestHosts({ workspaceId, requestIds: [requestId], environmentIds });
+  const hosts = useTestHosts({ workspaceId, requestIds: [requestId], environmentIds, checkedIds });
   useEffect(() => {
     modalRef.current?.show();
   }, []);
@@ -262,6 +263,7 @@ export const SecurityTestsPanel: FC<Props> = ({ request, workspaceId, environmen
               workspaceId={workspaceId}
               requestId={request._id}
               environmentIds={[environmentId, otherEnvironmentId, lowerEnvironmentId].filter(Boolean)}
+              checkedIds={[otherEnvironmentId, lowerEnvironmentId].filter(Boolean)}
               onRun={start}
               onHide={() => setAsking('')}
             />

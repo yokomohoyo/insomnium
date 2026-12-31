@@ -9,10 +9,11 @@ import type { FindingEvidence } from '../keep-finding';
 const OUTCOME_ICONS: Record<SecurityCheckOutcome, string> = {
   found: 'fa-circle-exclamation warning',
   passed: 'fa-circle-check success',
+  refused: 'fa-ban info',
   skipped: 'fa-circle-minus faint',
   unclear: 'fa-circle-question info',
 };
-const outcomeLabel = (outcome: SecurityCheckOutcome) => ({ found: t('Found'), passed: t('Passed'), skipped: t('Not run'), unclear: t('Unclear') })[outcome];
+const outcomeLabel = (outcome: SecurityCheckOutcome) => ({ found: t('Found'), passed: t('Passed'), refused: t('Refused'), skipped: t('Not run'), unclear: t('Unclear') })[outcome];
 
 // what a run has to show for one of its findings, for as long as it's in memory
 export const evidenceOfRun = ({ checks, evidence, baseline }: SecurityTestResult & Partial<SecurityTestEvidence>) => (finding: AuditFinding): FindingEvidence => ({

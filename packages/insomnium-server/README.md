@@ -137,7 +137,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
 
 ## Security checks in CI
 
-`security` is the app's [Security Checks](../../docs/security-checks.md#a-whole-collection) for a pipeline, by the OWASP API Security Top 10. It tests each GET and HEAD in the collection (sent again up to 119 times, changed a little each time; 100 of those are in a row, looking for a rate limit) and looks at their answers. Any other request is never sent. Nothing sent is kept.
+`security` is the app's [Security Checks](../../docs/security-checks.md#a-whole-collection) for a pipeline, by the OWASP API Security Top 10. It tests each GET and HEAD in the collection (sent again up to 129 times, changed a little each time; 100 of those are in a row, looking for a rate limit) and looks at their answers. Any other request is never sent. Nothing sent is kept.
 
 The app asks before it sends anything. A pipeline has nobody to ask, so the go-ahead is on the command line, every time: `--i-may-test-this-api`. It has no default, no other spelling, and isn't read from the environment or a collection.
 
@@ -191,14 +191,25 @@ An API that already has findings would fail every run. A baseline lets the pipel
 
 A finding the baseline has is marked `known` and doesn't count towards `--fail-on`. One it doesn't have is new, and does. What the baseline has that the run looked for and no longer finds is listed too, so you can see what was fixed.
 
+The rest of the baseline is listed as not checked this time, since it may still be there. That's a finding whose:
+
+- test was skipped or unclear, or only got a refusal with nothing to show that the user was signed in
+- request isn't in this run, has another name or place now, or got no successful answer
+- rule is ignored, or is called something else in this version
+
+These don't fail the run, and they aren't in the report it writes with `--json`. Check them before you use that report as the new baseline.
+
 ```text
   ✗ Orders / List orders  GET https://staging.example.com/orders?status=…
       HIGH   It accepts an unsigned token (the request's Authorization header)  [token-unsigned]  known
       HIGH   CORS trusts whichever site asks, with credentials  [cors-any-origin]
 
 3 requests, 2 tested · 2 high · 216 sent
-Against the baseline: 1 new, 1 known, 1 no longer found
+Against the baseline: 1 new, 1 known, 1 no longer found, 1 not checked this time
+  No longer found:
   - Orders / Get order: No sign of a rate limit (100 requests in a row)  [rate-limit]
+  Not checked this time, so they may still be there:
+  - Orders / Get order: Another user gets the same answer  [other-user]
 Failed: a new finding is high or worse (--fail-on high)
 ```
 

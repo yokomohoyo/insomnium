@@ -3,12 +3,13 @@
 // it, and it loads and runs nothing), and like the other reports it names
 // where a credential was, never the credential.
 import type { AuditSeverity } from '../common/response-audit';
-import type { BaselineComparison } from './security-baseline';
+import type { BaselineComparison, BaselineEntry } from './security-baseline';
+import { WHY_UNCHECKED } from './security-report';
 import type { SecurityRunItem, SecurityRunSummary } from './security-run';
 
 const SEVERITIES: AuditSeverity[] = ['high', 'medium', 'low', 'info'];
 const LABELS: Record<AuditSeverity, string> = { high: 'High', medium: 'Medium', low: 'Low', info: 'Info' };
-const OUTCOMES = { found: 'Found', passed: 'Passed', skipped: 'Not run', unclear: 'Unclear' };
+const OUTCOMES = { found: 'Found', passed: 'Passed', refused: 'Refused', skipped: 'Not run', unclear: 'Unclear' };
 
 // everything shown came from a collection or an API's answers: none of it is markup
 export const text = (value: unknown) => String(value ?? '')
@@ -75,7 +76,7 @@ export const securityHtmlReport = (summary: SecurityRunSummary, name: string, ge
     '</div>',
   ];
   if (baseline) {
-    parts.push(`<p>Against the baseline: <strong>${added} new</strong>, ${baseline.known} known, ${baseline.fixed.length} no longer found.</p>`);
+    parts.push(`<p>Against the baseline: <strong>${added} new</strong>, ${baseline.known} known, ${baseline.fixed.length} no longer found${baseline.unchecked.length ? `, ${baseline.unchecked.length} not checked this time` : ''}.</p>`);
   }
   parts.push('<p class="faint">By the <a href="https://owasp.org/API-Security/editions/2023/en/0x11-t10/">OWASP API Security Top 10</a>. A request with nothing found had none of these problems this once; that does not show the API is secure.</p>');
 
@@ -102,10 +103,12 @@ export const securityHtmlReport = (summary: SecurityRunSummary, name: string, ge
     parts.push('<p class="ok">Nothing found.</p>');
   }
 
+  const listed = (entries: BaselineEntry[]) => ['<ul>', ...entries.map(({ title, evidence, request }) => `<li>${text(title)}${evidence ? ` <code>${text(evidence)}</code>` : ''}: ${text(request)}</li>`), '</ul>'];
   if (baseline?.fixed.length) {
-    parts.push('<h2>No longer found</h2>', '<p class="faint">The baseline had these, and this run looked for them and found none.</p>', '<ul>');
-    baseline.fixed.forEach(({ title, evidence, request }) => parts.push(`<li>${text(title)}${evidence ? ` <code>${text(evidence)}</code>` : ''}: ${text(request)}</li>`));
-    parts.push('</ul>');
+    parts.push('<h2>No longer found</h2>', '<p class="faint">The baseline had these, and this run looked for them and found none.</p>', ...listed(baseline.fixed));
+  }
+  if (baseline?.unchecked.length) {
+    parts.push('<h2>Not checked this time</h2>', `<p class="faint">The baseline had these, and this run can't say whether they're still there. ${text(WHY_UNCHECKED)}</p>`, ...listed(baseline.unchecked));
   }
 
   if (summary.inventory) {

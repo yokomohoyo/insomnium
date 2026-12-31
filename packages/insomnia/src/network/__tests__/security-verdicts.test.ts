@@ -229,6 +229,73 @@ describe('the security tests against a server', () => {
     });
   });
 
+  // Ben, who may not see the orders, and /me, which says who is signed in
+  describe('another user who is refused', () => {
+    const KEY = { name: 'X-Api-Key', value: 'shop-app-key-0001' };
+    const users: Record<string, string> = { 'Bearer ana-token-000001': 'ana', 'Bearer ben-token-000001': 'ben' };
+    const setUp = async (signedIn: string[], { meNeedsLogin = true, check = true } = {}) => {
+      shop.answer = ({ path, headers }) => {
+        const who = users[headers.authorization || ''];
+        const isIn = signedIn.includes(who);
+        return !headers['x-api-key'] ? { status: 401, body: '{}' }
+          : path === '/me' ? { status: isIn || !meNeedsLogin ? 200 : 401, body: '{"me":1}' }
+            : { status: !isIn ? 401 : who === 'ana' ? 200 : 403, body: '{"id":7,"item":"kettle"}' };
+      };
+      const auth: Partial<Request> = { authentication: { type: AUTH_BEARER, token: '{{ _.token }}' }, headers: [KEY] };
+      const me = await request({ ...auth, name: 'Me', url: `${shop.origin}/me` });
+      const base = await models.environment.getOrCreateForParentId(workspaceId);
+      const [ana, ben] = await Promise.all(['ana', 'ben'].map(name => models.environment.create({
+        parentId: base._id, name, data: { token: `${name}-token-000001` }, ...(name === 'ben' ? { testUser: { role: 'Customer', ...(check ? { checkRequestId: me._id } : {}) } } : {}),
+      })));
+      return { auth, options: { environmentId: ana._id, otherEnvironmentId: ben._id, lowerEnvironmentId: ben._id } };
+    };
+    const IDS = ['other-user', 'lower-privilege'];
+
+    it('passes when their check request shows they were signed in', async () => {
+      const { auth, options } = await setUp(['ana', 'ben']);
+      const { by, requests, ids } = await run(auth, options);
+      expect(ids).toEqual([]);
+      for (const id of IDS) {
+        expect(by[id]).toMatchObject({ outcome: 'passed', shown: true, note: expect.stringMatching(/^It answered 403\. The user was signed in: "Me" answered this user before and after/) });
+      }
+      // (it counts all of what it sent)
+      expect(requests).toBe(shop.hits.length);
+      expect(requests).toBeLessThanOrEqual(securityTestMaxRequests(0));
+      for (const only of IDS) {
+        shop.hits = [];
+        const alone = await run(auth, { ...options, only });
+        expect([alone.by[only].shown, alone.requests]).toEqual([true, shop.hits.length]);
+        expect(alone.requests).toBe(securityTestMaxRequests(0, only));
+      }
+    });
+
+    it.each<[string, Parameters<typeof setUp>, RegExp]>([
+      ['when their login has ended', [['ana']], /was not signed in before/],
+      ['when the check request answers anyone', [['ana', 'ben'], { meNeedsLogin: false }], /answers a signed out caller too/],
+      ['when they have no check request', [['ana', 'ben'], { check: false }], /choose its check request/],
+    ])('is only refused %s', async (_name, asked, why) => {
+      const { auth, options } = await setUp(...asked);
+      const { by, ids, requests } = await run(auth, options);
+      expect(ids).toEqual([]);
+      for (const id of IDS) {
+        expect(by[id]).toMatchObject({ outcome: 'refused', note: expect.stringMatching(why) });
+        expect(by[id].shown).toBeUndefined();
+      }
+      expect(requests).toBe(shop.hits.length);
+    });
+
+    it("sends the check to no host that wasn't allowed", async () => {
+      const { auth, options } = await setUp(['ana', 'ben']);
+      const { by } = await run(auth, { ...options, checkUrl: url => {
+        if (url.includes('/me')) {
+          throw new Error('That host is not ticked');
+        }
+      } });
+      expect(by['other-user'].outcome).toBe('refused');
+      expect(shop.hits.some(({ path }) => path === '/me')).toBe(false);
+    });
+  });
+
   it('gives a finding for each parameter that a quote breaks', async () => {
     shop.reset('quote-page', 'quote-sort');
     const { findings, evidence } = await run({ ...bearer(hsToken()), url: `${shop.origin}/orders?page=1&sort=date` });

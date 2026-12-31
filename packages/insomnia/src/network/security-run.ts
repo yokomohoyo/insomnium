@@ -7,6 +7,7 @@ import { maskText } from '../common/mask-exchange';
 import { type AuditFinding, type AuditSeverity, auditStoredResponse, mostSevereFirst } from '../common/response-audit';
 import { withoutIgnored } from '../common/security-rules';
 import { isSafeToRepeat, reportedCheck, type SecurityCheck, securityTestMaxRequests } from '../common/security-tests';
+import { shownUrl } from '../common/shown-url';
 import { compareWithSpec, notInSpecFinding } from '../common/spec-inventory';
 import * as models from '../models';
 import { isEventStreamRequest } from '../models/request';
@@ -27,6 +28,8 @@ export interface SecurityRunItem {
   // kept response looked at, nothing sent; skipped: neither, and note says why
   outcome: 'tested' | 'audited' | 'skipped';
   note?: string;
+  // audited: what that response's status was
+  statusCode?: number;
   // it should have been tested, and couldn't be (note says why): not the same
   // as a request that is never sent. One that was refused (an expired token)
   // still has what that answer showed
@@ -79,20 +82,6 @@ export interface SecurityRunOptions extends Pick<SecurityTestOptions, 'environme
 export const securityRunMaxRequests = (requests: RunnableRequest[], rateLimitRequests?: number | null) =>
   requests.filter(({ request }) => isSafeToRepeat(request.method) && !isEventStreamRequest(request)).length * securityTestMaxRequests(rateLimitRequests);
 
-// a URL without its user name and password, and without its query's values. By
-// its text, so that one that can't be parsed (it starts with a variable) or
-// decoded (caf%E9) loses them too
-export const shownUrl = (url: string) => {
-  const bare = url
-    .replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^/?#]*@/i, '$1')
-    .replace(/([?&#][^=&#]*=)[^&#]*/g, '$1…');
-  try {
-    return decodeURIComponent(bare);
-  } catch {
-    return bare;
-  }
-};
-
 // for what leaves the app (a report, an AI client's answer): the API may echo
 // what it was sent, and a secret can be in the path
 const maskedUrl = (url: string, secrets: string[]) => {
@@ -100,7 +89,11 @@ const maskedUrl = (url: string, secrets: string[]) => {
   // (the values are gone from the rest, and a name can be a secret as well)
   return maskText(address, secrets) + rest.split(/([?&#]|=…)/).map(part => part && maskText(part, secrets)).join('');
 };
-export const maskedCheck = (check: SecurityCheck, secrets: string[]): SecurityCheck => ({ ...check, note: maskText(check.note, secrets) });
+export const maskedCheck = (check: SecurityCheck, secrets: string[]): SecurityCheck => ({
+  ...check,
+  note: maskText(check.note, secrets),
+  ...(check.clear ? { clear: check.clear.map(name => maskText(name, secrets)) } : {}),
+});
 export const maskedFinding = (finding: AuditFinding, secrets: string[]): AuditFinding => ({
   ...finding,
   detail: maskText(finding.detail, secrets),
@@ -181,6 +174,7 @@ export async function runSecurityChecks(requests: RunnableRequest[], { ignored =
       const [latest] = (await models.response.findByParentId(request._id)).sort((a, b) => b.created - a.created);
       if (latest && !latest.error && latest.statusCode) {
         item.outcome = 'audited';
+        item.statusCode = latest.statusCode;
         // (what it was sent with isn't at hand: what the collection has)
         const secrets = await secretsOf(request._id);
         item.url = maskedUrl(latest.url, secrets);

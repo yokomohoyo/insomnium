@@ -57,7 +57,7 @@ describe('<SecurityTestsPanel />', () => {
 
     fireEvent.click(getByRole('button', { name: 'Run Security Tests' }));
 
-    expect(getByText(/sends the request again up to 119 times/)).toBeTruthy();
+    expect(getByText(/sends the request again up to 129 times/)).toBeTruthy();
     expect(await screen.findByLabelText('shop.example.com', { exact: false })).toBeTruthy();
     expect(hostsOf).toHaveBeenCalledWith([request._id], ['env_ana']);
     fireEvent.click(getByRole('button', { name: 'Cancel' }));

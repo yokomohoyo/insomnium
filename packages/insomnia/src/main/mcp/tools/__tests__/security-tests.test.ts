@@ -40,7 +40,7 @@ describe('run_security_tests', () => {
     confirm.mockResolvedValue(false);
 
     expect(await call({ requestId })).toEqual({ body: { error: 'the user declined to run the security tests' }, isError: true });
-    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', method: 'GET', url: 'http://localhost/orders', hosts: ['localhost'], workspace: 'Shop', requests: 34 }, signal);
+    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', method: 'GET', url: 'http://localhost/orders', hosts: ['localhost'], workspace: 'Shop', requests: 44 }, signal);
   });
 
   it('says where it goes with the variables filled in, and no credential from them', async () => {
@@ -115,7 +115,7 @@ describe('run_security_tests', () => {
     await handlers.run_security_tests({ requestId }, { signal });
     await call({ requestId, rateLimitRequests: 0 });
 
-    expect(confirm.mock.calls.map(([run]) => run.requests)).toEqual([119, 19]);
+    expect(confirm.mock.calls.map(([run]) => run.requests)).toEqual([129, 29]);
   });
 
   it('takes only a plain yes for one', async () => {
@@ -235,7 +235,7 @@ describe('run_security_checks', () => {
     confirm.mockResolvedValue(false);
 
     expect(await callChecks({ parentId: folderId })).toEqual({ body: { error: 'the user declined to run the security checks' }, isError: true });
-    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', count: 2, hosts: ['localhost'], workspace: 'Shop', requests: 34 }, signal);
+    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', count: 2, hosts: ['localhost'], workspace: 'Shop', requests: 44 }, signal);
     expect(await models.response.all()).toEqual([]);
   });
 

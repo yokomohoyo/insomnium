@@ -113,7 +113,7 @@ describe('against a baseline', () => {
   const none = { high: 0, medium: 0, low: 0, info: 0 };
 
   it('fails on a new finding alone', () => {
-    const known = { known: 3, fresh: none, fixed: [] };
+    const known = { known: 3, fresh: none, fixed: [], unchecked: [] };
 
     expect(failsRun(summary({ high: 3 }), 'high', known)).toBe(false);
     expect(failsRun(summary({ high: 3 }), 'high', { ...known, fresh: { ...none, high: 1 } })).toBe(true);
@@ -135,13 +135,13 @@ describe('against a baseline', () => {
     ]);
 
     const fixed = [{ key: 'GET Orders / List', id: 'hsts-missing', title: 'No HSTS', evidence: 'Strict-Transport-Security', request: 'Orders / List' }];
-    expect(formatBaseline({ known: 2, fresh: { ...none, high: 1, low: 2 }, fixed })).toBe('Against the baseline: 3 new, 2 known, 1 no longer found\n  - Orders / List: No HSTS (Strict-Transport-Security)  [hsts-missing]');
-    expect(formatBaseline({ known: 2, fresh: none, fixed: [] })).toBe('Against the baseline: 0 new, 2 known');
+    expect(formatBaseline({ known: 2, fresh: { ...none, high: 1, low: 2 }, fixed, unchecked: [] })).toBe('Against the baseline: 3 new, 2 known, 1 no longer found\n  No longer found:\n  - Orders / List: No HSTS (Strict-Transport-Security)  [hsts-missing]');
+    expect(formatBaseline({ known: 2, fresh: none, fixed: [], unchecked: [] })).toBe('Against the baseline: 0 new, 2 known');
 
-    const lines = formatSecuritySummary(summary({ high: 2 }), 'high', { known: 2, fresh: none, fixed: [] }).split('\n');
+    const lines = formatSecuritySummary(summary({ high: 2 }), 'high', { known: 2, fresh: none, fixed: [], unchecked: [] }).split('\n');
     expect(lines).toContain('Against the baseline: 0 new, 2 known');
     expect(lines).toContain('Nothing new is high or worse');
-    expect(formatSecuritySummary(summary({ high: 2 }), 'high', { known: 1, fresh: { ...none, high: 1 }, fixed: [] })).toContain('Failed: a new finding is high or worse (--fail-on high)');
+    expect(formatSecuritySummary(summary({ high: 2 }), 'high', { known: 1, fresh: { ...none, high: 1 }, fixed: [], unchecked: [] })).toContain('Failed: a new finding is high or worse (--fail-on high)');
   });
 });
 
