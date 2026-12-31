@@ -1,0 +1,12 @@
+[
+  {
+    "what": "Environment variable",
+    "name": "API_KEY",
+    "why": "An MCP client's command runs without it: Insomnium passes on only the likes of PATH"
+  },
+  {
+    "what": "MCP root",
+    "name": "Files",
+    "why": "Insomnium doesn't tell a server which folders it can use"
+  }
+]

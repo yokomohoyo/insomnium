@@ -851,7 +851,6 @@
   "{count, plural, one {# OpenAPI Spec} other {# OpenAPI Specs}}": "{count, plural, other {# 件の OpenAPI 仕様}}",
   "{count, plural, one {# Request} other {# Requests}}": "{count, plural, other {# 件のリクエスト}}",
   "{count, plural, one {# Workspace} other {# Workspaces}}": "{count, plural, other {# 個のワークスペース}}",
-  "{environments, plural, one {# Environment} other {# Environments}} with {cookieJars, plural, one {# Cookie Jar} other {# Cookie Jars}}": "{environments, plural, other {# 個の環境}}と{cookieJars, plural, other {# 個の Cookie ジャー}}",
   "{environment} Responses": "{environment} のレスポンス",
   "{example}, or empty for this computer only": "{example}、またはこのコンピューターのみの場合は空",
   "{milliseconds} ms": "{milliseconds} ms",
@@ -965,5 +964,18 @@
   "Severity:": "重大度:",
   "Note:": "メモ:",
   "State:": "状態:",
-  "Reason:": "理由:"
+  "Reason:": "理由:",
+  "Add to \"{name}\"": "「{name}」に追加",
+  "Everything else in the file is imported.": "ファイルのそれ以外の内容はすべてインポートされます。",
+  "Import into": "インポート先",
+  "New Design Document": "新しいデザイン ドキュメント",
+  "Not imported": "インポートされないもの",
+  "Nothing to import was found.": "インポートするものが見つかりませんでした。",
+  "The file has {count, plural, one {# workspace} other {# workspaces}}: each becomes a new one in the project.": "ファイルには{count, plural, other {# 個のワークスペース}}があり、それぞれがプロジェクトの新しいワークスペースになります。",
+  "This makes a design document, with the spec and a request for each of its operations.": "仕様と、その各操作のリクエストを含むデザイン ドキュメントが作成されます。",
+  "{count, plural, one {# Cookie Jar} other {# Cookie Jars}}": "{count, plural, other {# 個の Cookie ジャー}}",
+  "{count, plural, one {# Environment} other {# Environments}}": "{count, plural, other {# 個の環境}}",
+  "{count, plural, one {# Folder} other {# Folders}}": "{count, plural, other {# 個のフォルダー}}",
+  "{format} resources to be imported:": "インポートする {format} リソース:",
+  "{names} and {count, plural, one {# more} other {# more}}": "{names}、ほか{count, plural, other {# 個}}"
 }

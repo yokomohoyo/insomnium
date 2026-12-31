@@ -53,6 +53,7 @@ describe('importRaw()', () => {
 
     await importResourcesToProject.importResourcesToProject({
       projectId: DEFAULT_PROJECT_ID,
+      _resources: scanResult.resources || [],
     });
 
     const workspacesCount = await workspace.count();
@@ -85,6 +86,7 @@ describe('importRaw()', () => {
 
     await importUtil.importResourcesToWorkspace({
       workspaceId: existingWorkspace._id,
+      resources: scanResult.resources || [],
     });
 
     const workspacesCount = await workspace.count();
@@ -112,6 +114,7 @@ describe('importRaw()', () => {
 
     await importResourcesToProject.importResourcesToProject({
       projectId: DEFAULT_PROJECT_ID,
+      _resources: scanResult.resources || [],
     });
 
     const workspacesCount = await workspace.count();
@@ -144,6 +147,7 @@ describe('importRaw()', () => {
 
     await importUtil.importResourcesToWorkspace({
       workspaceId: existingWorkspace._id,
+      resources: scanResult.resources || [],
     });
 
     const workspacesCount = await workspace.count();
@@ -173,6 +177,7 @@ describe('importRaw()', () => {
 
     await importUtil.importResourcesToWorkspace({
       workspaceId: existingWorkspace._id,
+      resources: scanResult.resources || [],
     });
 
     const workspacesCount = await workspace.count();
@@ -214,8 +219,8 @@ describe('importing as a new collection', () => {
   beforeEach(globalBeforeEach);
 
   it('gives environments made for the base one (as Bruno and Postman files have them) a base to be under', async () => {
-    await importUtil.scanResources({ content: JSON.stringify({ name: 'dev', _postman_variable_scope: 'environment', values: [{ key: 'base_url', value: 'https://dev.example.com', enabled: true }] }) });
-    await importResourcesToProject.importResourcesToProject({ projectId: DEFAULT_PROJECT_ID });
+    const { resources = [] } = await importUtil.scanResources({ content: JSON.stringify({ name: 'dev', _postman_variable_scope: 'environment', values: [{ key: 'base_url', value: 'https://dev.example.com', enabled: true }] }) });
+    await importResourcesToProject.importResourcesToProject({ projectId: DEFAULT_PROJECT_ID, _resources: resources });
 
     const [created] = await workspace.findByParentId(DEFAULT_PROJECT_ID);
     const base = await environment.getOrCreateForParentId(created._id);
@@ -225,13 +230,13 @@ describe('importing as a new collection', () => {
 
   it("keeps a format's order when it gives no sort keys, as a Postman collection or hand-written export doesn't", async () => {
     const names = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'];
-    await importUtil.scanResources({
+    const { resources = [] } = await importUtil.scanResources({
       content: JSON.stringify({
         info: { name: 'Ordered', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
         item: names.map(name => ({ name, request: { method: 'GET', url: `https://example.com/${name}` } })),
       }),
     });
-    await importResourcesToProject.importResourcesToProject({ projectId: DEFAULT_PROJECT_ID });
+    await importResourcesToProject.importResourcesToProject({ projectId: DEFAULT_PROJECT_ID, _resources: resources });
 
     const imported = await request.all();
     // no ties, which the sidebar and the runner break by id
@@ -275,16 +280,16 @@ resources:
   };
 
   it('point at the imported requests when imported as a new collection', async () => {
-    await importUtil.scanResources({ content: chained });
-    await importResourcesToProject.importResourcesToProject({ projectId: DEFAULT_PROJECT_ID });
+    const { resources = [] } = await importUtil.scanResources({ content: chained });
+    await importResourcesToProject.importResourcesToProject({ projectId: DEFAULT_PROJECT_ID, _resources: resources });
     const [created] = await workspace.findByParentId(DEFAULT_PROJECT_ID);
     await check(created._id);
   });
 
   it('point at the imported requests when imported into an existing collection', async () => {
     const existing = await workspace.create({ name: 'Mine', parentId: DEFAULT_PROJECT_ID });
-    await importUtil.scanResources({ content: chained });
-    await importUtil.importResourcesToWorkspace({ workspaceId: existing._id });
+    const { resources = [] } = await importUtil.scanResources({ content: chained });
+    await importUtil.importResourcesToWorkspace({ workspaceId: existing._id, resources });
     await check(existing._id);
   });
 });
@@ -306,8 +311,8 @@ resources:
     const base = await environment.getOrCreateForParentId(existing._id);
     await environment.update(base, { data: { token: 'mine' }, dataPropertyOrder: { '&': ['token'] } });
 
-    await importUtil.scanResources({ content: exported });
-    await importUtil.importResourcesToWorkspace({ workspaceId: existing._id });
+    const { resources = [] } = await importUtil.scanResources({ content: exported });
+    await importUtil.importResourcesToWorkspace({ workspaceId: existing._id, resources });
 
     const after = await environment.getOrCreateForParentId(existing._id);
     expect(after.data).toEqual({ token: 'mine', base_url: 'https://shop.example.com' });
@@ -318,13 +323,13 @@ resources:
   it("keeps a format's order when it gives no sort keys, as a curl list or Postman collection doesn't", async () => {
     const existing = await workspace.create({ name: 'Mine', parentId: DEFAULT_PROJECT_ID });
     const names = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'];
-    await importUtil.scanResources({
+    const { resources = [] } = await importUtil.scanResources({
       content: JSON.stringify({
         info: { name: 'Ordered', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },
         item: names.map(name => ({ name, request: { method: 'GET', url: `https://example.com/${name}` } })),
       }),
     });
-    await importUtil.importResourcesToWorkspace({ workspaceId: existing._id });
+    await importUtil.importResourcesToWorkspace({ workspaceId: existing._id, resources });
 
     // wherever the importer put them
     const imported = (await request.all()).filter(({ url }) => url.startsWith('https://example.com/'));
@@ -335,8 +340,8 @@ resources:
 
   it("keeps an export's own sort keys", async () => {
     const existing = await workspace.create({ name: 'Mine', parentId: DEFAULT_PROJECT_ID });
-    await importUtil.scanResources({ content: exported.replace("url: '{{ base_url }}/orders' }", "url: '{{ base_url }}/orders', metaSortKey: -42 }") });
-    await importUtil.importResourcesToWorkspace({ workspaceId: existing._id });
+    const { resources = [] } = await importUtil.scanResources({ content: exported.replace("url: '{{ base_url }}/orders' }", "url: '{{ base_url }}/orders', metaSortKey: -42 }") });
+    await importUtil.importResourcesToWorkspace({ workspaceId: existing._id, resources });
     expect((await request.findByParentId(existing._id))[0].metaSortKey).toBe(-42);
   });
 });
@@ -371,7 +376,7 @@ describe('importing several collections at once', () => {
 
   it('puts them all in the collection open, with the variables of each', async () => {
     const existing = await workspace.create({ name: 'Open', parentId: DEFAULT_PROJECT_ID });
-    await importUtil.importToWorkspace({ workspaceId: existing._id, resources: resources() });
+    await importUtil.importResourcesToWorkspace({ workspaceId: existing._id, resources: resources() });
     expect((await requestGroup.findByParentId(existing._id)).map(({ name }) => name).sort()).toEqual(['Folder a', 'Folder b']);
     expect((await environment.getOrCreateForParentId(existing._id)).data).toEqual({ a: 'a', b: 'b', who: 'a' });
   });

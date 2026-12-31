@@ -1,0 +1,7 @@
+[
+  {
+    "what": "Request body",
+    "name": "Test Request Unknown Body",
+    "why": "It's of a kind that isn't imported"
+  }
+]

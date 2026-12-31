@@ -1,0 +1,7 @@
+[
+  {
+    "what": "Pre-request script",
+    "name": "Get user",
+    "why": "It was turned off in Postman: it's kept as text in the description"
+  }
+]

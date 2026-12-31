@@ -1,6 +1,7 @@
 import { asLiteralField } from '../../../templating/literal';
 import { formParams } from '../../url/form-params';
 import type { Body, Converter, ImportRequest, PostData, UNKNOWN } from '../entities';
+import { reporter } from '../left-out';
 
 export const id = 'har';
 export const name = 'HAR 1.2';
@@ -120,12 +121,15 @@ const importRequest = (request: ImportRequest): ImportRequest => {
   };
 };
 
-export const convert: Converter = rawData => {
+export const convert: Converter = (rawData, report) => {
+  const leaveOut = reporter(report);
   requestCount = 1;
 
   try {
     const data = JSON.parse(rawData);
     const requests = extractRequests(data);
+    requests.filter(({ url }) => /^wss?:/i.test(String(url)))
+      .forEach(({ comment, url }) => leaveOut('WebSocket connection', comment || url, 'It comes in as an HTTP request: make a WebSocket request to open it'));
     // (recorded, so what looks like a template in one is text)
     return requests.map(importRequest).map(asLiteralField);
   } catch (error) {

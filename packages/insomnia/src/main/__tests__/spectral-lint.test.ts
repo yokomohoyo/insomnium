@@ -2,6 +2,8 @@
  * @jest-environment node
  */
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -45,6 +47,40 @@ describe('lintSpec()', () => {
 
   it('finds nothing wrong with the example a design document starts from', async () => {
     expect(codes(await lintSpec({ contents: petstoreExample }))).toEqual([]);
+  });
+
+  it('follows $refs into the document, and fetches or reads no other', async () => {
+    const asked: string[] = [];
+    const server = http.createServer((req, res) => {
+      asked.push(req.url || '');
+      res.end('type: object\n');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    // (what's read of a file shows in the problems found)
+    const file = path.join(dir, 'other.yaml');
+    fs.writeFileSync(file, 'a: 1\na: 2\n');
+    try {
+      const refs = [`http://127.0.0.1:${(server.address() as AddressInfo).port}/pet.yaml`, `${file.replace(/\\/g, '/')}`, './none.yaml#/Pet', '#/components/schemas/Pet'];
+      const contents = `openapi: 3.0.0
+info: {title: Pets, version: 1.0.0}
+paths:
+${refs.map((ref, index) => `  /pets${index}:
+    get:
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '${ref}'}, example: {id: text}}}}
+`).join('')}components:
+  schemas:
+    Pet: {type: object, properties: {id: {type: integer}}}
+`;
+      const diagnostics = await lintSpec({ contents, owasp: true });
+      expect(asked).toEqual([]);
+      expect(codes(diagnostics)).not.toContain('invalid-ref');
+      expect(codes(diagnostics)).not.toContain('parser');
+      // the one in the document says what the example has to be
+      expect(diagnostics.filter(({ code }) => code === 'oas3-valid-media-example').map(({ path }) => path[1])).toEqual(['/pets3']);
+    } finally {
+      server.close();
+    }
   });
 
   it('lints an AsyncAPI document with the built-in AsyncAPI rules', async () => {

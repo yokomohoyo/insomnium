@@ -2,10 +2,15 @@
 import fs from 'fs';
 import type { ActionFunction } from 'react-router-dom';
 
-import { fetchImportContentFromURI, scanResources, type ScanResult } from '../../common/import';
+import { cacheScan, fetchImportContentFromURI, leftOutOfWorkspace, scanResources, type ScanResult } from '../../common/import';
+import type { WorkspaceScope } from '../../models/workspace';
 import { guard } from '../../utils/guard';
+import type { LeftOut } from '../../utils/importers/left-out';
 
-export interface ScanForResourcesActionResult extends ScanResult { }
+export interface ScanForResourcesActionResult extends ScanResult {
+  // what's left out besides when it's added to the workspace the form names
+  notImportedInWorkspace?: LeftOut[];
+}
 
 // Windows tools often save with a byte order mark (Notepad and PowerShell 5.1
 // write UTF-8 with a BOM, and PowerShell's `>` writes UTF-16LE). Decode those
@@ -29,6 +34,8 @@ export const scanForResourcesAction: ActionFunction = async ({ request }): Promi
   const source = formData.get('importFrom');
   guard(typeof source === 'string', 'Source is required.');
   guard(['file', 'uri', 'clipboard'].includes(source), 'Unsupported import type');
+  // (a scan that fails leaves nothing for the next step to import)
+  cacheScan({});
 
   let content = '';
   if (source === 'uri') {
@@ -77,11 +84,18 @@ export const scanForResourcesAction: ActionFunction = async ({ request }): Promi
   }
 
   const result = await scanResources({ content });
+  cacheScan(result);
 
-  return result;
+  const workspaceId = formData.get('workspaceId');
+  return typeof workspaceId === 'string' && workspaceId
+    ? { ...result, notImportedInWorkspace: await leftOutOfWorkspace(result, workspaceId) }
+    : result;
 };
 
 export interface ImportResourcesActionResult {
   errors?: string[];
   done: boolean;
+  // where they went: the workspaces made, or the one added to
+  projectId?: string;
+  workspaces?: { _id: string; scope: WorkspaceScope }[];
 }

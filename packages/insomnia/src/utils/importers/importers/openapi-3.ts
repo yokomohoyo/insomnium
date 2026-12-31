@@ -5,7 +5,8 @@ import { parse as urlParse } from 'url';
 import YAML from 'yaml';
 
 import type { Authentication, Converter, Header, ImportRequest, Parameter } from '../entities';
-import { asLiteralDocument, exampleOfSchema, exampleText, givenValue, isObject, isSpecExtension, parametersOf, pathWithParamsAsVariables, propertiesOf, resolveRef, typeOf } from '../openapi-shared';
+import { reporter } from '../left-out';
+import { asLiteralDocument, exampleOfSchema, exampleText, givenValue, isObject, isSpecExtension, leaveOutOfSpec, parametersOf, pathWithParamsAsVariables, propertiesOf, resolveRef, typeOf } from '../openapi-shared';
 import { unthrowableParseJson } from '../utils';
 
 export const id = 'openapi3';
@@ -543,7 +544,7 @@ const getSecurityEnvVariables = (securitySchemeObject?: OpenAPIV3.SecurityScheme
  *
  * If multiple types are available, the one for which an example can be generated will be selected first (i.e. application/json)
  */
-const prepareBody = (endpointSchema: OpenAPIV3.OperationObject, document: OpenAPIV3.Document): ImportRequest['body'] => {
+const prepareBody = (endpointSchema: OpenAPIV3.OperationObject, document: OpenAPIV3.Document, onMissing?: (ref: unknown) => void): ImportRequest['body'] => {
   const content: OpenAPIV3.RequestBodyObject['content'] = resolveRef(endpointSchema.requestBody, document)?.content || {};
 
   const mimeTypes = Object.keys(content);
@@ -554,7 +555,13 @@ const prepareBody = (endpointSchema: OpenAPIV3.OperationObject, document: OpenAP
   });
 
   if (supportedMimeType && supportedMimeType.includes(MIMETYPE_JSON)) {
-    const example = exampleOfMedia(content[supportedMimeType], document);
+    let isMissing = false;
+    const found = exampleOfMedia(content[supportedMimeType], document, ref => {
+      isMissing = true;
+      onMissing?.(ref);
+    });
+    // (nothing's known of a body that's all in another file)
+    const example = isMissing && found === null ? undefined : found;
     // (an example can be given as the JSON's text)
     const text = typeof example === 'string' && isObject(unthrowableParseJson(example)) ? example : JSON.stringify(example, null, 2);
     return {
@@ -567,15 +574,15 @@ const prepareBody = (endpointSchema: OpenAPIV3.OperationObject, document: OpenAP
   if (!mimeType || mimeType === MIMETYPE_LITERALLY_ANYTHING) {
     return {};
   }
-  const params = FORM_MIME_TYPES.includes(mimeType) ? formFields(content[mimeType], document) : [];
+  const params = FORM_MIME_TYPES.includes(mimeType) ? formFields(content[mimeType], document, onMissing) : [];
   return {
     mimeType,
     ...(params.length ? { params } : {}),
   };
 };
 
-const exampleOfMedia = (media: OpenAPIV3.MediaTypeObject | undefined, document: OpenAPIV3.Document) =>
-  givenExample(media, document) ?? exampleOfSchema(media?.schema, { document, skipReadOnly: true });
+const exampleOfMedia = (media: OpenAPIV3.MediaTypeObject | undefined, document: OpenAPIV3.Document, onMissing?: (ref: unknown) => void) =>
+  givenExample(media, document) ?? exampleOfSchema(media?.schema, { document, skipReadOnly: true, onMissing });
 
 /**
  * The example a parameter or a body gives for itself, over its schema's
@@ -586,7 +593,10 @@ const givenExample = (item: Pick<OpenAPIV3.MediaTypeObject, 'example' | 'example
 /**
  * A form's fields, from the properties of its schema
  */
-const formFields = (media: OpenAPIV3.MediaTypeObject | undefined, document: OpenAPIV3.Document): Parameter[] => {
+const formFields = (media: OpenAPIV3.MediaTypeObject | undefined, document: OpenAPIV3.Document, onMissing?: (ref: unknown) => void): Parameter[] => {
+  if (onMissing) {
+    exampleOfSchema(media?.schema, { document, skipReadOnly: true, onMissing });
+  }
   const { properties, required } = propertiesOf(media?.schema, document);
   const given = givenExample(media, document);
   const values = isObject(given) ? given : {};
@@ -764,7 +774,7 @@ const parseOAuth2 = (scheme: OpenAPIV3.OAuth2SecurityScheme, selectedScopes: str
   }
 };
 
-export const convert: Converter = async rawData => {
+export const convert: Converter = async (rawData, report) => {
   // Reset
   requestCounts = {};
 
@@ -797,6 +807,20 @@ export const convert: Converter = async rawData => {
 
   const openapiEnvs = parseEnvs(baseEnv, apiDocument);
   const endpoints = parseEndpoints(apiDocument);
+  leaveOutOfSpec(apiDocument, apiDocument.components?.securitySchemes || {}, scheme => {
+    switch (scheme.type) {
+      case SECURITY_TYPE.HTTP:
+        return SUPPORTED_HTTP_AUTH_SCHEMES.includes(httpScheme(scheme));
+      case SECURITY_TYPE.OAUTH:
+        return Object.values(OAUTH_FLOWS).some(flow => flow === Object.keys(scheme.flows || {})[0]);
+      default:
+        return SUPPORTED_SECURITY_TYPES.includes(scheme.type);
+    }
+  }, operation => {
+    const missing: unknown[] = [];
+    prepareBody(operation as OpenAPIV3.OperationObject, apiDocument, ref => missing.push(ref));
+    return missing;
+  }, reporter(report));
 
   return [
     workspace,

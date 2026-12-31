@@ -1,15 +1,17 @@
-import { type ApiSpec, isApiSpec } from '../models/api-spec';
+import { isApiSpec } from '../models/api-spec';
+import { isCookieJar } from '../models/cookie-jar';
 import { isEnvironment } from '../models/environment';
 import { isFlow, remapRequests } from '../models/flow';
 import { isGrpcRequest } from '../models/grpc-request';
 import { type BaseModel, getModel } from '../models/index';
 import * as models from '../models/index';
+import { isRequestGroup } from '../models/request-group';
 import { isUnitTest } from '../models/unit-test';
-import { isWorkspace, type Workspace } from '../models/workspace';
-import { guard } from '../utils/guard';
+import { isDesign, isWorkspace, type Workspace } from '../models/workspace';
 import { refusalTextOf } from './access-matrix';
 import { database as db } from './database';
-import { isApiSpecImport, isSubEnvironmentResource, remapTemplateIds, remapTestUser, requestIdsOf, ResourceCache, sortKeyer, testUserJarsIn, withOwnIds } from './import';
+import { isSubEnvironmentResource, remapTemplateIds, remapTestUser, requestIdsOf, sortKeyer, specFields, specTextOf, testUserJarsIn, withOwnIds } from './import';
+import { usableCookies } from './imported-cookies';
 import { generateId } from './misc';
 import { ignoredRules } from './security-rules';
 import { testUserOf } from './test-users';
@@ -20,49 +22,33 @@ export const newIds = (resources: BaseModel[]) => new Map(resources.flatMap(reso
   return model ? [[resource._id, generateId(model.prefix)] as const] : [];
 }));
 
-export const importResourcesToNewWorkspace = async (projectId: string, _resources?: BaseModel[], workspaceToImport?: Workspace, ids?: Map<string, string>) => {
+// A format without collections (Postman's, Bruno's) has everything in one
+// folder, named as the collection was
+const nameOfOnlyFolder = (resources: BaseModel[]) => {
+  const ids = new Set(resources.map(({ _id }) => _id));
+  const roots = resources.filter(resource => !isEnvironment(resource) && !isCookieJar(resource) && !ids.has(resource.parentId));
+  return roots.length === 1 && isRequestGroup(roots[0]) && typeof roots[0].name === 'string' ? roots[0].name.trim() : '';
+};
 
-  const found = _resources || ResourceCache?.resources;
-  guard(found, 'No resources to import');
-  const resources = withOwnIds(found);
+export const importResourcesToNewWorkspace = async (projectId: string, _resources: BaseModel[], workspaceToImport?: Workspace, ids?: Map<string, string>) => {
+  const resources = withOwnIds(_resources);
   const ResourceIdMap = new Map<any, any>(ids || newIds(resources));
-  // in order to support import from api spec yaml
-  if (ResourceCache?.type?.id && isApiSpecImport(ResourceCache.type)) {
-    const newWorkspace = await models.workspace.create({
-      name: workspaceToImport?.name,
-      scope: 'design',
-      parentId: projectId,
-    });
-    await models.apiSpec.updateOrCreateForParentId(newWorkspace._id, {
-      contents: ResourceCache.content,
-      contentType: 'yaml',
-      fileName: workspaceToImport?.name,
-    });
-    return {
-      resources,
-      workspace: newWorkspace,
-    };
-  }
+  // its own spec, or one that names no workspace in the file
+  const specs = resources.filter(isApiSpec).filter(specTextOf);
+  const apiSpec = specs.find(({ parentId }) => parentId === workspaceToImport?._id) || specs[0];
   const refusalText = refusalTextOf(workspaceToImport);
   const newWorkspace = await models.workspace.create({
-    name: workspaceToImport?.name || 'Imported Workspace',
-    scope: workspaceToImport?.scope || 'collection',
+    name: workspaceToImport?.name || nameOfOnlyFolder(resources) || 'Imported Workspace',
+    ...(typeof workspaceToImport?.description === 'string' ? { description: workspaceToImport.description } : {}),
+    scope: workspaceToImport ? workspaceToImport.scope || 'collection' : apiSpec ? 'design' : 'collection',
     parentId: projectId,
     // the Security tab's rules the collection ignores come with it
     securityIgnoredRules: ignoredRules(workspaceToImport?.securityIgnoredRules),
     ...(refusalText ? { accessRefusalText: refusalText } : {}),
   });
-  const apiSpec = resources.find(r => r.type === 'ApiSpec' && r.parentId === workspaceToImport?._id) as ApiSpec;
-  const hasApiSpec = newWorkspace.scope === 'design' && isApiSpec(apiSpec);
-  // if workspace is not in the resources, there will be no apiSpec, if resource type is set to api spec this could cause a bug
-  if (hasApiSpec) {
+  if (apiSpec && isDesign(newWorkspace)) {
     // TODO: will overwrite existing api spec, not needed after migrate hack is removed
-    await models.apiSpec.updateOrCreateForParentId(newWorkspace._id, {
-      contents: apiSpec.contents,
-      contentType: apiSpec.contentType,
-      fileName: workspaceToImport?.name,
-    });
-
+    await models.apiSpec.updateOrCreateForParentId(newWorkspace._id, { ...specFields(apiSpec), fileName: newWorkspace.name });
   }
 
   // If we're importing into a new workspace
@@ -125,6 +111,7 @@ export const importResourcesToNewWorkspace = async (projectId: string, _resource
       } else {
         await db.docCreate(model.type, {
           ...resource,
+          ...(isCookieJar(resource) ? { cookies: (await usableCookies(resource)).cookies } : {}),
           _id: ResourceIdMap.get(resource._id),
           parentId: parentOf(resource),
         });

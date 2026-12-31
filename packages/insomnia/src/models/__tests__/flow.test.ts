@@ -56,8 +56,8 @@ describe('flows', () => {
     const exported = await exportWorkspacesData([workspace], false, 'json');
     expect(JSON.parse(exported).resources).toEqual(expect.arrayContaining([expect.objectContaining({ _type: 'flow', name: 'flow' })]));
 
-    await scanResources({ content: exported });
-    await importResourcesToProject({ projectId: DEFAULT_PROJECT_ID });
+    const { resources = [] } = await scanResources({ content: exported });
+    await importResourcesToProject({ projectId: DEFAULT_PROJECT_ID, _resources: resources });
     const importedWorkspace = (await models.workspace.findByParentId(DEFAULT_PROJECT_ID)).find(candidate => candidate._id !== workspace._id);
     expect(importedWorkspace).toBeTruthy();
     const importedRequest = (await models.request.findByParentId(importedWorkspace!._id))[0];

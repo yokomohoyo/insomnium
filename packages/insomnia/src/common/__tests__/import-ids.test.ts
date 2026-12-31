@@ -5,7 +5,7 @@ import type { BaseModel } from '../../models';
 import * as models from '../../models';
 import { DEFAULT_PROJECT_ID } from '../../models/project';
 import { database as db } from '../database';
-import { fetchImportContentFromURI, importResourcesToWorkspace, scanResources } from '../import';
+import { fetchImportContentFromURI, importResourcesToWorkspace, leftOutOfWorkspace, scanResources } from '../import';
 import { importResourcesToProject } from '../importResourcesToProject';
 
 const exported = (...resources: object[]) => JSON.stringify({ _type: 'export', __export_format: 4, resources });
@@ -107,13 +107,15 @@ describe('an import', () => {
       expect((await models.cookieJar.getForSending(created._id, ann._id)).cookies).toEqual([]);
     });
 
-    it('does so in a collection that is there, whose own refusal text stays', async () => {
+    it('does so in a collection that is there, whose refusal text is not changed', async () => {
       const [without, withText] = [await models.workspace.create({ parentId: DEFAULT_PROJECT_ID }), await models.workspace.create({ parentId: DEFAULT_PROJECT_ID, accessRefusalText: 'mine' })];
       for (const { _id: workspaceId } of [without, withText]) {
         await importResourcesToWorkspace({ workspaceId, resources: await file() });
         await expectImported(workspaceId);
       }
-      expect((await models.workspace.getById(without._id))?.accessRefusalText).toBe('not allowed');
+      expect(await models.workspace.getById(without._id)).not.toHaveProperty('accessRefusalText');
+      const { workspaces } = await scanResources({ content: exported({ _type: 'workspace', _id: 'wrk_a', name: 'New', accessRefusalText: 'not allowed' }) });
+      expect(await leftOutOfWorkspace({ workspaces }, without._id)).toEqual([expect.objectContaining({ what: 'Refusal text' })]);
       expect((await models.workspace.getById(withText._id))?.accessRefusalText).toBe('mine');
     });
   });

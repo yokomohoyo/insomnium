@@ -1,5 +1,6 @@
 import { quoteVariableNames, translateDynamicVariables } from '../../../templating/faker-functions';
 import { type Converter, GLOBAL_ENVIRONMENT_IMPORT_ID, type ImportRequest } from '../entities';
+import { reporter } from '../left-out';
 import { withTagsAsText } from '../utils';
 
 export const id = 'postman-environment';
@@ -22,7 +23,8 @@ type Data = {
   [key in EnvVar['key']]: EnvVar['value'];
 };
 
-export const convert: Converter<Data> = rawData => {
+export const convert: Converter<Data> = (rawData, report) => {
+  const leaveOut = reporter(report);
   try {
     const { _postman_variable_scope, name, values } = JSON.parse(
       rawData,
@@ -42,6 +44,7 @@ export const convert: Converter<Data> = rawData => {
         name: name || (globals ? 'Postman Globals' : 'Postman Environment'),
         data: values.reduce((accumulator, { enabled, key, value }) => {
           if (!enabled) {
+            leaveOut('Variable', key, 'It was turned off in Postman');
             return accumulator;
           }
           return {

@@ -8,17 +8,22 @@ import React, {
   useState,
 } from 'react';
 import { OverlayContainer, useDrop } from 'react-aria';
-import { useFetcher } from 'react-router-dom';
+import { useFetcher, useNavigate, useParams } from 'react-router-dom';
 import styled from 'styled-components';
 
 import { t } from '../../../common/i18n';
+import { isApiSpecImport } from '../../../common/import';
+import { isRequestGroup } from '../../../models/request-group';
+import { isDesign } from '../../../models/workspace';
 import type {
   ImportResourcesActionResult,
   ScanForResourcesActionResult,
 } from '../../routes/import';
+import { debugPath, projectPath, workspaceHomePath } from '../../routes/paths';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
 import { ModalHeader } from '../base/modal-header';
 import { Button } from '../themed-button';
+import { LeftOutList } from './import-left-out';
 
 const Pill = styled.div({
   display: 'flex',
@@ -38,6 +43,10 @@ const RadioGroup = styled.div({
   'input[type="radio"]:checked ~ label': {
     backgroundColor: 'var(--color-bg)',
     boxShadow: '0 0 5px 1px var(--hl-xs)',
+  },
+  // the input itself is hidden, so its label shows the keyboard's focus
+  'input[type="radio"]:focus-visible ~ label': {
+    outline: '1px solid var(--color-surprise)',
   },
 });
 
@@ -429,6 +438,10 @@ const CurlIcon = (props: React.SVGProps<SVGSVGElement>) => {
   );
 };
 
+// where the import goes: a collection (or document) of its own, or the one the
+// dialog was opened for
+type Destination = 'new' | 'existing';
+
 interface ImportModalProps extends ModalProps {
   organizationId: string;
   projectName: string;
@@ -438,6 +451,10 @@ interface ImportModalProps extends ModalProps {
   defaultProjectId?: string;
   // undefined when in workspace selection page
   defaultWorkspaceId?: string;
+  // which is chosen first, when there's a workspace to add to
+  defaultDestination?: Destination;
+  // the app is about to open what was imported: to close what the dialog is over
+  onOpenResult?: () => void;
   from:
   | {
     type: 'file';
@@ -456,37 +473,68 @@ export const ImportModal: FC<ImportModalProps> = ({
   workspaceName,
   defaultProjectId,
   defaultWorkspaceId,
+  defaultDestination = 'existing',
   organizationId,
   from,
   onHide,
+  onOpenResult,
 }) => {
   const modalRef = useRef<ModalHandle>(null);
   const scanResourcesFetcher = useFetcher<ScanForResourcesActionResult>();
   const importFetcher = useFetcher<ImportResourcesActionResult>();
+  const navigate = useNavigate();
+  const { projectId: openProjectId, workspaceId: openWorkspaceId } = useParams();
+  const [chosen, setChosen] = useState<Destination>(defaultDestination);
   useEffect(() => {
     modalRef.current?.show();
   }, []);
 
+  const result = importFetcher.data;
+  const isFinished = useRef(false);
   useEffect(() => {
-    if (importFetcher?.data?.done === true) {
-      modalRef.current?.hide();
+    // (once: the page it opens renders this again before the dialog is gone)
+    if (!result?.done || isFinished.current) {
+      return;
     }
-  }, [importFetcher.data]);
-  // allow workspace import if there is only one workspace
-  const totalWorkspaces = scanResourcesFetcher.data?.workspaces?.length || 0;
-  const shouldImportToWorkspace = !!defaultWorkspaceId && totalWorkspaces <= 1;
-  const header = shouldImportToWorkspace ? t('Import to "{name}" Workspace', { name: workspaceName || '' }) : t('Import to "{name}" Project', { name: projectName });
+    isFinished.current = true;
+    const { projectId = defaultProjectId, workspaces = [] } = result;
+    const [workspace] = workspaces;
+    let path = '';
+    if (workspaces.length === 1) {
+      const ids = { organizationId, projectId, workspaceId: workspace._id };
+      if (workspace._id !== openWorkspaceId) {
+        // a collection added to opens on the requests it now has
+        path = workspace._id === defaultWorkspaceId ? debugPath(ids) : workspaceHomePath(ids, workspace);
+      }
+    } else if (workspaces.length > 1 && (openWorkspaceId || openProjectId !== projectId)) {
+      path = projectPath({ organizationId, projectId });
+    }
+    if (path) {
+      navigate(path);
+      onOpenResult?.();
+    }
+    modalRef.current?.hide();
+  }, [result, defaultProjectId, defaultWorkspaceId, navigate, onOpenResult, openProjectId, openWorkspaceId, organizationId]);
+
+  const scanResult = scanResourcesFetcher.data;
+  // several collections can't go in one
+  const canAdd = !!defaultWorkspaceId && (scanResult?.workspaces?.length || 0) <= 1;
+  const destination = canAdd ? chosen : 'new';
+  const header = destination === 'existing' ? t('Import to "{name}" Workspace', { name: workspaceName || '' }) : t('Import to "{name}" Project', { name: projectName });
   return (
     <OverlayContainer onClick={e => e.stopPropagation()}>
       <Modal ref={modalRef} onHide={onHide} wide>
-        <ModalHeader>{header}</ModalHeader>
-        {scanResourcesFetcher.data && scanResourcesFetcher.data.errors.length === 0 ? (
+        <ModalHeader><span style={{ overflowWrap: 'anywhere' }}>{header}</span></ModalHeader>
+        {scanResult && scanResult.errors.length === 0 ? (
           <ImportResourcesForm
             organizationId={organizationId}
             defaultProjectId={defaultProjectId}
-            defaultWorkspaceId={shouldImportToWorkspace ? defaultWorkspaceId : ''}
-            scanResult={scanResourcesFetcher.data}
-            errors={importFetcher.data?.errors}
+            workspaceId={canAdd ? defaultWorkspaceId : ''}
+            workspaceName={workspaceName || ''}
+            destination={destination}
+            onChooseDestination={setChosen}
+            scanResult={scanResult}
+            errors={result?.errors}
             disabled={importFetcher.state !== 'idle'}
             onSubmit={e => {
               e.preventDefault();
@@ -499,7 +547,8 @@ export const ImportModal: FC<ImportModalProps> = ({
         ) : (
           <ScanResourcesForm
             from={from}
-            errors={scanResourcesFetcher.data?.errors}
+            workspaceId={defaultWorkspaceId}
+            errors={scanResult?.errors}
             onSubmit={e => {
               e.preventDefault();
               scanResourcesFetcher.submit(e.currentTarget, {
@@ -517,10 +566,13 @@ export const ImportModal: FC<ImportModalProps> = ({
 const ScanResourcesForm = ({
   onSubmit,
   from,
+  workspaceId,
   errors,
 }: {
   onSubmit?: (e: React.FormEvent<HTMLFormElement>) => void;
   from?: ImportModalProps['from'];
+  // the one it could be added to, for the scan to say what that leaves out
+  workspaceId?: string;
   errors?: string[];
 }) => {
   const id = useId();
@@ -546,6 +598,7 @@ const ScanResourcesForm = ({
           gap: 'var(--padding-sm)',
         }}
       >
+        <input type="hidden" name="workspaceId" value={workspaceId || ''} />
         <Fieldset>
           <RadioGroup>
             <Radio
@@ -687,10 +740,26 @@ const ImportTypeTitle = styled.div({
   gap: 'var(--padding-sm)',
 });
 
+// each format by what its importer's id has in it, with its name and icon
+const formats: { id: string; name: string; icon: ReactNode }[] = [
+  { id: 'insomnia', name: 'Insomnium', icon: <InsomniaIcon width={24} height={24} /> },
+  { id: 'postman', name: 'Postman', icon: <PostmanIcon width={24} height={24} /> },
+  { id: 'hoppscotch', name: 'Hoppscotch', icon: <HoppscotchIcon width={24} height={24} /> },
+  { id: 'bruno', name: 'Bruno', icon: <i className="fa-regular fa-file fa-lg" /> },
+  { id: 'swagger', name: 'Swagger', icon: <SwaggerIcon width={24} height={24} /> },
+  { id: 'openapi', name: 'OpenAPI', icon: <OpenAPIIcon width={24} height={24} /> },
+  { id: 'wsdl', name: 'WSDL', icon: <i className="fa-regular fa-file fa-lg" /> },
+  { id: 'har', name: 'HAR', icon: <i className="fa-regular fa-file fa-lg" /> },
+  { id: 'curl', name: 'cURL', icon: <CurlIcon width={24} height={24} /> },
+];
+
 const ImportResourcesForm = ({
   scanResult,
   defaultProjectId,
-  defaultWorkspaceId,
+  workspaceId,
+  workspaceName,
+  destination,
+  onChooseDestination,
   organizationId,
   onSubmit,
   errors,
@@ -699,13 +768,41 @@ const ImportResourcesForm = ({
   scanResult: ScanForResourcesActionResult;
   organizationId: string;
   defaultProjectId?: string;
-  defaultWorkspaceId?: string;
+  // the one it can be added to, or empty
+  workspaceId: string;
+  workspaceName: string;
+  destination: Destination;
+  onChooseDestination: (destination: Destination) => void;
   errors?: string[];
   onSubmit?: (e: React.FormEvent<HTMLFormElement>) => void;
   disabled: boolean;
 }
 ) => {
   const id = useId();
+  const foundId = useId();
+  const { type, workspaces = [], requests = [], apiSpecs = [], environments = [], cookieJars = [], unitTestSuites = [], unitTests = [], resources = [] } = scanResult;
+  const format = formats.find(format => type?.id.includes(format.id));
+  const folders = resources.filter(isRequestGroup).length;
+  const isApiSpecFile = !!type && isApiSpecImport(type);
+  const isDocument = isApiSpecFile || (workspaces.length === 1 && isDesign(workspaces[0]));
+  const isAdding = destination === 'existing';
+  const notInWorkspace = isAdding && scanResult.notImportedInWorkspace || [];
+  // (the specs that don't go in are in the list below)
+  const specs = apiSpecs.length - notInWorkspace.filter(({ what }) => what === 'API spec').length;
+  const found = [
+    !isAdding && workspaces.length && t('{count, plural, one {# Workspace} other {# Workspaces}}', { count: workspaces.length }),
+    folders && t('{count, plural, one {# Folder} other {# Folders}}', { count: folders }),
+    requests.length && t('{count, plural, one {# Request} other {# Requests}}', { count: requests.length }),
+    specs > 0 && t('{count, plural, one {# OpenAPI Spec} other {# OpenAPI Specs}}', { count: specs }),
+    environments.length && t('{count, plural, one {# Environment} other {# Environments}}', { count: environments.length }),
+    cookieJars.length && t('{count, plural, one {# Cookie Jar} other {# Cookie Jars}}', { count: cookieJars.length }),
+    unitTestSuites.length && t('{suites, plural, one {# Test Suite} other {# Test Suites}} with {tests, plural, one {# Test} other {# Tests}}', {
+      suites: unitTestSuites.length,
+      tests: unitTests.length,
+    }),
+  ].flatMap(text => text || []);
+  const isEmpty = resources.length === 0;
+  const notImported = [...scanResult.notImported || [], ...notInWorkspace];
 
   return (
     <Fragment>
@@ -714,6 +811,8 @@ const ImportResourcesForm = ({
           display: 'flex',
           flexDirection: 'column',
           gap: 'var(--padding-md)',
+          minHeight: 0,
+          overflowY: 'auto',
         }}
       >
         <form
@@ -724,147 +823,64 @@ const ImportResourcesForm = ({
         >
           <input hidden name="organizationId" readOnly value={organizationId} />
           <input hidden name="projectId" readOnly value={defaultProjectId} />
-          <input hidden name="workspaceId" readOnly value={defaultWorkspaceId} />
+          <input hidden name="workspaceId" readOnly value={isAdding ? workspaceId : ''} />
+          {workspaceId && !isEmpty && (
+            <Fieldset>
+              <legend>{t('Import into')}</legend>
+              <RadioGroup style={{ flexWrap: 'wrap' }}>
+                <Radio
+                  name="destination"
+                  value="new"
+                  checked={!isAdding}
+                  onChange={() => onChooseDestination('new')}
+                >
+                  <i className="fa fa-plus" />
+                  {isDocument ? t('New Design Document') : t('New Collection')}
+                </Radio>
+                <Radio
+                  name="destination"
+                  value="existing"
+                  checked={isAdding}
+                  onChange={() => onChooseDestination('existing')}
+                >
+                  <i className="fa fa-file-import" />
+                  <span style={{ overflowWrap: 'anywhere' }}>{t('Add to "{name}"', { name: workspaceName })}</span>
+                </Radio>
+              </RadioGroup>
+            </Fieldset>
+          )}
         </form>
-        <table className="table--fancy table--outlined margin-top-sm">
-          <thead>
-            <tr className="table--no-outline-row">
-              <th>
-                <ImportTypeTitle>
-                  {scanResult.type?.id.includes('insomnia') && (
-                    <Fragment>
-                      <InsomniaIcon width={24} height={24} />
-                      Insomnium
-                    </Fragment>
-                  )}
-                  {scanResult.type?.id.includes('postman') && (
-                    <Fragment>
-                      <PostmanIcon width={24} height={24} />
-                      Postman
-                    </Fragment>
-                  )}
-                  {scanResult.type?.id.includes('hoppscotch') && (
-                    <Fragment>
-                      <HoppscotchIcon width={24} height={24} />
-                      Hoppscotch
-                    </Fragment>
-                  )}
-                  {scanResult.type?.id === 'bruno' && (
-                    <Fragment>
-                      <i className="fa-regular fa-file fa-lg" />
-                      Bruno
-                    </Fragment>
-                  )}
-                  {scanResult.type?.id.includes('swagger') && (
-                    <Fragment>
-                      <SwaggerIcon width={24} height={24} />
-                      Swagger
-                    </Fragment>
-                  )}
-                  {scanResult.type?.id.includes('openapi') && (
-                    <Fragment>
-                      <OpenAPIIcon width={24} height={24} />
-                      OpenAPI
-                    </Fragment>
-                  )}
-                  {scanResult.type?.id.includes('wsdl') && (
-                    <Fragment>
-                      <i className="fa-regular fa-file fa-lg" />
-                      WSDL
-                    </Fragment>
-                  )}
-                  {scanResult.type?.id.includes('har') && (
-                    <Fragment>
-                      <i className="fa-regular fa-file fa-lg" />
-                      HAR
-                    </Fragment>
-                  )}
-                  {scanResult.type?.id.includes('curl') && (
-                    <Fragment>
-                      <CurlIcon width={24} height={24} />
-                      cURL
-                    </Fragment>
-                  )}{' '}
-                  resources to be imported:
-                </ImportTypeTitle>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {scanResult.workspaces && scanResult.workspaces?.length > 0 && (
-              <tr
-                key={scanResult.workspaces[0]._id}
-                className="table--no-outline-row"
-              >
-                <td>
-                  {t('{count, plural, one {# Workspace} other {# Workspaces}}', { count: scanResult.workspaces.length })}
-                </td>
-              </tr>
-            )}
-            {scanResult.requests && scanResult.requests?.length > 0 && (
-              <tr
-                key={scanResult.requests[0]._id}
-                className="table--no-outline-row"
-              >
-                <td>
-                  {t('{count, plural, one {# Request} other {# Requests}}', { count: scanResult.requests.length })}
-                </td>
-              </tr>
-            )}
-            {scanResult.apiSpecs && scanResult.apiSpecs?.length > 0 && (
-              <tr
-                key={scanResult.apiSpecs[0]._id}
-                className="table--no-outline-row"
-              >
-                <td>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 'var(--padding-md)',
-                    }}
-                  >
-                    {t('{count, plural, one {# OpenAPI Spec} other {# OpenAPI Specs}}', { count: scanResult.apiSpecs.length })}
-                  </div>
-                </td>
-              </tr>
-            )}
-            {scanResult.environments &&
-              scanResult.environments.length > 0 && (
-              <tr className="table--no-outline-row">
-                <td>
-                  {t('{environments, plural, one {# Environment} other {# Environments}} with {cookieJars, plural, one {# Cookie Jar} other {# Cookie Jars}}', {
-                    environments: scanResult.environments.length,
-                    cookieJars: scanResult.cookieJars?.length ?? 0,
-                  })}
-                </td>
-              </tr>
-            )}
-            {scanResult.unitTestSuites &&
-              scanResult.unitTestSuites?.length > 0 && (
-              <tr className="table--no-outline-row">
-                <td>
-                  {t('{suites, plural, one {# Test Suite} other {# Test Suites}} with {tests, plural, one {# Test} other {# Tests}}', {
-                    suites: scanResult.unitTestSuites.length,
-                    tests: scanResult.unitTests?.length ?? 0,
-                  })}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <div>
-        {errors && errors.length > 0 && (
-          <div className="notice error margin-top-sm">
-            <p>
-              <strong>{t('Error while importing to Insomnium:')}</strong>
-              {errors[0]}
-            </p>
+        {workspaces.length > 1 && (
+          <p className="m-0">{t('The file has {count, plural, one {# workspace} other {# workspaces}}: each becomes a new one in the project.', { count: workspaces.length })}</p>
+        )}
+        {isApiSpecFile && !isAdding && (
+          <p className="m-0">{t('This makes a design document, with the spec and a request for each of its operations.')}</p>
+        )}
+        {isEmpty ? (
+          <p className="m-0">{t('Nothing to import was found.')}</p>
+        ) : (
+          <div className="rounded-md border border-solid border-[--hl-md]">
+            <ImportTypeTitle id={foundId} className="p-[--padding-sm] border-0 border-b border-solid border-[--hl-md]">
+              {format?.icon}
+              <strong>{t('{format} resources to be imported:', { format: format?.name || type?.name || '' })}</strong>
+            </ImportTypeTitle>
+            {/* (side by side, so what isn't imported shows in a small window too) */}
+            <ul aria-labelledby={foundId} className="p-[--padding-sm] grid gap-2 grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]">
+              {found.map(text => <li key={text}>{text}</li>)}
+            </ul>
           </div>
         )}
+        <LeftOutList items={notImported} restIsImported={!isEmpty} />
       </div>
+
+      {errors && errors.length > 0 && (
+        <div className="notice error">
+          <p>
+            <strong>{t('Error while importing to Insomnium:')}</strong>{' '}
+            {errors[0]}
+          </p>
+        </div>
+      )}
 
       <div
         style={{
@@ -879,7 +895,7 @@ const ImportResourcesForm = ({
           variant="contained"
           bg="surprise"
           type="submit"
-          disabled={disabled}
+          disabled={disabled || isEmpty}
           style={{
             height: '40px',
             gap: 'var(--padding-sm)',

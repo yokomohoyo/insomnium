@@ -851,7 +851,6 @@
   "{count, plural, one {# OpenAPI Spec} other {# OpenAPI Specs}}": "{count, plural, one {# spécification OpenAPI} other {# spécifications OpenAPI}}",
   "{count, plural, one {# Request} other {# Requests}}": "{count, plural, one {# requête} other {# requêtes}}",
   "{count, plural, one {# Workspace} other {# Workspaces}}": "{count, plural, one {# espace de travail} other {# espaces de travail}}",
-  "{environments, plural, one {# Environment} other {# Environments}} with {cookieJars, plural, one {# Cookie Jar} other {# Cookie Jars}}": "{environments, plural, one {# environnement} other {# environnements}} avec {cookieJars, plural, one {# magasin de cookies} other {# magasins de cookies}}",
   "{environment} Responses": "Réponses de {environment}",
   "{example}, or empty for this computer only": "{example}, ou vide pour cet ordinateur uniquement",
   "{milliseconds} ms": "{milliseconds} ms",
@@ -965,5 +964,18 @@
   "Severity:": "Gravité :",
   "Note:": "Note :",
   "State:": "État :",
-  "Reason:": "Raison :"
+  "Reason:": "Raison :",
+  "Add to \"{name}\"": "Ajouter à « {name} »",
+  "Everything else in the file is imported.": "Tout le reste du fichier est importé.",
+  "Import into": "Importer dans",
+  "New Design Document": "Nouveau document de conception",
+  "Not imported": "Non importé",
+  "Nothing to import was found.": "Rien à importer n'a été trouvé.",
+  "The file has {count, plural, one {# workspace} other {# workspaces}}: each becomes a new one in the project.": "Le fichier contient {count, plural, one {# espace de travail} other {# espaces de travail}} : chacun en devient un nouveau dans le projet.",
+  "This makes a design document, with the spec and a request for each of its operations.": "Cela crée un document de conception, avec la spécification et une requête pour chacune de ses opérations.",
+  "{count, plural, one {# Cookie Jar} other {# Cookie Jars}}": "{count, plural, one {# magasin de cookies} other {# magasins de cookies}}",
+  "{count, plural, one {# Environment} other {# Environments}}": "{count, plural, one {# environnement} other {# environnements}}",
+  "{count, plural, one {# Folder} other {# Folders}}": "{count, plural, one {# dossier} other {# dossiers}}",
+  "{format} resources to be imported:": "Ressources {format} à importer :",
+  "{names} and {count, plural, one {# more} other {# more}}": "{names} et {count, plural, one {# autre} other {# autres}}"
 }

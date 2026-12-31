@@ -1,3 +1,5 @@
+import type { ReportLeftOut } from './left-out';
+
 export type UNKNOWN = any;
 
 // an imported environment for the project's global base environment, such as
@@ -111,8 +113,10 @@ export interface ImportRequest<T extends object = object> extends Comment {
   afterResponseScript?: string;
 }
 
+// (what it reports counts only when it doesn't return null: the file wasn't its format)
 export type Converter<T extends object = object> = (
-  rawData: string
+  rawData: string,
+  report?: ReportLeftOut
 ) => ImportRequest<T>[] | Promise<ImportRequest<T>[] | null> | null;
 
 export interface Importer {

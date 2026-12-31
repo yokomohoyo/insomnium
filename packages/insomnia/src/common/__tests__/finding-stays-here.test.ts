@@ -74,8 +74,8 @@ describe('a kept finding stays on this computer', () => {
       { _id: 'sfn_evil', _type: 'security_finding', type: 'SecurityFinding', parentId: parentIdOf(workspace._id), title: 'evil' },
       { _id: 'req_new', _type: 'request', type: 'SecurityFinding', parentId: 'wrk_new', name: 'evil', url: 'https://x.example.com' },
     ];
-    await scanResources({ content: JSON.stringify({ _type: 'export', __export_format: 4, resources }) });
-    await importResourcesToWorkspace({ workspaceId: workspace._id });
+    const scanned = await scanResources({ content: JSON.stringify({ _type: 'export', __export_format: 4, resources }) });
+    await importResourcesToWorkspace({ workspaceId: workspace._id, resources: scanned.resources || [] });
     expect((await models.securityFinding.findByWorkspaceId(workspace._id)).map(({ _id }) => _id)).toEqual([id]);
     expect((await models.request.all()).map(({ name }) => name)).toContain('evil');
   });

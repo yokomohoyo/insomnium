@@ -1,0 +1,60 @@
+[
+  {
+    "what": "Secret variable",
+    "name": "apiKey",
+    "why": "Bruno's export doesn't have its value: fill it in"
+  },
+  {
+    "what": "Variable",
+    "name": "unused",
+    "why": "It was turned off in Bruno"
+  },
+  {
+    "what": "Pre-request script",
+    "name": "Pet Store",
+    "why": "Insomnium doesn't run it: it's kept as text in the description"
+  },
+  {
+    "what": "Script file",
+    "name": "helpers.js"
+  },
+  {
+    "what": "Test script",
+    "name": "Pets",
+    "why": "Insomnium doesn't run it: it's kept as text in the description"
+  },
+  {
+    "what": "Post-response script",
+    "name": "Get pet",
+    "why": "Insomnium doesn't run it: it's kept as text in the description"
+  },
+  {
+    "what": "Test script",
+    "name": "Get pet",
+    "why": "Insomnium doesn't run it: it's kept as text in the description"
+  },
+  {
+    "what": "Post-response variable",
+    "name": "petName",
+    "why": "Insomnium doesn't set it: it's kept as text in the description"
+  },
+  {
+    "what": "Assertion",
+    "name": "Get pet",
+    "why": "Insomnium has no check like it: it's kept as text in the description"
+  },
+  {
+    "what": "Assertion",
+    "name": "Get pet",
+    "why": "Insomnium has no check like it: it's kept as text in the description"
+  },
+  {
+    "what": "Variable",
+    "name": "off",
+    "why": "It was turned off in Bruno"
+  },
+  {
+    "what": "WebSocket request",
+    "name": "A WebSocket, left out"
+  }
+]

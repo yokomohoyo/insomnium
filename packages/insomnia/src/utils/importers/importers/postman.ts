@@ -1,5 +1,6 @@
 import { quoteVariableNames, translateDynamicVariables } from '../../../templating/faker-functions';
 import type { Converter, ImportRequest, Parameter } from '../entities';
+import { KEPT_AS_TEXT, type LeaveOut, reporter, shownName, TOKEN_IN_HEADER } from '../left-out';
 import { type InheritedScript, scriptAsText, withInheritedScripts } from '../scripts';
 import { withTagsAsText } from '../utils';
 import type {
@@ -98,6 +99,12 @@ const RAW_CONTENT_TYPES: Record<string, string> = {
   text: 'text/plain',
 };
 
+const TURNED_OFF = 'It was turned off in Postman';
+
+// the bodies importBody and the auths importAuthentication bring in
+const BODY_MODES = ['raw', 'urlencoded', 'formdata', 'graphql', 'file'];
+const AUTH_TYPES = ['awsv4', 'basic', 'bearer', 'digest', 'oauth1', 'oauth2', 'apikey', 'jwt', 'edgegrid', 'hawk', 'ntlm'];
+
 const isNamed = (name: string) => ({ key }: Header) => key?.toLowerCase() === name;
 
 // a parameter says it's off with disabled, or in older exports enabled
@@ -117,9 +124,11 @@ const mapGrantTypeToInsomniaGrantType = (grantType: string) => {
 
 export class ImportPostman {
   collection;
+  leaveOut: LeaveOut;
 
-  constructor(collection: PostmanCollection) {
+  constructor(collection: PostmanCollection, leaveOut: LeaveOut = reporter()) {
     this.collection = collection;
+    this.leaveOut = leaveOut;
   }
 
   importVariable = (variables: Variable[]) => {
@@ -132,6 +141,9 @@ export class ImportPostman {
       const key = variables[i].key;
       // (one that's off has no value in Postman)
       if (key === undefined || isOff(variables[i] as { disabled?: boolean })) {
+        if (key) {
+          this.leaveOut('Variable', key, TURNED_OFF);
+        }
         continue;
       }
       variable[key] = variables[i].value;
@@ -148,13 +160,18 @@ export class ImportPostman {
     inheritedScripts: Inherited = { prerequest: [], test: [] },
   ): ImportRequest[] => {
     // @ts-expect-error this is because there are devergent behaviors for how the function treats this collection.  This is handled appropriately in the function itself in different branches.
-    return items.reduce((accumulator: ImportRequest[], item: Item | Folder) => {
+    return (Array.isArray(items) ? items : []).reduce((accumulator: ImportRequest[], item: Item | Folder) => {
+      if (!item || typeof item !== 'object') {
+        this.leaveOut('Item of an unknown kind');
+        return accumulator;
+      }
       if (Object.prototype.hasOwnProperty.call(item, 'request')) {
         const request = this.importRequestItem(item as Item, parentId, inheritedAuth, inheritedScripts);
         return [...accumulator, request, ...this.importExamples((item as { response?: SavedResponse[] }).response, request._id)];
       }
 
       const requestGroup = this.importFolderItem(item as Folder, parentId);
+      this.leaveOutAuth((item as Folder).auth, item.name);
       return [
         ...accumulator,
         requestGroup,
@@ -187,6 +204,55 @@ export class ImportPostman {
     }) as unknown as ImportRequest);
   };
 
+  // Said where it's set, and not for each request that inherits it
+  leaveOutAuth = (auth: Authetication | null | undefined, name: unknown) => {
+    const type = auth?.type as string | undefined;
+    if (!type || type === 'noauth') {
+      return;
+    }
+    const isWhole = type === 'hawk' ? this.importHawkAuthentication(auth) : type === 'ntlm' ? this.importNtlmAuthentication(auth) : true;
+    if (!AUTH_TYPES.includes(type) || !isWhole) {
+      this.leaveOut('Auth', name, `Its "${shownName(type)}" auth isn't imported: set it on the request`);
+    } else if (type === 'oauth2' && auth?.oauth2 && this.collection.info.schema !== POSTMAN_SCHEMA_V2_1) {
+      this.leaveOut('Auth', name, 'OAuth 2 comes in empty and turned off: export the collection as v2.1, or fill it in');
+    } else if (type === 'oauth2' && auth?.oauth2) {
+      this.oauth2Parameters(auth).others.forEach(key => this.leaveOut('OAuth 2 parameter', key, "Insomnium has no field for it, so it's not sent when it gets a token"));
+      if (this.anyValueByKey(auth.oauth2, 'addTokenTo') === 'queryParams') {
+        this.leaveOut('Auth', name, TOKEN_IN_HEADER);
+      }
+    }
+  };
+
+  // What a request has beside what's sent
+  leaveOutOfRequest = (item: Item, request: V210Request1) => {
+    const { name } = item;
+    this.leaveOutAuth(request.auth as Authetication, name);
+    if (request.certificate) {
+      this.leaveOut('Client certificate', name, "Add it to the collection's certificates");
+    }
+    if (request.proxy && !request.proxy.disabled) {
+      this.leaveOut('Proxy', name, 'Set it in Preferences');
+    }
+    const mode = request.body?.mode as string | undefined;
+    if (mode && mode !== 'none' && !BODY_MODES.includes(mode)) {
+      this.leaveOut('Request body', name, "It's of a kind that isn't imported");
+    }
+    const behavior = (item as { protocolProfileBehavior?: Record<string, unknown> }).protocolProfileBehavior;
+    if (behavior && ['followRedirects', 'strictSSL', 'maxRedirects'].some(key => behavior[key] !== undefined)) {
+      this.leaveOut('Request setting', name, 'Whether it follows redirects or checks certificates: set it on the request');
+    }
+  };
+
+  // The settings of a request that are the same in the app
+  importSettings = (item: Item) => {
+    const behavior = (item as { protocolProfileBehavior?: Record<string, unknown> }).protocolProfileBehavior;
+    return {
+      // (Postman's neither sends the jar's cookies nor keeps new ones)
+      ...(behavior?.disableCookies === true ? { settingSendCookies: false, settingStoreCookies: false } : {}),
+      ...(behavior?.disableUrlEncoding === true ? { settingEncodeUrl: false } : {}),
+    };
+  };
+
   // the code of the enabled scripts that listen for an event
   scriptFor = (events: Event[] | undefined, listen: string) => (events || [])
     .filter(event => event.listen === listen && !event.disabled)
@@ -200,13 +266,15 @@ export class ImportPostman {
   });
 
   importRequestItem = (
-    { request: given, name = '', event }: Item,
+    item: Item,
     parentId: string,
     inheritedAuth?: Authetication | null,
     inheritedScripts: Inherited = { prerequest: [], test: [] },
   ): ImportRequest => {
+    const { request: given, name = '', event } = item;
     // just a URL is a GET of it
     const request = typeof given === 'string' ? { url: given, method: 'GET' } as V210Request1 : given;
+    this.leaveOutOfRequest(item, request as V210Request1);
 
     const originalHeaders = Array.isArray(request.header) ? request.header as Header[] : [];
     // an Authorization header of its own is turned into its auth, as before
@@ -233,7 +301,7 @@ export class ImportPostman {
       _id: `__REQ_${requestCount++}__`,
       _type: 'request',
       name,
-      description: this.withScripts(request.description, event),
+      description: this.withScripts(name, request.description, event),
       ...(preRequestScript ? { preRequestScript } : {}),
       ...(afterResponseScript ? { afterResponseScript } : {}),
       url,
@@ -248,6 +316,7 @@ export class ImportPostman {
       })),
       body: this.importBody(request.body, contentType),
       authentication,
+      ...this.importSettings(item),
     };
   };
 
@@ -286,13 +355,17 @@ export class ImportPostman {
   // description: disabled ones, ones for other events, and a collection's or
   // folder's (copied into each request under it, which runs them). A
   // description is a string or { content }.
-  withScripts = (description: unknown, events?: Event[], copied = false) => {
+  withScripts = (name: unknown, description: unknown, events?: Event[], copied = false) => {
     const content = typeof description === 'string' ? description : (description as { content?: unknown } | null)?.content;
     const scripts = (events || []).flatMap(event => {
       const code = codeOf(event);
       const known = event.listen in SCRIPT_NAMES;
       if (!code || (known && !event.disabled && !copied)) {
         return [];
+      }
+      if (!known || event.disabled) {
+        const kind = SCRIPT_NAMES[event.listen] || 'script';
+        this.leaveOut(kind[0].toUpperCase() + kind.slice(1), name, event.disabled ? `${TURNED_OFF}: it's kept as text in the description` : KEPT_AS_TEXT);
       }
       const title = `Postman ${SCRIPT_NAMES[event.listen] || `${event.listen} script`}${event.disabled ? ' (disabled)' : ''}`;
       return [scriptAsText(title, known && !event.disabled ? 'copied into each request under this folder, which runs it' : 'not run by Insomnium', code)];
@@ -306,7 +379,7 @@ export class ImportPostman {
       _id: `__GRP_${requestGroupCount++}__`,
       _type: 'request_group',
       name,
-      description: this.withScripts(description, event, true),
+      description: this.withScripts(name, description, event, true),
     };
   };
 
@@ -325,8 +398,9 @@ export class ImportPostman {
       _id: `__GRP_${requestGroupCount++}__`,
       _type: 'request_group',
       name,
-      description: this.withScripts(description, event, true),
+      description: this.withScripts(name, description, event, true),
     };
+    this.leaveOutAuth(auth, name);
 
     if (postmanVariable) {
       collectionFolder.variable = postmanVariable;
@@ -581,6 +655,18 @@ export class ImportPostman {
           headers,
         };
 
+      case 'hawk':
+        return {
+          authentication: this.importHawkAuthentication(authentication) ?? {},
+          headers,
+        };
+
+      case 'ntlm':
+        return {
+          authentication: this.importNtlmAuthentication(authentication) ?? {},
+          headers,
+        };
+
       case 'edgegrid':
         return {
           authentication: this.importEdgeGridAuthentication(authentication),
@@ -824,6 +910,9 @@ export class ImportPostman {
       item.tokenKey = oauth1?.token as string;
       item.tokenSecret = oauth1?.tokenSecret as string;
       item.version = oauth1?.version as string;
+      item.callback = (oauth1?.callback ?? '') as string;
+      item.privateKey = (oauth1?.privateKey ?? '') as string;
+      item.verifier = (oauth1?.verifier ?? '') as string;
     }
 
     if (schema === POSTMAN_SCHEMA_V2_1) {
@@ -837,6 +926,9 @@ export class ImportPostman {
       item.tokenKey = this.findValueByKey(oauth1, 'token');
       item.tokenSecret = this.findValueByKey(oauth1, 'tokenSecret');
       item.version = this.findValueByKey(oauth1, 'version');
+      item.callback = this.findValueByKey(oauth1, 'callback');
+      item.privateKey = this.findValueByKey(oauth1, 'privateKey');
+      item.verifier = this.findValueByKey(oauth1, 'verifier');
     }
 
     return item;
@@ -910,6 +1002,45 @@ export class ImportPostman {
     };
   };
 
+  // null when it has something the app's Hawk hasn't
+  importHawkAuthentication = (auth?: Authetication | null) => {
+    if (!auth?.hawk) {
+      return {};
+    }
+    const text = (key: string) => String(this.anyValueByKey(auth.hawk, key) ?? '');
+    const algorithm = text('algorithm') || 'sha256';
+    if (!['sha1', 'sha256'].includes(algorithm) || ['user', 'nonce', 'timestamp', 'app', 'delegation'].some(text)) {
+      return null;
+    }
+    return {
+      type: 'hawk',
+      disabled: false,
+      id: text('authId'),
+      key: text('authKey'),
+      algorithm,
+      ext: text('extraData'),
+      validatePayload: text('includePayloadHash') === 'true',
+    };
+  };
+
+  // null when it names a workstation, which the app's NTLM can't
+  importNtlmAuthentication = (auth?: Authetication | null) => {
+    if (!auth?.ntlm) {
+      return {};
+    }
+    const text = (key: string) => String(this.anyValueByKey(auth.ntlm, key) ?? '');
+    if (text('workstation')) {
+      return null;
+    }
+    const domain = text('domain');
+    return {
+      type: 'ntlm',
+      disabled: false,
+      username: domain ? `${domain}\\${text('username')}` : text('username'),
+      password: text('password'),
+    };
+  };
+
   importEdgeGridAuthentication = (auth: Authetication) => {
     const edgegrid = (auth as { edgegrid?: unknown }).edgegrid;
     if (!edgegrid) {
@@ -928,6 +1059,36 @@ export class ImportPostman {
       headersToSign: text('headersToSign'),
       maxBody: text('maxBody') || '131072',
     };
+  };
+
+  // The parameters an OAuth 2 sign-in sends beside its own: those the app has a
+  // field for, where it sends them for the grant, and the names of the rest
+  oauth2Parameters = ({ oauth2 }: Authetication) => {
+    const grantType = mapGrantTypeToInsomniaGrantType(this.findValueByKey(oauth2 as V210Auth['oauth2'], 'grant_type'));
+    const hasSignIn = grantType === 'authorization_code' || grantType === 'implicit';
+    const fields = grantType === 'authorization_code' || grantType === 'client_credentials' ? ['audience', 'resource'] : ['audience'];
+    const imported: Record<string, string> = {};
+    const others = new Set<unknown>();
+    const lists = [
+      ...(hasSignIn ? ['authRequestParams'] : []),
+      ...(grantType === 'implicit' ? [] : ['tokenRequestParams', 'refreshRequestParams']),
+    ];
+    for (const list of lists) {
+      const parameters = this.anyValueByKey(oauth2, list);
+      for (const parameter of Array.isArray(parameters) ? parameters : []) {
+        if (!parameter?.key || parameter.enabled === false) {
+          continue;
+        }
+        const { key, value, send_as: sendAs } = parameter;
+        const isField = fields.includes(key) && typeof value === 'string' && list !== 'refreshRequestParams' && !/header/i.test(String(sendAs));
+        if (isField && (imported[key] ?? value) === value) {
+          imported[key] = value;
+        } else {
+          others.add(key);
+        }
+      }
+    }
+    return { imported, others: [...others] };
   };
 
   importOauth2Authentication = (auth: Authetication) => {
@@ -962,6 +1123,7 @@ export class ImportPostman {
         clientId: this.findValueByKey(oauth2, 'clientId'),
         clientSecret: this.findValueByKey(oauth2, 'clientSecret'),
         redirectUrl: this.findValueByKey(oauth2, 'redirect_uri'),
+        ...this.oauth2Parameters(auth).imported,
       };
     }
     const item = {
@@ -985,7 +1147,7 @@ export class ImportPostman {
   };
 }
 
-export const convert: Converter = rawData => {
+export const convert: Converter = (rawData, report) => {
   requestCount = 1;
   requestGroupCount = 1;
   exampleCount = 1;
@@ -997,7 +1159,7 @@ export const convert: Converter = rawData => {
       collection.info.schema === POSTMAN_SCHEMA_V2_0 ||
       collection.info.schema === POSTMAN_SCHEMA_V2_1
     ) {
-      return quoteVariableNames(translateDynamicVariables(withTagsAsText(new ImportPostman(collection).importCollection())));
+      return quoteVariableNames(translateDynamicVariables(withTagsAsText(new ImportPostman(collection, reporter(report)).importCollection())));
     }
   } catch (error) {
     // Nothing

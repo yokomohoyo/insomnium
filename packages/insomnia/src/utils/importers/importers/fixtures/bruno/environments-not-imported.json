@@ -1,0 +1,12 @@
+[
+  {
+    "what": "Secret variable",
+    "name": "token",
+    "why": "Bruno's export doesn't have its value: fill it in"
+  },
+  {
+    "what": "Variable",
+    "name": "debug",
+    "why": "It was turned off in Bruno"
+  }
+]

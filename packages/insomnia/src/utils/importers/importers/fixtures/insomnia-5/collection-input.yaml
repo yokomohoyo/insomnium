@@ -126,13 +126,38 @@ collection:
     pathParameters:
       - name: room
         value: lobby
-  - url: https://socket.example.com
+  - url: https://socket.example.com/rooms/:room?v=1
     name: Socket.IO chat
     meta:
       id: socketio-req_8192a3b4c5d6e7f80910111213141516
+    settings:
+      encodeUrl: true
+      cookies:
+        send: true
+        store: false
+      path: /live/socket.io
+    authentication:
+      type: singleToken
+      token: "{{ _.token }}"
+    pathParameters:
+      - name: room
+        value: lobby
     eventListeners:
-      - eventName: message
+      - id: 6f1c
+        eventName: message
         isOpen: true
+    body:
+      meta:
+        id: socket-io-payload_9192a3b4c5d6e7f80910111213141516
+      eventName: say
+      ack: true
+      args:
+        - id: a1
+          value: '{"to": "{{ _.tenant }}"}'
+          mode: application/json
+        - id: a2
+          value: say "hi"
+          mode: text/plain
 cookieJar:
   name: Default Jar
   meta:

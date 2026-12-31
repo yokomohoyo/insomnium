@@ -44,8 +44,7 @@ test('an AsyncAPI document is linted with the AsyncAPI rules and previewed @ci',
   await page.getByText('Clipboard').click();
   await page.getByRole('button', { name: 'Scan' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-  await page.getByLabel('Orders', { exact: true }).click();
-  await page.getByRole('link', { name: 'spec', exact: true }).click();
+  // the document opens on its spec
 
   const preview = page.getByTestId('asyncapi-preview');
   await expect(preview).toContainText('AsyncAPI 3.0.0');

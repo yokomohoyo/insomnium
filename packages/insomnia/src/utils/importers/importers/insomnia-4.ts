@@ -1,6 +1,7 @@
 import YAML from 'yaml';
 
-import type { Converter, ImportRequest } from '../entities';
+import type { Converter, ImportRequest, UNKNOWN } from '../entities';
+import { reporter, type ReportLeftOut } from '../left-out';
 import { scriptAsText, withInheritedScripts } from '../scripts';
 import type { Insomnia3Data } from './insomnia-3';
 
@@ -52,7 +53,24 @@ const withFolderScripts = (resources: ImportRequest[]) => {
   });
 };
 
-export const convert: Converter = rawData => {
+// Insomnia's folders have auth and headers for the requests under them too
+const leaveOutFolderSettings = (resources: UNKNOWN[], report?: ReportLeftOut) => {
+  const leaveOut = reporter(report);
+  for (const folder of resources) {
+    if (folder._type !== 'request_group') {
+      continue;
+    }
+    const { type, disabled } = folder.authentication || {};
+    if (type && type !== 'none' && !disabled) {
+      leaveOut('Auth', folder.name, "Insomnium's folders have none: set it on the requests under it");
+    }
+    if (Array.isArray(folder.headers) && folder.headers.some((header: { name?: string; disabled?: boolean } | null) => header?.name && !header.disabled)) {
+      leaveOut('Folder header', folder.name, "Insomnium's folders have none: add them to the requests under it");
+    }
+  }
+};
+
+export const convert: Converter = (rawData, report) => {
   let data;
 
   // Not this format, without parsing it: every import tries the importers in
@@ -71,5 +89,10 @@ export const convert: Converter = rawData => {
     return null;
   } // This is the target export format so nothing needs to change
 
-  return Array.isArray(data.resources) ? withFolderScripts(data.resources) : data.resources;
+  if (!Array.isArray(data.resources)) {
+    return data.resources;
+  }
+  const resources = data.resources.filter((resource: unknown) => !!resource && typeof resource === 'object');
+  leaveOutFolderSettings(resources, report);
+  return withFolderScripts(resources);
 };

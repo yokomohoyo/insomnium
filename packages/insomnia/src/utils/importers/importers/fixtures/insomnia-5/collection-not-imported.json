@@ -1,0 +1,12 @@
+[
+  {
+    "what": "Proto file",
+    "name": "Say hello",
+    "why": "Insomnia's export doesn't have it: choose it again on the gRPC request"
+  },
+  {
+    "what": "Socket.IO acknowledgement",
+    "name": "Socket.IO chat",
+    "why": "Insomnium sends the event without asking for the server's answer to it"
+  }
+]

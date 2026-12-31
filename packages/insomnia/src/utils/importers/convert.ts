@@ -1,4 +1,5 @@
 import type { ImportRequest } from './entities';
+import type { LeftOut } from './left-out';
 import { setDefaults } from './utils';
 
 export interface InsomniaImporter {
@@ -10,7 +11,8 @@ export interface InsomniaImporter {
 export const convert = async (rawData: string) => {
   const importers = (await import('./importers')).importers;
   for (const importer of importers) {
-    const resources = await importer.convert(rawData);
+    const notImported: LeftOut[] = [];
+    const resources = await importer.convert(rawData, item => notImported.push(item));
 
     if (!resources) {
       continue;
@@ -33,6 +35,7 @@ export const convert = async (rawData: string) => {
         __export_source: 'insomnia.importers:v0.1.0',
         resources: resources.map(setDefaults) as ImportRequest[],
       },
+      notImported,
     };
 
     return convertedResult;

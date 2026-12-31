@@ -1,0 +1,38 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_date": "2025-10-14T00:00:00.000Z",
+  "__export_source": "insomnia.importers:v0.1.0",
+  "resources": [
+    {
+      "_id": "wrk_insomnia5_1",
+      "_type": "workspace",
+      "parentId": null,
+      "name": "Airline",
+      "description": "",
+      "scope": "collection"
+    },
+    {
+      "_id": "mcp-req_insomnia5_2",
+      "_type": "mcp_request",
+      "parentId": "wrk_insomnia5_1",
+      "name": "Airline tools",
+      "description": "",
+      "metaSortKey": 0,
+      "transport": "http",
+      "url": "https://example.com/mcp",
+      "headers": [
+        {
+          "name": "User-Agent",
+          "value": "insomnia/12.5.1"
+        },
+        {
+          "name": "Authorization",
+          "value": "Bearer {{ _.token }}"
+        }
+      ],
+      "command": "",
+      "args": ""
+    }
+  ]
+}

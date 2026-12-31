@@ -26,7 +26,7 @@ describe('Fixtures', () => {
       }
 
       it(input, async () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         expect(typeof input).toBe('string');
         const inputContents = fs.readFileSync(path.join(dir, input), 'utf8');
@@ -40,6 +40,10 @@ describe('Fixtures', () => {
         const expected = JSON.parse(outputContents);
         expected.__export_date = results.data.__export_date;
         expect(results.data).toEqual(expected);
+
+        // what it says it left out, for those that leave something out
+        const notImported = path.join(dir, `${prefix}-not-imported.json`);
+        expect(results.notImported).toEqual(fs.existsSync(notImported) ? JSON.parse(fs.readFileSync(notImported, 'utf8')) : []);
 
         const ids = new Set();
         for (const resource of results.data.resources) {

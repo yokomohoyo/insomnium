@@ -7,6 +7,7 @@ import type {
   ImportRequest,
   Parameter,
 } from '../entities';
+import { type LeaveOut, noSuchAuth, reporter } from '../left-out';
 import { withTagsAsText } from '../utils';
 
 export const id = 'hoppscotch-2';
@@ -73,6 +74,9 @@ interface HoppscotchRequest {
   endpoint: string;
   preRequestScript: string;
   testScript: string;
+  // of later versions
+  requestVariables?: { key?: string; active?: boolean }[];
+  responses?: Record<string, unknown>;
 }
 
 interface HoppscotchInheritableFolderProps {
@@ -311,23 +315,64 @@ const setInheritedFolderProps = (
   HoppscotchInheritableFolderPropsMap.set(child, mergedProps);
 };
 
+const AUTH_TYPES = ['none', 'inherit', 'basic', 'bearer', 'oauth-2', 'api-key'];
+
+const leaveOutAuth = (leaveOut: LeaveOut, auth: HoppscotchAuth | undefined, name: unknown) => {
+  if (!auth || auth.authActive === false) {
+    return;
+  }
+  if (!AUTH_TYPES.includes(auth.authType)) {
+    leaveOut('Auth', name, noSuchAuth(auth.authType));
+  } else if (auth.authType === 'oauth-2' && 'grantTypeInfo' in auth) {
+    leaveOut('Auth', name, "OAuth 2 from this version of Hoppscotch isn't imported: fill it in on the request");
+  }
+};
+
+// (an empty script of a later version has an export, for its editor)
+const hasCode = (script: unknown) => typeof script === 'string' && !/^\s*(export\s*\{\s*\};?\s*)?$/.test(script);
+
+const leaveOutOfRequest = (leaveOut: LeaveOut, request: HoppscotchRequest) => {
+  const { name, body, requestVariables, responses } = request;
+  leaveOutAuth(leaveOut, request.auth, name);
+  if (hasCode(request.preRequestScript)) {
+    leaveOut('Pre-request script', name, "Insomnium doesn't run Hoppscotch's scripts");
+  }
+  if (hasCode(request.testScript)) {
+    leaveOut('Test script', name, "Insomnium doesn't run Hoppscotch's scripts");
+  }
+  if (Array.isArray(body?.body) && body.body.some(field => field?.isFile && field.active)) {
+    leaveOut('File to upload', name, "Hoppscotch's export doesn't have it: choose it again on the request");
+  }
+  if (Array.isArray(requestVariables)) {
+    requestVariables.filter(variable => variable?.key && variable.active !== false)
+      .forEach(({ key }) => leaveOut('Request variable', key, 'Insomnium has none on a request: add it to the environment'));
+  }
+  if (responses && typeof responses === 'object') {
+    Object.keys(responses).forEach(response => leaveOut('Response example', response));
+  }
+};
+
 const importHoppscotchFolderRecursive = (
   current: HoppscotchFolder,
   items: ImportRequest[],
-  parent: HoppscotchFolder
+  parent: HoppscotchFolder,
+  leaveOut: LeaveOut,
 ): ImportRequest[] => {
   items.push(importHoppscotchFolder(current, parent));
+  leaveOutAuth(leaveOut, current.auth, current.name);
 
   for (const request of current.requests) {
     try {
       items.push(importHoppscotchRequest(request, current));
+      leaveOutOfRequest(leaveOut, request);
     } catch (error) {
       console.error('Import request failed', { request });
+      leaveOut('Request', request?.name, "It couldn't be read");
     }
   }
 
   for (const folder of current.folders) {
-    importHoppscotchFolderRecursive(folder, items, current);
+    importHoppscotchFolderRecursive(folder, items, current, leaveOut);
   }
 
   return items;
@@ -344,7 +389,7 @@ const isHoppscotchFolder = (obj: HoppscotchFolder, version = 2) => {
   return true;
 };
 
-export const convert: Converter = (rawData) => {
+export const convert: Converter = (rawData, report) => {
   let data;
 
   try {
@@ -361,6 +406,7 @@ export const convert: Converter = (rawData) => {
   return withTagsAsText(importHoppscotchFolderRecursive(
     data,
     [] as ImportRequest[],
-    {} as HoppscotchFolder
+    {} as HoppscotchFolder,
+    reporter(report),
   ));
 };

@@ -1,0 +1,30 @@
+type: mcpClient.insomnia/5.0
+schema_version: "5.1"
+name: Files
+meta:
+  id: wrk_0d459dfea8494d02b93b16df8ed958de
+mcpRequest:
+  name: ""
+  url: npx -y "@example/files server" --root {{ _.root }}
+  transportType: stdio
+  meta:
+    id: mcp-req_0c5cb3a7acdf4074b436e329adf5a7ca
+  env:
+    - id: envPair_1
+      name: API_KEY
+      value: not-to-be-told
+      type: str
+      enabled: true
+    - id: envPair_2
+      name: UNUSED
+      value: not-to-be-told
+      type: str
+      enabled: false
+  roots:
+    - uri: file:///home/someone
+environments:
+  name: Base Environment
+  meta:
+    id: env_a613d1b98cffbf911687e7ceac2131a9e5ffeed8
+  data:
+    root: /srv

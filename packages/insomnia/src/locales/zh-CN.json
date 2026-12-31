@@ -851,7 +851,6 @@
   "{count, plural, one {# OpenAPI Spec} other {# OpenAPI Specs}}": "{count, plural, other {# 个 OpenAPI 规范}}",
   "{count, plural, one {# Request} other {# Requests}}": "{count, plural, other {# 个请求}}",
   "{count, plural, one {# Workspace} other {# Workspaces}}": "{count, plural, other {# 个工作区}}",
-  "{environments, plural, one {# Environment} other {# Environments}} with {cookieJars, plural, one {# Cookie Jar} other {# Cookie Jars}}": "{environments, plural, other {# 个环境}}及 {cookieJars, plural, other {# 个 Cookie Jar}}",
   "{environment} Responses": "{environment} 响应",
   "{example}, or empty for this computer only": "{example}，或留空表示仅限此计算机",
   "{milliseconds} ms": "{milliseconds} ms",
@@ -965,5 +964,18 @@
   "Severity:": "严重程度：",
   "Note:": "备注：",
   "State:": "状态：",
-  "Reason:": "原因："
+  "Reason:": "原因：",
+  "Add to \"{name}\"": "添加到“{name}”",
+  "Everything else in the file is imported.": "文件中的其他内容都会导入。",
+  "Import into": "导入到",
+  "New Design Document": "新建设计文档",
+  "Not imported": "未导入",
+  "Nothing to import was found.": "没有找到可导入的内容。",
+  "The file has {count, plural, one {# workspace} other {# workspaces}}: each becomes a new one in the project.": "文件中有 {count, plural, other {# 个工作区}}：每个都会成为项目中的一个新工作区。",
+  "This makes a design document, with the spec and a request for each of its operations.": "这会创建一个设计文档，包含规范及其每个操作对应的请求。",
+  "{count, plural, one {# Cookie Jar} other {# Cookie Jars}}": "{count, plural, other {# 个 Cookie Jar}}",
+  "{count, plural, one {# Environment} other {# Environments}}": "{count, plural, other {# 个环境}}",
+  "{count, plural, one {# Folder} other {# Folders}}": "{count, plural, other {# 个文件夹}}",
+  "{format} resources to be imported:": "要导入的 {format} 资源：",
+  "{names} and {count, plural, one {# more} other {# more}}": "{names} 及其他 {count, plural, other {# 个}}"
 }

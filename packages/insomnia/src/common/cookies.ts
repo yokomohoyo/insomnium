@@ -25,6 +25,47 @@ export const cookiesFromJar = (cookieJar: CookieJar): Promise<CookieJSON[]> => {
  */
 export const canonicalCookieDomain = (domain: string) => /{[{%#]/.test(domain) ? domain : domain.trim().replace(/^\./, '').toLowerCase();
 
+const textOf = (value: unknown) => (typeof value === 'number' ? String(value) : typeof value === 'string' ? value : undefined);
+
+// A date a jar can read, or Infinity for none
+const dateOf = (value: unknown) => {
+  if (value === 'Infinity' || value === Infinity) {
+    return 'Infinity';
+  }
+  const date = typeof value === 'string' || typeof value === 'number' || value instanceof Date ? new Date(value) : undefined;
+  return date && !Number.isNaN(date.getTime()) ? date.toISOString() : undefined;
+};
+
+/**
+ * What a cookie has, each of the type it is there, from a stored cookie or a
+ * file's, which can have anything. Null for one that isn't a cookie: a jar takes
+ * all of them or none.
+ */
+export const readCookie = (cookie: unknown) => {
+  const given = cookie && typeof cookie === 'object' ? cookie as Record<string, unknown> : {};
+  const key = textOf(given.key);
+  const texts = { value: textOf(given.value), domain: textOf(given.domain), path: textOf(given.path) };
+  const isMissing = (value: unknown) => value === undefined || value === null;
+  if (key === undefined || Object.entries(texts).some(([name, text]) => text === undefined && !isMissing(given[name]))) {
+    return null;
+  }
+  const expires = given.expires === null ? 'Infinity' : dateOf(given.expires);
+  const [creation, lastAccessed] = [given.creation, given.lastAccessed].map(date => (date === 'Infinity' ? undefined : dateOf(date)));
+  const { maxAge } = given;
+  return {
+    key,
+    ...Object.fromEntries(Object.entries(texts).filter(([, text]) => text !== undefined)) as Partial<typeof texts>,
+    ...(expires ? { expires } : {}),
+    ...(creation ? { creation } : {}),
+    ...(lastAccessed ? { lastAccessed } : {}),
+    ...(Number.isFinite(maxAge) || maxAge === 'Infinity' || maxAge === '-Infinity' ? { maxAge: maxAge as number | string } : {}),
+    ...Object.fromEntries(['secure', 'httpOnly', 'hostOnly', 'pathIsDefault'].filter(flag => !isMissing(given[flag])).map(flag => [flag, !!given[flag]])),
+    ...(['strict', 'lax', 'none'].includes(String(textOf(given.sameSite)).toLowerCase()) ? { sameSite: given.sameSite as string } : {}),
+    ...(Array.isArray(given.extensions) ? { extensions: given.extensions.filter((text): text is string => typeof text === 'string') } : {}),
+    ...(typeof given.id === 'string' ? { id: given.id } : {}),
+  };
+};
+
 /**
  * Get a request.jar() from a list of cookie objects
  */
@@ -36,17 +77,10 @@ export const jarFromCookies = (cookies: Cookie[] | CookieModel[]) => {
     // Create a copy first just to be sure.
     // (a domain typed in the cookie editor can be ".Example.com")
     const copy = JSON.stringify({
-      cookies: (cookies as CookieModel[]).map(cookie => {
-        const plain = cookie instanceof Cookie ? cookie.toJSON() : cookie;
-        if (!plain) {
-          return plain;
-        }
-        return {
-          ...plain,
-          ...(typeof plain.domain === 'string' ? { domain: canonicalCookieDomain(plain.domain) } : {}),
-          // (as the cookie editor stored a session cookie's once)
-          ...(plain.expires === null ? { expires: 'Infinity' } : {}),
-        };
+      cookies: (cookies as CookieModel[]).flatMap(cookie => {
+        // (one that can't be read is skipped, and the rest still sent)
+        const plain = readCookie(cookie);
+        return plain ? [{ ...plain, ...(plain.domain === undefined ? {} : { domain: canonicalCookieDomain(plain.domain) }) }] : [];
       }),
     });
     jar = CookieJar.fromJSON(copy);

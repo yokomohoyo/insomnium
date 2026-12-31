@@ -13,16 +13,20 @@ import {
   isWebSocketRequest,
   type WebSocketRequest,
 } from '../models/websocket-request';
-import { isWorkspace, type Workspace } from '../models/workspace';
+import { isDesign, isWorkspace, type Workspace } from '../models/workspace';
+import { changeCookies } from '../network/set-cookie-util';
 import { guard } from '../utils/guard';
 import { convert, type InsomniaImporter } from '../utils/importers/convert';
+import { type LeftOut, shownName } from '../utils/importers/left-out';
 import { refusalTextOf } from './access-matrix';
 import { getAppVersion } from './constants';
 import { database as db } from './database';
 import { importGlobalEnvironments } from './global-environments';
+import { mergeCookies, usableCookies } from './imported-cookies';
 import { importResourcesToProject } from './importResourcesToProject';
 import { generateId } from './misc';
 import { remapTemplateIds } from './remap-template-ids';
+import { operationKey } from './spec-sync';
 import { testUserOf } from './test-users';
 
 interface ExportedModel extends BaseModel {
@@ -34,6 +38,7 @@ interface ConvertResult {
   data: {
     resources: ExportedModel[];
   };
+  notImported: LeftOut[];
 }
 
 export const isSubEnvironmentResource = (environment: Environment) => {
@@ -62,7 +67,56 @@ export const requestIdsOf = (resources: BaseModel[]) => new Set(resources.filter
 export const testUserJarsIn = (resources: BaseModel[]) => {
   const environments = new Set(resources.filter(isEnvironment).map(({ _id }) => _id));
   return new Set(resources.filter(resource => isCookieJar(resource)
-    && (environments.has(resource.parentId) || /^(env_|__BASE_ENVIRONMENT_ID__)/.test(resource.parentId || ''))));
+    && (!!resource.testUserRole || environments.has(resource.parentId) || /^(env_|__BASE_ENVIRONMENT_ID__)/.test(resource.parentId || ''))));
+};
+
+/** A spec's text, or '' for none (a file's can be anything) */
+export const specTextOf = (spec?: Pick<ApiSpec, 'contents'> | null) =>
+  typeof spec?.contents === 'string' && spec.contents.trim() ? spec.contents : '';
+
+// JSON stays JSON
+export const specFields = (spec: ApiSpec): Pick<ApiSpec, 'contents' | 'contentType'> => {
+  const contents = specTextOf(spec);
+  return { contents, contentType: ['json', 'yaml'].includes(spec.contentType) ? spec.contentType : /^\s*[{[]/.test(contents) ? 'json' : 'yaml' };
+};
+
+const leftOut = (what: string, name: unknown, why: string): LeftOut => {
+  const shown = shownName(name);
+  return { what, ...(shown ? { name: shown } : {}), why };
+};
+
+const leftOutSpec = ({ fileName }: ApiSpec, why: string) => leftOut('API spec', fileName, why);
+
+// Which of an import's specs goes in a workspace that's there: one, in a design
+// document without a spec. The rest are left out.
+const specForWorkspace = async (specs: ApiSpec[], workspace: Workspace) => {
+  const withText = specs.filter(specTextOf);
+  const current = specTextOf(await models.apiSpec.getByParentId(workspace._id));
+  const spec = isDesign(workspace) && !current ? withText[0] : undefined;
+  const why = !isDesign(workspace) ? 'only a design document has one: import the file as new to keep it'
+    : current ? 'the design document already has a spec, which an import does not replace'
+      : 'a design document has only one';
+  return { spec, current, leftOut: withText.filter(other => other !== spec).map(other => leftOutSpec(other, why)) };
+};
+
+/** What adding a scan to this workspace leaves out, besides its notImported */
+export const leftOutOfWorkspace = async (
+  { apiSpecs = [], cookieJars = [], workspaces = [] }: Pick<ScanResult, 'apiSpecs' | 'cookieJars' | 'workspaces'>,
+  workspaceId: string,
+): Promise<LeftOut[]> => {
+  const workspace = await models.workspace.getById(workspaceId);
+  if (!workspace) {
+    return [];
+  }
+  const jar = await db.getWhere<CookieJar>(models.cookieJar.type, { parentId: workspaceId });
+  const refusalText = refusalTextOf(workspace);
+  return [
+    ...(await specForWorkspace(apiSpecs, workspace)).leftOut,
+    ...mergeCookies(jar?.cookies || [], cookieJars).leftOut,
+    ...(workspaces.map(refusalTextOf).some(text => text && text !== refusalText)
+      ? [{ what: 'Refusal text', why: 'it decides what the access matrix counts as refused, so set it there yourself' }]
+      : []),
+  ];
 };
 
 // In the order they came: a sort key each for the resources a format gives
@@ -131,6 +185,8 @@ export interface ScanResult {
   type?: InsomniaImporter;
   // what the scan found, for a caller that imports it straight away
   resources?: BaseModel[];
+  // what the file has that isn't imported, wherever it goes
+  notImported?: LeftOut[];
   errors: string[];
 }
 
@@ -148,11 +204,94 @@ export const withOwnIds = <T extends BaseModel>(resources: T[]): T[] => {
   });
 };
 
-export let ResourceCache: {
-  content: string;
-  resources: BaseModel[];
-  type: InsomniaImporter;
-} | null = null;
+// What the import dialog scanned, for its next step, which imports it. Every
+// other import is given its scan's own resources.
+export let ResourceCache: { resources: BaseModel[] } | null = null;
+
+export const cacheScan = ({ resources }: Pick<ScanResult, 'resources'>) => {
+  ResourceCache = resources ? { resources } : null;
+};
+
+const idIn = (id: unknown) => (typeof id === 'number' ? String(id) : typeof id === 'string' ? id : null);
+
+// What Insomnia exports that this app has no type for, where the type's name
+// doesn't read well by itself, and what is part of one of those
+const TYPE_NAMES = new Map([['socketio_request', 'Socket.IO request']]);
+const TYPES_OF_PARTS = ['mock_route', 'socketio_payload'];
+
+const typeName = (type: unknown) => {
+  const words = shownName(type).replace(/[\s_-]+/g, ' ').trim().slice(0, 60);
+  return TYPE_NAMES.get(type as string) || (words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Item of an unknown kind');
+};
+
+// (a type a later version exports is left out: those of a type are together)
+const splitByType = (exported: ExportedModel[]) => {
+  const resources: BaseModel[] = [];
+  const unknown = new Map<string, LeftOut[]>();
+  for (const item of exported) {
+    const { _type, ...model } = item || {};
+    const known = typeof _type === 'string' && Object.hasOwn(models.MODELS_BY_EXPORT_TYPE, _type) ? models.MODELS_BY_EXPORT_TYPE[_type] : undefined;
+    if (known) {
+      // an id is text, or none
+      resources.push({ ...model, _id: idIn(model._id) as string, parentId: idIn(model.parentId) as string, type: known.type });
+    } else if (item && !TYPES_OF_PARTS.includes(_type)) {
+      const what = typeName(_type);
+      const items = unknown.get(what) || [];
+      items.push(leftOut(what, model.name, 'this version of the app does not have it'));
+      unknown.set(what, items);
+    }
+  }
+  return { resources, unknown: [...unknown.values()].flat() };
+};
+
+// An OpenAPI or Swagger file is a design document: its own text is the spec,
+// and its requests are those generated from it, which the Spec tab finds again
+// by their operations
+const withSpec = (resources: BaseModel[], content: string): BaseModel[] => {
+  const workspace = resources.find(isWorkspace);
+  const spec = {
+    _id: '__API_SPEC__',
+    type: models.apiSpec.type,
+    parentId: workspace?._id,
+    fileName: workspace?.name,
+    contents: content,
+    contentType: /^\s*[{[]/.test(content) ? 'json' : 'yaml',
+  } as ApiSpec;
+  return [
+    ...resources.map(resource => (resource === workspace ? { ...resource, scope: 'design' }
+      : isRequest(resource) ? { ...resource, specRequestId: operationKey(resource) }
+        : resource)),
+    spec,
+  ];
+};
+
+// The specs that go nowhere, whichever way the file is imported, with why
+const strayedSpecs = (resources: BaseModel[]) => {
+  const workspaces = resources.filter(isWorkspace);
+  // (the first of an id twice)
+  const byId = new Map([...workspaces].reverse().map(workspace => [workspace._id, workspace]));
+  const owners = new Set<Workspace | undefined>();
+  const strayed = new Map<BaseModel, LeftOut>();
+  for (const spec of resources.filter(isApiSpec)) {
+    if (!specTextOf(spec)) {
+      // (an empty one is what a design document starts with)
+      if (spec.contents && typeof spec.contents !== 'string') {
+        strayed.set(spec, leftOutSpec(spec, 'its contents are not text'));
+      }
+      continue;
+    }
+    const owner = byId.get(spec.parentId) || workspaces[0];
+    // (the scopes older versions wrote for a design document too)
+    if (owner && !['design', 'designer', 'spec'].includes(owner.scope)) {
+      strayed.set(spec, leftOutSpec(spec, 'its collection is not a design document'));
+    } else if (owners.has(owner)) {
+      strayed.set(spec, leftOutSpec(spec, 'a design document has only one'));
+    } else {
+      owners.add(owner);
+    }
+  }
+  return strayed;
+};
 
 export async function scanResources({
   content,
@@ -177,20 +316,24 @@ export async function scanResources({
     };
   }
 
-  const { type, data } = results;
+  const { type, data, notImported } = results;
 
-  // (a type a later version exports is left out)
-  const resources = data.resources.flatMap(r => {
-    const { _type, ...model } = r;
-    const exported = _type ? models.MODELS_BY_EXPORT_TYPE[_type] : undefined;
-    return exported ? [{ ...model, type: exported.type }] : [];
-  });
-
-  ResourceCache = {
-    resources,
-    type,
-    content,
-  };
+  const { resources: known, unknown } = splitByType(data.resources);
+  const strayed = strayedSpecs(known);
+  const own = known.filter(resource => !strayed.has(resource));
+  const testUserJars = testUserJarsIn(own);
+  const badCookies: LeftOut[][] = [];
+  const clean: BaseModel[] = [];
+  for (const resource of own) {
+    if (isCookieJar(resource) && !testUserJars.has(resource)) {
+      const { cookies, leftOut } = await usableCookies(resource);
+      badCookies.push(leftOut);
+      clean.push({ ...resource, cookies } as CookieJar);
+    } else {
+      clean.push(resource);
+    }
+  }
+  const resources = isApiSpecImport(type) ? withSpec(clean, content) : clean;
 
   const requests = resources.filter(isRequest);
   const websocketRequests = resources.filter(isWebSocketRequest);
@@ -201,7 +344,7 @@ export async function scanResources({
   const unitTestSuites = resources.filter(isUnitTestSuite);
   const apiSpecs = resources.filter(isApiSpec);
   const workspaces = resources.filter(isWorkspace);
-  const cookieJars = resources.filter(isCookieJar);
+  const cookieJars = resources.filter(isCookieJar).filter(jar => !testUserJars.has(jar));
 
   return {
     type,
@@ -213,6 +356,14 @@ export async function scanResources({
     apiSpecs,
     cookieJars,
     resources,
+    notImported: [
+      ...notImported,
+      ...unknown,
+      ...strayed.values(),
+      ...badCookies.flat(),
+      ...[...testUserJars].filter(jar => isCookieJar(jar) && Array.isArray(jar.cookies) && jar.cookies.length)
+        .map(jar => leftOut("Test user's cookies", jar.name, 'a test user signs in again')),
+    ],
     errors: [],
   };
 }
@@ -223,15 +374,8 @@ export const importPure = async (json: { resources: BaseModel[] } & any) => {
   return await importResourcesToProject({ _resources });
 };
 
-// resources: what a scan returned; left out, what the last scan found (the
-// import dialog scans in one step and imports in the next)
-export const importResourcesToWorkspace = async ({ workspaceId, resources: scanned }: { workspaceId: string; resources?: BaseModel[] }) => {
-  const resources = scanned || ResourceCache?.resources;
-  guard(resources, 'No resources to import');
-  return await importToWorkspace({ workspaceId, resources });
-};
-
-export const importToWorkspace = async ({ workspaceId, resources: imported }: { workspaceId: string; resources: BaseModel[] }) => {
+// resources: what a scan returned
+export const importResourcesToWorkspace = async ({ workspaceId, resources: imported }: { workspaceId: string; resources: BaseModel[] }) => {
 
   const bufferId = await db.bufferChanges();
   const ResourceIdMap = new Map();
@@ -280,7 +424,7 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
   // value set here
   const importedBases = resources.filter(isEnvironment).filter(environment => !isSubEnvironmentResource(environment));
   const importedData = Object.assign({}, ...importedBases.reverse().map(environment => remapTemplateIds(environment, ResourceIdMap).data));
-  const added = Object.keys(importedData).filter(key => !(key in (baseEnvironment.data || {})));
+  const added = Object.keys(importedData).filter(key => !Object.hasOwn(baseEnvironment.data || {}, key));
   const importedSecrets = new Set(importedBases.flatMap(({ secretKeys }) => Array.isArray(secretKeys) ? secretKeys : []));
   const addedSecrets = added.filter(key => importedSecrets.has(key));
   if (added.length) {
@@ -294,10 +438,20 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
     });
   }
 
-  // the text that means a refusal, unless this collection has its own
-  const refusalText = resources.filter(isWorkspace).map(refusalTextOf).find(Boolean);
-  if (refusalText && !refusalTextOf(existingWorkspace)) {
-    await models.workspace.update(existingWorkspace, { accessRefusalText: refusalText });
+  const specs = resources.filter(isApiSpec).filter(specTextOf);
+  const { spec, current } = await specForWorkspace(specs, existingWorkspace);
+  if (spec) {
+    await models.apiSpec.updateOrCreateForParentId(workspaceId, { ...specFields(spec), fileName: existingWorkspace.name });
+  }
+  // A request's operation is one of its own spec's: with another spec here (or
+  // none), generating requests would take it for one of this one's
+  const keepsOperations = specs.length === 1 && (!!spec || specTextOf(specs[0]) === current);
+
+  const testUserJars = testUserJarsIn(own);
+  const jars = resources.filter(isCookieJar).filter(jar => !testUserJars.has(jar));
+  if (mergeCookies([], jars).added.length) {
+    const jar = await models.cookieJar.getOrCreateForParentId(workspaceId);
+    await changeCookies(jar._id, cookies => [...cookies, ...mergeCookies(cookies, jars).added]);
   }
 
   const subEnvironments = resources.filter(isEnvironment).filter(isSubEnvironmentResource) || [];
@@ -317,7 +471,8 @@ export const importToWorkspace = async ({ workspaceId, resources: imported }: { 
 
   // Preserve optionalResource relationships
   for (const [index, unsorted] of optionalResources.entries()) {
-    const resource = remapTemplateIds(sortKeyed(unsorted, index), ResourceIdMap);
+    const { specRequestId, ...remapped } = remapTemplateIds(sortKeyed(unsorted, index), ResourceIdMap) as BaseModel & { specRequestId?: string };
+    const resource: BaseModel = { ...remapped, ...(specRequestId && keepsOperations ? { specRequestId } : {}) };
     const model = getModel(resource.type);
     if (model) {
       // Make sure we point to the new proto file

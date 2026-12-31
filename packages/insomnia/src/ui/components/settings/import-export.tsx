@@ -108,6 +108,8 @@ export const ImportExport: FC<Props> = ({ hideSettingsModal }) => {
           organizationId={organizationId}
           defaultProjectId={projectId}
           defaultWorkspaceId={workspaceId}
+          defaultDestination="new"
+          onOpenResult={hideSettingsModal}
         />
       )}
       {isExportModalOpen && workspaceData?.activeWorkspace && (

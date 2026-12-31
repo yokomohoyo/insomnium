@@ -1,0 +1,12 @@
+[
+  {
+    "what": "Auth",
+    "name": "Added to Request URL",
+    "why": "OAuth 2 comes in empty and turned off: export the collection as v2.1, or fill it in"
+  },
+  {
+    "what": "Auth",
+    "name": "Added to Request Headers",
+    "why": "OAuth 2 comes in empty and turned off: export the collection as v2.1, or fill it in"
+  }
+]

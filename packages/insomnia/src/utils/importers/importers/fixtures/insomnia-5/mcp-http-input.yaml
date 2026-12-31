@@ -1,0 +1,13 @@
+type: mcpClient.insomnia/5.0
+schema_version: "5.1"
+name: Airline
+mcpRequest:
+  name: Airline tools
+  url: "  https://example.com/mcp"
+  transportType: streamable-http
+  headers:
+    - name: User-Agent
+      value: insomnia/12.5.1
+  authentication:
+    type: bearer
+    token: "{{ _.token }}"

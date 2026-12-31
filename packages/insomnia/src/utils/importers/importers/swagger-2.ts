@@ -3,7 +3,8 @@ import type { OpenAPIV2 } from 'openapi-types';
 import YAML from 'yaml';
 
 import type { Converter, Header, ImportRequest } from '../entities';
-import { asLiteralDocument, exampleOfSchema, exampleText, isObject, isSpecExtension, parametersOf, pathWithParamsAsVariables, resolveRef } from '../openapi-shared';
+import { reporter } from '../left-out';
+import { asLiteralDocument, exampleOfSchema, exampleText, isObject, isSpecExtension, leaveOutOfSpec, parametersOf, pathWithParamsAsVariables, resolveRef } from '../openapi-shared';
 import { unthrowableParseJson } from '../utils';
 
 const SUPPORTED_SWAGGER_VERSION = '2.0';
@@ -354,6 +355,7 @@ const prepareBody = (
   document: OpenAPIV2.Document,
   endpointSchema: OpenAPIV2.OperationObject,
   globalMimeTypes: OpenAPIV2.MimeTypes,
+  onMissing?: (ref: unknown) => void,
 ) => {
   const mimeTypes = endpointSchema.consumes || globalMimeTypes || [];
 
@@ -374,7 +376,7 @@ const prepareBody = (
     }
 
     const { schema } = bodyParameter as OpenAPIV2.ParameterObject;
-    const text = JSON.stringify(exampleOfSchema(schema || bodyParameter, { document }) ?? {}, null, 2);
+    const text = JSON.stringify(exampleOfSchema(schema || bodyParameter, { document, onMissing }) ?? {}, null, 2);
 
     return {
       mimeType: supportedMimeType,
@@ -430,7 +432,7 @@ const convertParameters = (parameters: OpenAPIV2.Parameter[] | undefined, docume
   });
 };
 
-export const convert: Converter = async rawData => {
+export const convert: Converter = async (rawData, report) => {
   requestCount = 1;
 
   // Not a Swagger document, without parsing it: an OpenAPI 3 spec comes here
@@ -476,6 +478,11 @@ export const convert: Converter = async rawData => {
     },
   };
   const endpoints = parseEndpoints(api);
+  leaveOutOfSpec(api, api.securityDefinitions || {}, ({ type }) => ['basic', 'apiKey', 'oauth2'].includes(type), operation => {
+    const missing: unknown[] = [];
+    prepareBody(api, operation as OpenAPIV2.OperationObject, api.consumes ?? [], ref => missing.push(ref));
+    return missing;
+  }, reporter(report));
 
   return [workspace, baseEnv, swaggerEnv, ...endpoints];
 };

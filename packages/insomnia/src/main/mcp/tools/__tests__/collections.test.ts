@@ -72,6 +72,25 @@ describe('the collection tools', () => {
     expect(html).toContain('<code>POST /orders</code>');
   });
 
+  it('import says what it leaves out, for the format and for this workspace', async () => {
+    const content = JSON.stringify({ _type: 'export', __export_format: 4, resources: [
+      { _id: 'wrk_a', _type: 'workspace', name: 'Pets', scope: 'design' },
+      { _id: 'req_a', _type: 'request', parentId: 'wrk_a', name: 'Pet', url: 'https://x.example.com', body: { mimeType: 'application/octet-stream', fileName: '/etc/passwd' } },
+      { _id: 'mock_a', _type: 'mock_server', parentId: 'wrk_a', name: 'Pets mock' },
+      { _id: 'spc_a', _type: 'api_spec', parentId: 'wrk_a', fileName: 'pets.yaml', contents: 'openapi: 3.0.0', contentType: 'yaml' },
+    ] });
+    const { body } = await call('import_collection', { workspaceId, content });
+    expect(body.notImported.map(({ what, name }: { what: string; name: string }) => [what, name])).toEqual([['Mock server', 'Pets mock'], ['API spec', 'pets.yaml']]);
+    expect(body.filesLeftOut).toEqual(['/etc/passwd']);
+    expect((await models.request.findByParentId(workspaceId))[0].body.fileName).toBe('');
+
+    // it goes in a design document without one, and is not said to be left out
+    const design = await models.workspace.create({ name: 'Design', scope: 'design' });
+    const second = await call('import_collection', { workspaceId: design._id, content });
+    expect(second.body.notImported.map(({ what }: { what: string }) => what)).toEqual(['Mock server']);
+    expect((await models.apiSpec.getByParentId(design._id))?.contents).toBe('openapi: 3.0.0');
+  });
+
   it('run a folder, with each result and a summary', async () => {
     await models.request.create({ parentId: workspaceId, name: 'Health', url: 'http://localhost/health', assertions: [{ id: 'a', source: 'status', operator: 'equals', value: '200' }] });
     const run = await call('run_requests', { parentId: workspaceId, iterations: 1, bail: false });

@@ -3,7 +3,12 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-import { scanForResourcesAction, type ScanForResourcesActionResult } from '../import';
+import { globalBeforeEach } from '../../../__jest__/before-each';
+import { scanResources } from '../../../common/import';
+import * as models from '../../../models';
+import { DEFAULT_PROJECT_ID } from '../../../models/project';
+import { type ImportResourcesActionResult, scanForResourcesAction, type ScanForResourcesActionResult } from '../import';
+import { importResourcesAction } from '../importResourcesAction';
 
 const scan = (fields: Record<string, string>) => {
   const formData = new FormData();
@@ -88,5 +93,53 @@ describe('scanForResourcesAction() importFrom=uri', () => {
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toMatch(/Unsupported import URI scheme/);
     expect(result.requests).toBeUndefined();
+  });
+});
+
+describe("the import dialog's two steps", () => {
+  const importScanned = (fields: Record<string, string>) => {
+    const formData = new FormData();
+    Object.entries({ organizationId: 'org', projectId: DEFAULT_PROJECT_ID, ...fields }).forEach(([key, value]) => formData.append(key, value));
+    return importResourcesAction({ request: { formData: async () => formData }, params: {}, context: undefined } as any) as Promise<ImportResourcesActionResult>;
+  };
+  const scanText = (content: string, fields: Record<string, string> = {}) => {
+    window.clipboard = { readText: () => content } as any;
+    return scan({ importFrom: 'clipboard', ...fields });
+  };
+  const spec = 'openapi: 3.0.0\ninfo: { title: Pets, version: 1.0.0 }\npaths: { /pets: { get: { summary: List pets } } }\n';
+
+  beforeEach(async () => {
+    await globalBeforeEach();
+    await models.project.create({ _id: DEFAULT_PROJECT_ID, name: 'Default' });
+  });
+
+  it('say where a new import went', async () => {
+    const scanned = await scanText(spec);
+    expect(scanned.notImported).toEqual([]);
+    expect(scanned).not.toHaveProperty('notImportedInWorkspace');
+    // (an import from elsewhere in between, such as a plugin's)
+    await scanResources({ content: 'curl https://example.com' });
+    const result = await importScanned({});
+    const [created] = await models.workspace.findByParentId(DEFAULT_PROJECT_ID);
+    expect(result).toEqual({ done: true, projectId: DEFAULT_PROJECT_ID, workspaces: [{ _id: created._id, scope: 'design' }] });
+  });
+
+  it('say what a workspace would not get, and that it was added to', async () => {
+    const { _id: workspaceId } = await models.workspace.create({ name: 'Mine', parentId: DEFAULT_PROJECT_ID, scope: 'collection' });
+    const scanned = await scanText(spec, { workspaceId });
+    expect(scanned.notImportedInWorkspace).toEqual([expect.objectContaining({ what: 'API spec' })]);
+    expect(await importScanned({ workspaceId })).toEqual({ done: true, projectId: DEFAULT_PROJECT_ID, workspaces: [{ _id: workspaceId, scope: 'collection' }] });
+    expect((await models.request.findByParentId(workspaceId)).map(({ name }) => name)).toEqual(['List pets']);
+  });
+
+  it('return what went wrong with the import, for the dialog to show', async () => {
+    await scanText(spec);
+    expect(await importScanned({ workspaceId: 'wrk_gone' })).toEqual({ done: false, errors: [expect.stringContaining('wrk_gone')] });
+  });
+
+  it("don't import an earlier scan after one that failed", async () => {
+    await scanText(spec);
+    expect((await scanText('nothing of the kind')).errors).toHaveLength(1);
+    expect(await importScanned({})).toEqual({ done: false, errors: ['No resources to import'] });
   });
 });

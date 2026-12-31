@@ -1,0 +1,7 @@
+[
+  {
+    "what": "Mock server",
+    "name": "Orders mock",
+    "why": "Insomnium's mock server answers with the examples saved with a collection's requests"
+  }
+]

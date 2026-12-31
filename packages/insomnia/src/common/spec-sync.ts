@@ -29,7 +29,7 @@ interface SpecSyncResult {
 // the importer's id for an operation, when it follows the operation: Swagger
 // 2.0 numbers the ones without an operationId in order, so those go by method
 // and URL instead
-const operationKey = (request: Request) =>
+export const operationKey = (request: Pick<Request, '_id' | 'method' | 'url'>) =>
   /^__REQUEST_\d+__$/.test(request._id) ? `[${request.method}]${request.url}` : request._id;
 
 const isEmptyBody = (body: Request['body'] | undefined) =>

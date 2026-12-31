@@ -3,7 +3,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 import { globalBeforeEach } from '../__jest__/before-each';
 import { database } from '../common/database';
-import { ResourceCache, scanResources } from '../common/import';
+import { scanResources } from '../common/import';
 import { syncSpecToWorkspace } from '../common/spec-sync';
 import * as models from '../models';
 import { largeOpenApi } from './fixtures';
@@ -17,8 +17,7 @@ describe('generating requests from a spec (the Spec tab, and over MCP)', () => {
     it(`${paths} paths`, async () => {
       await globalBeforeEach();
       const workspace = await models.workspace.create({ name: 'Design', scope: 'design' });
-      await scanResources({ content: largeOpenApi(paths, 'yaml') });
-      const resources = ResourceCache!.resources;
+      const { resources = [] } = await scanResources({ content: largeOpenApi(paths, 'yaml') });
       const writes = jest.spyOn(database, 'insert');
 
       let start = performance.now();
