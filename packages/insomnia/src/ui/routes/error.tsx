@@ -7,8 +7,11 @@ import {
 } from 'react-router-dom';
 import styled from 'styled-components';
 
+import { bugReportUrl } from '../../common/feedback';
+import { t } from '../../common/i18n';
 import { DEFAULT_ORGANIZATION_ID } from '../../models/organization';
 import { Button } from '../components/themed-button';
+import { tx } from '../tx';
 import { organizationPath } from './paths';
 
 const Container = styled.div({
@@ -49,7 +52,7 @@ export const ErrorRoute: FC = () => {
     <Container>
       <h1 style={{ color: 'var(--color-font)' }}>Application Error</h1>
       <p style={{ color: 'var(--color-font)' }}>
-        Failed to render. Please report to <a href="https://github.com/yokomohoyo/insomnium/issues">our Github Issues</a>
+        {tx('Failed to render. Please {link}.', { link: <a href={bugReportUrl()}>{t('report it')}</a> })}
       </p>
       <span style={{ color: 'var(--color-font)' }}>
         <code className="selectable" style={{ wordBreak: 'break-word', margin: 'var(--padding-sm)' }}>{errorMessage}</code>

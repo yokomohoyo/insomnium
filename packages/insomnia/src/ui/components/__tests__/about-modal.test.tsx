@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import { act, render, within } from '@testing-library/react';
 import React, { createRef } from 'react';
 
+import { bugReportUrl, feedbackUrl } from '../../../common/feedback';
 import { AboutModal, type AboutModalHandle, aboutText } from '../modals/about-modal';
 
 const details = {
@@ -22,6 +23,14 @@ describe('the About dialog', () => {
     const list = view.getByLabelText('Build details');
     expect(within(list).getByText('Electron')).toBeTruthy();
     expect(within(list).getByText('43.0.0')).toBeTruthy();
+  });
+
+  it('links to the forms for feedback and for a bug', () => {
+    const ref = createRef<AboutModalHandle>();
+    const view = render(<AboutModal ref={ref} />);
+    act(() => ref.current?.show(details));
+    expect(view.getByRole('link', { name: 'Send Feedback…' }).getAttribute('href')).toBe(feedbackUrl());
+    expect(view.getByRole('link', { name: 'Report a Bug…' }).getAttribute('href')).toBe(bugReportUrl());
   });
 
   it('copies the details as plain text', () => {

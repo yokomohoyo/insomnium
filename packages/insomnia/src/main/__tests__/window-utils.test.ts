@@ -1,9 +1,11 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
+import { bugReportUrl, feedbackUrl } from '../../common/feedback';
 import * as windowUtils from '../window-utils';
 
 // the menu last made, and the answer to a dialog
 const mockMenu: { template: MenuItem[] } = { template: [] };
+const mockOpened: string[] = [];
 const mockDialog = { response: 0 };
 interface MenuItem {
   label?: string;
@@ -82,7 +84,7 @@ jest.mock('electron', () => {
     BrowserWindow,
     Menu: { buildFromTemplate: (template: MenuItem[]) => (mockMenu.template = template), setApplicationMenu: () => {} },
     screen: { getAllDisplays: () => [], getDisplayNearestPoint: () => ({ workArea }), getDisplayMatching: () => ({ workArea }) },
-    shell: {},
+    shell: { openExternal: (url: string) => mockOpened.push(url) },
     dialog: { showMessageBox: async () => mockDialog },
     clipboard: {},
   };
@@ -113,6 +115,18 @@ describe('getOrCreateWindow()', () => {
     const reopened = windowUtils.getOrCreateWindow();
     expect(reopened).not.toBe(older);
     expect(reopened).not.toBe(newer);
+  });
+});
+
+describe('the Help menu', () => {
+  it('opens the forms for feedback and for a bug', () => {
+    windowUtils.init();
+    windowUtils.createWindow();
+    const help = mockMenu.template.flatMap(menu => menu.submenu ?? []);
+    for (const name of ['Send Feedback…', 'Report a Bug…']) {
+      help.find(item => item.label?.replaceAll('&', '') === name)?.click?.();
+    }
+    expect(mockOpened).toEqual([feedbackUrl(), bugReportUrl()]);
   });
 });
 

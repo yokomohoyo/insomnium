@@ -11,7 +11,6 @@ import {
 } from 'react-router-dom';
 import { useToggle } from 'react-use';
 import styled from 'styled-components';
-import { SwaggerUIBundle } from 'swagger-ui-dist';
 
 import { parseApiSpec } from '../../common/api-specs';
 import { debounce } from '../../common/misc';
@@ -33,6 +32,7 @@ import { type Notice, NoticeTable } from '../components/notice-table';
 import { SidebarLayout } from '../components/sidebar-layout';
 import { AsyncApiPreview } from '../components/spec-editor/asyncapi-preview';
 import { SpecEditorSidebar } from '../components/spec-editor/spec-editor-sidebar';
+import { SwaggerPreview } from '../components/spec-editor/swagger-preview';
 import {
   useActiveApiSpecSyncVCSVersion,
   useGitVCSVersion,
@@ -126,24 +126,6 @@ export const loader: LoaderFunction = async ({
   };
 };
 
-const SwaggerUIDiv = ({ text }: { text: string }) => {
-  useEffect(() => {
-    let spec = {};
-    try {
-      spec = parseApiSpec(text).contents || {};
-    } catch (err) { }
-    SwaggerUIBundle({ spec, dom_id: '#swagger-ui' });
-  }, [text]);
-  return <div
-    id="swagger-ui"
-    style={{
-      overflowY: 'auto',
-      height: '100%',
-      background: '#FFF',
-    }}
-  />;
-};
-
 // Swagger UI for OpenAPI and Swagger; AsyncAPI documents have their own
 const SpecPreview = ({ text }: { text: string }) => {
   const parsed = useMemo(() => {
@@ -156,7 +138,7 @@ const SpecPreview = ({ text }: { text: string }) => {
   if (parsed?.format === 'asyncapi' && parsed.contents) {
     return <AsyncApiPreview contents={parsed.contents} />;
   }
-  return <SwaggerUIDiv text={text} />;
+  return <SwaggerPreview text={text} />;
 };
 
 interface LintMessage extends Notice {
@@ -327,7 +309,7 @@ const Design: FC = () => {
           </Fragment>
         )
       }
-      renderPaneTwo={showRightPane && <SpecPreview text={apiSpec.contents} />}
+      renderPaneTwo={showRightPane && <ErrorBoundary invalidationKey={apiSpec.contents}><SpecPreview text={apiSpec.contents} /></ErrorBoundary>}
       renderPaneOne={
         apiSpec ? (
           <div className="column tall theme--pane__body">

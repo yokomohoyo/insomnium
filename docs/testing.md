@@ -41,6 +41,8 @@ insomnia.test('lists two pets', () => {
 
 After a send, the response's **Tests** tab shows how many passed, then each assertion and script test, with what was found when one fails ("Status code equals 404: got 200"). Under it, **Console** shows what the request's scripts logged. The results are kept with the response, so the response history shows them too.
 
+![A request's scripts, and its test results after a send](../screenshots/scripts.png)
+
 ## Run a collection or folder
 
 **Run Collection**, in the collection's menu, or **Run Folder**, in a folder's, sends its HTTP requests in order, as Send does, with the active environment, and checks their assertions and script tests.
@@ -53,7 +55,21 @@ After a send, the response's **Tests** tab shows how many passed, then each asse
 
 Responses are kept as the run goes, so cookies, [`{% response %}`](template-tags.md#values-from-another-response) tags and values that scripts save to the environment carry from one request to the next.
 
-Afterwards, save the results as a JUnit XML or JSON report.
+### The results
+
+![A collection run, with each request's latency and where its time went](../screenshots/runner.png)
+
+Above the list of what was sent, a table has each request's numbers over the run:
+
+- how many were sent and how many failed;
+- its 50th and 95th percentile (**p50**, **p95**), its slowest time and the standard deviation;
+- over several iterations, **First / later**: the first one's time against the median of the others, which shows what a cold start costs;
+- the response's size;
+- **Where the time goes**, a bar of the DNS lookup, connecting, the TLS handshake, waiting for the first byte, and the download.
+
+Save the run as HTML (one page, with no scripts), CSV, JSON or JUnit XML.
+
+**Compare with an earlier run** takes a run's saved JSON report. Each request's p95 then shows how it changed since, red when it's slower and green when it's faster.
 
 ## Load test
 
@@ -63,8 +79,11 @@ In the runner, choose **Load test** to send the chosen requests under load: each
 - **Duration**: how long the test runs.
 - **Ramp-up** starts the users one after another over that time, rather than all at once.
 - **Think time** is how long each user waits after each request.
+- **Fail when p95 is over** a time, or **when more than this fail** (a percentage), says whether the API held up.
 
-While it runs, and when it's done, the runner shows how many requests were sent, how many a second, how many failed, and their latency (mean, 50th, 90th, 95th and 99th percentile, and the slowest) for each request and overall, with the status codes and the most common failures. A request fails when it can't be sent, answers 400 or above, or fails an assertion. **Save JSON** keeps the results.
+While it runs, and when it's done, the runner shows how many requests were sent, how many a second, how many failed, and their latency (mean, 50th, 90th, 95th and 99th percentile, and the slowest) for each request and overall, with the status codes and the most common failures. A chart has each second's requests, failures and latency. A request fails when it can't be sent, answers 400 or above, or fails an assertion. Save the results as HTML, JSON, or CSV (a row for each second).
+
+![A load test, with its chart, thresholds and numbers per request](../screenshots/load-test.png)
 
 Every request is sent as Send sends it, with its scripts, plugins and assertions, but responses aren't kept, so a long test doesn't fill your history or your disk. Load test only APIs you're allowed to.
 
@@ -72,7 +91,7 @@ To load test in CI, with thresholds that fail the build, use [`insomnium-server 
 
 ## Run a collection in CI
 
-`insomnium-server run` is the same runner, without the app. It exits 1 when a request can't be sent or a check fails, and writes JUnit or JSON reports for your CI:
+`insomnium-server run` is the same runner, without the app. It exits 1 when a request can't be sent or a check fails, and writes JUnit, JSON, HTML or CSV reports for your CI. With `--baseline last.json`, an earlier run's JSON report, it also fails when a request's p95 grew by more than 20% (or `--max-slowdown`):
 
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \

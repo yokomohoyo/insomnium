@@ -4,6 +4,24 @@ import { type AsyncApiMessage, asyncApiOutline } from '../../../common/asyncapi'
 
 const ACTION_LABELS: Record<string, string> = { send: 'SEND', receive: 'RECEIVE', publish: 'PUBLISH', subscribe: 'SUBSCRIBE' };
 
+// (with YAML's aliases a payload can hold itself: it's cut where it does)
+const payloadText = (payload: unknown) => {
+  const above: unknown[] = [];
+  return JSON.stringify(payload, function(this: unknown, _key, value) {
+    // what holds this value is the last of those above it
+    while (above.length && above[above.length - 1] !== this) {
+      above.pop();
+    }
+    if (above.includes(value)) {
+      return '…';
+    }
+    if (value && typeof value === 'object') {
+      above.push(value);
+    }
+    return value;
+  }, 2);
+};
+
 const Message: FC<{ message: AsyncApiMessage }> = ({ message }) => (
   <details className="pad-left-sm">
     <summary className="pointer">
@@ -12,7 +30,7 @@ const Message: FC<{ message: AsyncApiMessage }> = ({ message }) => (
       {message.summary && <span className="faint space-left">{message.summary}</span>}
     </summary>
     {message.payload !== undefined && (
-      <pre className="selectable txt-sm pad-sm" style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(message.payload, null, 2)}</pre>
+      <pre className="selectable txt-sm pad-sm" style={{ whiteSpace: 'pre-wrap' }}>{payloadText(message.payload)}</pre>
     )}
   </details>
 );

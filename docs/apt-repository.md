@@ -153,8 +153,8 @@ release asset's digest, installs the package, and builds the database with
 database (`<file>.sig`), and serves the public key at
 `/arch/insomnium-archive-keyring.gpg`.
 
-It holds the latest release only, as pacman repositories do. The README has
-the lines a user adds.
+It holds the latest release only, as pacman repositories do. [Installing](installing.md#arch-linux)
+has the lines a user adds.
 
 ### The RPM repository
 

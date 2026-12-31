@@ -2,6 +2,8 @@
 
 An **MCP Request** tries out an MCP (Model Context Protocol) server the way an AI agent would use it: connect, see what it offers, and call its tools, prompts and resources by hand. It's for checking a server you're building, or one you're about to give an agent.
 
+![An MCP server's tools, with one called and its result](../screenshots/mcp-request.png)
+
 To let an agent use *your collections* over MCP instead, see [the MCP automation server](mcp-server.md).
 
 ## Connect

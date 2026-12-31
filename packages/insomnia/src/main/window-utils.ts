@@ -14,6 +14,7 @@ import {
   MNEMONIC_SYM,
 } from '../common/constants';
 import { docsBase } from '../common/documentation';
+import { bugReportUrl, feedbackUrl } from '../common/feedback';
 import { menuLabel } from '../common/i18n';
 import * as log from '../common/log';
 import { type Bounds, TORN_OFF, tornOffBounds, type TornOffTab } from '../common/open-tabs';
@@ -436,6 +437,23 @@ export function createMenu() {
             return;
           }
           showUpdateCheck().catch(err => console.warn('[release-check] Check for Updates failed', err));
+        },
+      },
+      {
+        type: 'separator',
+      },
+      {
+        label: label('Send &Feedback…'),
+        click: () => {
+          // eslint-disable-next-line no-restricted-properties
+          shell.openExternal(feedbackUrl());
+        },
+      },
+      {
+        label: label('Report a &Bug…'),
+        click: () => {
+          // eslint-disable-next-line no-restricted-properties
+          shell.openExternal(bugReportUrl());
         },
       },
       {

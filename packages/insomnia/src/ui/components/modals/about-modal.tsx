@@ -1,5 +1,6 @@
 import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 
+import { bugReportUrl, feedbackUrl } from '../../../common/feedback';
 import { t } from '../../../common/i18n';
 import imgSrcCore from '../../../icons/256x256.png';
 import { Modal, type ModalHandle, type ModalProps } from '../base/modal';
@@ -63,6 +64,10 @@ export const AboutModal = forwardRef<AboutModalHandle, ModalProps>((_, ref) => {
               </React.Fragment>
             ))}
           </dl>
+          <div className="flex justify-center gap-[--padding-md] mt-[--padding-md]">
+            <a href={feedbackUrl()}>{t('Send Feedback…')}</a>
+            <a href={bugReportUrl()}>{t('Report a Bug…')}</a>
+          </div>
         </ModalBody>
       )}
       <ModalFooter>

@@ -1,79 +1,43 @@
 name: Bug Report
 description: Report an Insomnium bug
-labels: [B-bug, S-unverified]
+labels: [bug]
 body:
 - type: textarea
+  id: happened
   attributes:
-    label: Expected Behavior
-    description: A clear and concise description of what you expected to happen.
-  validations:
-    required: true
-- type: markdown
-  attributes:
-    value: '> **Tip**: You can attach images or log files to textareas by clicking to highlight and then dragging files in.'
-- type: textarea
-  attributes:
-    label: Actual Behavior
-    description: A clear description of what actually happens.
+    label: What happened?
   validations:
     required: true
 - type: textarea
+  id: expected
   attributes:
-    label: Reproduction Steps
-    description: Provide steps to reproduce the behavior
+    label: What did you expect?
+  validations:
+    required: true
+- type: textarea
+  id: steps
+  attributes:
+    label: Steps to reproduce it
     placeholder: |
       1. Go to '...'
-      2. Click on '....'
-      3. Scroll down to '....'
-      4. See error
-- type: checkboxes
+      2. Click '...'
+      3. See the error
+- type: input
+  id: version
   attributes:
-    label: Is there an existing issue for this?
-    options:
-      - label: I have searched the [issue tracker](https://github.com/yokomohoyo/insomnium/issues) for this problem.
-        required: true
+    label: Insomnium version
+    description: Help > About shows it.
+  validations:
+    required: true
+- type: input
+  id: system
+  attributes:
+    label: Operating system and version
+    placeholder: "e.g. Windows 11 24H2, macOS 15.2 or Ubuntu 24.04"
+  validations:
+    required: true
 - type: textarea
+  id: more
   attributes:
-    label: Additional Information
-    description: If your problem needs further explanation, please add more information here.
-- type: input
-  attributes:
-    label: Insomnium Version
-    description: What version of Insmonia are you using?
-    placeholder: "2021.5.0"
-  validations:
-    required: true
-- type: dropdown
-  attributes:
-    label: What operating system are you using?
-    options:
-      - Windows
-      - macOS
-      - Ubuntu
-      - Other Linux
-      - Other (specify below)
-  validations:
-    required: true
-- type: input
-  attributes:
-    label: Operating System Version
-    description: |-
-      What operating system version are you using?
-      On Windows, click Start button > Settings > System > About.
-      On macOS, click the Apple Menu > About This Mac.
-      On Linux, use `lsb_release` or `uname -a`.
-    placeholder: "e.g. Windows 10 version 1909, macOS Catalina 10.15.7, or Ubuntu 20.04"
-  validations:
-    required: true
-- type: input
-  attributes:
-    label: Installation method
-    description: How did you install Insomnium?
-    placeholder: "e.g. download from GitHub releases, homebrew, apt, etc."
-  validations:
-    required: true
-- type: input
-  attributes:
-    label: Last Known Working Insomnium version
-    description: What is the last version of Insomnium this worked in, if applicable?
-    placeholder: "2021.4.0"
+    label: Anything else?
+    description: How you installed Insomnium, screenshots or logs. Take out passwords, tokens and private addresses first, as everyone can read this.

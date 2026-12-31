@@ -2,9 +2,11 @@
 
 An **Event Stream Request** connects to a Server-Sent Events (SSE) endpoint and shows what the server sends as it arrives: a live feed, progress updates, or a language model's reply as it's written.
 
+![A model's streamed reply with its tokens and timing](../screenshots/llm.png)
+
 ## Connect
 
-Add one with the **+** button above the sidebar, choosing **Event Stream Request**. It shows as **SSE** in the sidebar. It's an HTTP request that asks for `text/event-stream`, so it has the usual tabs: **Body**, **Auth**, **Query**, **Headers**, **Assertions**, **Scripts**, **Examples** and **Docs**, though scripts and assertions don't run for a stream (see below).
+Add one with the **+** button above the sidebar, choosing **Event Stream Request**. It shows as **SSE** in the sidebar. (**LLM Request**, in the same menu, starts one for a [language model's API](ai-assistant.md#test-a-models-api).) It's an HTTP request that asks for `text/event-stream`, so it has the usual tabs: **Body**, **Auth**, **Query**, **Headers**, **Assertions**, **Scripts**, **Examples** and **Docs**, though scripts and assertions don't run for a stream (see below).
 
 - It starts as a GET, but any method works. Many streaming APIs, model APIs among them, want a POST with a JSON body. The body can be text (JSON, XML and the like) or form URL-encoded, but not multipart or a file.
 - Auth works as for any HTTP request: Bearer, Basic, API key, OAuth 1 and 2, AWS IAM, JWT and the rest.

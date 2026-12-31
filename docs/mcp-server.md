@@ -37,10 +37,10 @@ The app has to be running, with the server on, whenever the client connects.
 Each client is told to read the `insomnium://instructions` resource first: how to find, send, check and change requests with these tools. Between them, the tools cover:
 
 - **Find things:** list projects, collections, folders and requests of every type, and `search` them by name or URL across collections.
-- **Send:** HTTP and GraphQL requests (`send_http_request`) and gRPC ones of all four kinds (`send_grpc_request`), with the request's environment, auth and scripts, and optionally another environment (and, for gRPC, a timeout). An HTTP request sent this way doesn't follow redirects. Read a request's recent responses, and the last body.
+- **Send:** HTTP and GraphQL requests (`send_http_request`) and gRPC ones of all four kinds (`send_grpc_request`), with the request's environment, auth and scripts, and optionally another environment (and, for gRPC, a timeout). An HTTP request sent this way doesn't follow redirects. Read a request's recent responses, and the last body, and list what a response says about the API's [security](security-checks.md) (`audit_response`).
 - **Live connections:** open a WebSocket, Socket.IO, MQTT or GraphQL subscription and read its messages, and send on a plain WebSocket; open an event stream and read what it received; connect an MCP request to its server and call its tools. The connection shows in the app's window too.
 - **Run and test:** run a collection's or folder's requests with their assertions (`run_requests`), run a flow step by step (`run_flow`), and list, create and change unit test suites and tests.
-- **Change things:** create requests of every type, folders, projects and collections; update, move, copy and delete them; add, change and remove auth; edit environments and switch the active one; list, set and delete cookies.
+- **Change things:** create requests of every type, folders, projects and collections; update, move, copy and delete them (a project only when it's empty); turn a collection into a design document or back; add, change and remove auth; edit environments and switch the active one; list, set and delete cookies (their values are left out unless asked for).
 - **Design documents:** read and set the spec, lint it, and generate requests from it.
 - **Examples and mocks:** list, create and change a request's response examples, and start and stop a collection's [mock server](mock-server.md) and read the requests it got.
 - **Import, export and code:** import anything the app imports, export as Insomnium, Postman or OpenAPI (or as Markdown or HTML docs), and turn a request into code (cURL, fetch, Python requests and the rest of **Generate Code**).
@@ -48,7 +48,7 @@ Each client is told to read the `insomnium://instructions` resource first: how t
 
 A client can send a request whose body is a file you chose in the app, but it can't choose or change which file of your computer a request sends. Requests it imports come in without their files, for you to choose.
 
-**Some things ask you first.** Running a design document's unit tests, a Git commit, pull or push, and an MCP request that runs a command each open a confirmation in the app, with **Cancel** the default. The question shows what would run or be sent: the tests' code, the command a part to a line, or the host security tests go to. A client's first call to an MCP server connected in the app asks too, and your yes lasts until that server disconnects. Deleting a collection (`delete_workspace`) needs its name repeated exactly.
+**Some things ask you first.** Running unit tests (`run_test_suite`), a request's or a collection's [security tests](security-checks.md) (`run_security_tests`, `run_security_checks`), [fuzzing](fuzzing.md) a request (`fuzz_request`), a Git commit, pull or push, and an MCP request that runs a command each open a confirmation in the app, with **Cancel** the default. The question shows what would run or be sent: the tests' code, the command a part to a line, or the host security tests go to. A client's first call to an MCP server connected in the app asks too, and your yes lasts until that server disconnects. Deleting a collection (`delete_workspace`) needs its name repeated exactly.
 
 ## From the command line
 
@@ -80,5 +80,5 @@ Every option: [insomnium-cli](../packages/insomnium-cli/README.md).
 ## Things to know
 
 - **What a client sees.** `get_request` and `list_auth_strategies` mask passwords, client secrets, tokens and auth headers, and so do stored responses' headers. But `export_workspace` and `generate_code` give the real values, a request a client sends goes with them, and response bodies come back as the server sent them. Connect clients you trust, and **Regenerate** the token if one shouldn't have it any more.
-- **The token file.** `~/.insomnium/mcp.json` holds the token in plain text while the server runs, so tools can find it. It isn't covered by [saved credentials](../README.md#saved-credentials) encryption.
+- **The token file.** `~/.insomnium/mcp.json` holds the token in plain text while the server runs, so tools can find it. It isn't covered by [saved credentials](saved-credentials.md) encryption.
 - **Another discovery file.** Set `INSOMNIUM_MCP_DISCOVERY_FILE` for `insomnium-mcp` and `insomnium-cli` if the app writes it somewhere else.

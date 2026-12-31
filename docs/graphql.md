@@ -2,6 +2,8 @@
 
 A **GraphQL Request** sends queries and mutations, with completion, checking and documentation from the server's schema. Subscriptions run over a WebSocket: see [below](#subscriptions).
 
+![A GraphQL query, its response and the schema documentation](../screenshots/graphql.png)
+
 ## Write a query
 
 Add one with the **+** button above the sidebar, choosing **GraphQL Request**. It shows as **GQL** in the sidebar. It's an HTTP POST with a **GraphQL Query** body, so auth, headers, query parameters, [scripts](scripts.md), [assertions](testing.md), examples and settings all work as for any HTTP request. (Any HTTP request can switch its body to **GraphQL Query** too; that makes it a POST.)

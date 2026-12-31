@@ -1,5 +1,8 @@
 import React, { PureComponent, type ReactNode } from 'react';
 
+import { bugReportUrl } from '../../common/feedback';
+import { t } from '../../common/i18n';
+import { tx } from '../tx';
 import { showError } from './modals/index';
 
 interface Props {
@@ -63,7 +66,7 @@ class SingleErrorBoundary extends PureComponent<Props, State> {
           // @ts-expect-error -- TSCONVERSION
           message: (
             <p>
-              Failed to render {componentName}. Please report the error to <a href="https://github.com/yokomohoyo/insomnium/issues">our Github Issues</a>
+              {tx('Failed to render {component}. Please {link}.', { component: componentName, link: <a href={bugReportUrl()}>{t('report it')}</a> })}
             </p>
           ),
         });

@@ -2,6 +2,8 @@
 
 A collection's mock server answers as its requests would, with their [examples](getting-started.md#requests): for a front end to develop against before the API exists, for tests that shouldn't reach a real service, or to show an API to someone.
 
+![A mock server, its routes and the requests it answered](../screenshots/mock-server.png)
+
 ## Start one
 
 **Mock Server**, in the collection's menu, lists the requests it can answer for (those with examples), then **Start** runs it on the port you choose (4040 by default). It listens on this computer only, at `http://127.0.0.1:<port>`. The dialog shows each request it answers, live. It runs until you stop it or quit.
