@@ -3,6 +3,7 @@ import React, { type FC, useEffect, useRef, useState } from 'react';
 import { t } from '../../common/i18n';
 import { checkTestHosts, isTestHostListed, normalizeTestHost } from '../../common/test-hosts';
 import * as models from '../../models';
+import { checkRequestsOf } from '../../network/prove-refusal';
 import { type ChangingRequest, hostsOf } from '../../network/test-send';
 
 // (a host is written without its scheme: one an entry covers for http alone is
@@ -15,6 +16,8 @@ interface Options {
   // the requests to be sent, sign-in and check requests too, and as whom
   requestIds: string[];
   environmentIds: string[];
+  // the ones whose users may be shown to be signed in, which sends their check requests too
+  checkedIds?: string[];
   // (replaced in tests)
   read?: (...asked: Parameters<typeof hostsOf>) => Promise<Omit<Awaited<ReturnType<typeof hostsOf>>, 'changing'> & { changing?: ChangingRequest[] }>;
 }
@@ -40,14 +43,14 @@ interface FieldProps {
  * shown for the user to tick, never ticked for them. start() keeps what's
  * ticked, and gives the run its check.
  */
-export const useTestHosts = ({ workspaceId, requestIds, environmentIds, read = hostsOf }: Options) => {
+export const useTestHosts = ({ workspaceId, requestIds, environmentIds, checkedIds = [], read = hostsOf }: Options) => {
   const [listed, setListed] = useState<string[]>();
   const [chosen, setChosen] = useState<string[]>([]);
   const [added, setAdded] = useState<string[]>([]);
   const [pause, setPause] = useState(0);
   const [found, setFound] = useState<{ key: string; hosts: string[]; unknown: string[]; changing: ChangingRequest[]; error: string }>();
   // stable dependencies, though the arrays are new each render
-  const key = JSON.stringify([requestIds, environmentIds]);
+  const key = JSON.stringify([requestIds, environmentIds, checkedIds]);
 
   useEffect(() => {
     let current = true;
@@ -67,8 +70,12 @@ export const useTestHosts = ({ workspaceId, requestIds, environmentIds, read = h
 
   useEffect(() => {
     let current = true;
-    const [requests, environments] = JSON.parse(key) as string[][];
-    read(requests, environments)
+    const [requests, environments, checked] = JSON.parse(key) as string[][];
+    const readAll = async () => {
+      const checks = requests.length && checked.length ? await checkRequestsOf(checked) : [];
+      return read([...new Set([...requests, ...checks])], environments);
+    };
+    readAll()
       .then(({ hosts, unknown, changing = [] }) => ({ hosts, unknown: unknown.map(({ name }) => name), changing, error: '' }))
       .catch(err => ({ hosts: [], unknown: [], changing: [], error: err instanceof Error ? err.message : String(err) }))
       .then(result => current && setFound({ key, ...result }));

@@ -48,6 +48,7 @@ export const RetestFindingModal: FC<Props> = ({ finding: opened, plan, workspace
     workspaceId,
     requestIds: [finding.requestId],
     environmentIds: [plan.environmentId, plan.userEnvironmentId].filter(Boolean),
+    checkedIds: [plan.userEnvironmentId].filter(Boolean),
     ...(readHosts ? { read: readHosts } : {}),
   });
   useEffect(() => {

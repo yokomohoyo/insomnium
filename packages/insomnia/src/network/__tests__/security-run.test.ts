@@ -304,11 +304,11 @@ paths:
     const { requests } = await collection();
 
     // (the event stream is a GET too, and isn't sent)
-    expect(securityRunMaxRequests(requests)).toBe(119);
+    expect(securityRunMaxRequests(requests)).toBe(129);
     expect(securityRunMaxRequests([])).toBe(0);
     // fewer or more with another burst, none of it with 0
-    expect(securityRunMaxRequests(requests, 15)).toBe(34);
-    expect(securityRunMaxRequests(requests, 0)).toBe(19);
+    expect(securityRunMaxRequests(requests, 15)).toBe(44);
+    expect(securityRunMaxRequests(requests, 0)).toBe(29);
   });
 });
 

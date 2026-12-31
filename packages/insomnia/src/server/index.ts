@@ -9,6 +9,7 @@ import { version } from '../../package.json';
 import { expectationFor, matrixMaxRequests, refusalTextOf, SIGNED_OUT_ROLE } from '../common/access-matrix';
 import { chooseFuzz, fuzzPlanSize } from '../common/fuzz';
 import { ignoredRules } from '../common/security-rules';
+import { specOperations } from '../common/spec-inventory';
 import { listTestUsers } from '../common/test-users';
 import { redactUrl } from '../main/mcp/tools/util';
 import { loadMockRoutes, mockPathOf } from '../mock/mock-routes';
@@ -227,7 +228,10 @@ async function security(argv: string[]) {
     let matcher;
     if (config.baseline) {
       try {
-        matcher = baselineMatcher(readBaseline(await fs.promises.readFile(config.baseline, 'utf8')));
+        matcher = baselineMatcher(readBaseline(await fs.promises.readFile(config.baseline, 'utf8')), {
+          ignored: ignoredRules([...ignoredByCollection, ...config.ignore]),
+          hasSpec: Boolean(spec && specOperations(spec)),
+        });
       } catch (err) {
         throw new Error(`Can't use the baseline ${config.baseline}: ${(err as NodeJS.ErrnoException).code === 'ENOENT' ? 'there is no such file' : (err as Error).message}`);
       }

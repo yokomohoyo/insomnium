@@ -4,11 +4,14 @@
 // shown without its query's values, so a report is safe to pass on.
 import type { AuditFinding, AuditSeverity } from '../common/response-audit';
 import { securityRuleName } from '../common/security-rules';
-import { type BaselineComparison, requestKey } from './security-baseline';
+import { type BaselineComparison, type BaselineEntry, requestKey } from './security-baseline';
 import type { SecurityRunItem, SecurityRunSummary } from './security-run';
 
 const SEVERITIES: AuditSeverity[] = ['high', 'medium', 'low', 'info'];
 const LABELS: Record<AuditSeverity, string> = { high: 'High', medium: 'Medium', low: 'Low', info: 'Info' };
+
+// what leaves a baseline finding open, for each report
+export const WHY_UNCHECKED = "Their request wasn't in this run or got no successful answer, their test wasn't run or was unclear, or their rule is ignored.";
 
 // "Orders / List (GET https://shop.example.com/orders)"
 const titleOf = ({ folders, name, method, url }: SecurityRunItem) => `${[...folders, name].join(' / ')} (${method} ${url})`;
@@ -27,7 +30,7 @@ export const securityJsonReport = (summary: SecurityRunSummary, name: string, ge
   requests: summary.requests,
   stopped: summary.stopped,
   ...(summary.inventory ? { inventory: summary.inventory } : {}),
-  ...(baseline ? { baseline: { new: baseline.fresh, known: baseline.known, fixed: baseline.fixed } } : {}),
+  ...(baseline ? { baseline: { new: baseline.fresh, known: baseline.known, fixed: baseline.fixed, unchecked: baseline.unchecked } } : {}),
   items: summary.items,
 }, null, 2);
 
@@ -47,7 +50,7 @@ export const securityMarkdownReport = (summary: SecurityRunSummary, name: string
 
   if (baseline) {
     const added = SEVERITIES.reduce((sum, severity) => sum + baseline.fresh[severity], 0);
-    lines.push('', `Against the baseline: ${added} new, ${baseline.known} known, ${baseline.fixed.length} no longer found.`);
+    lines.push('', `Against the baseline: ${added} new, ${baseline.known} known, ${baseline.fixed.length} no longer found${baseline.unchecked.length ? `, ${baseline.unchecked.length} not checked this time` : ''}.`);
   }
 
   const all = summary.items.flatMap(item => item.findings.map(finding => ({ item, finding })));
@@ -70,8 +73,12 @@ export const securityMarkdownReport = (summary: SecurityRunSummary, name: string
     }
   }
 
+  const listed = (entries: BaselineEntry[]) => entries.map(({ title, evidence, request }) => `- ${cell(title)}${evidence ? ` (\`${cell(evidence)}\`)` : ''}: ${cell(request)}`);
   if (baseline?.fixed.length) {
-    lines.push('', '## No longer found', '', 'The baseline had these, and this run looked for them and found none:', '', ...baseline.fixed.map(({ title, evidence, request }) => `- ${cell(title)}${evidence ? ` (\`${cell(evidence)}\`)` : ''}: ${cell(request)}`));
+    lines.push('', '## No longer found', '', 'The baseline had these, and this run looked for them and found none:', '', ...listed(baseline.fixed));
+  }
+  if (baseline?.unchecked.length) {
+    lines.push('', '## Not checked this time', '', `The baseline had these, and this run can't say whether they're still there. ${WHY_UNCHECKED}`, '', ...listed(baseline.unchecked));
   }
 
   if (summary.inventory) {

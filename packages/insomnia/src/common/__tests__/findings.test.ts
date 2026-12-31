@@ -185,7 +185,9 @@ describe('judgeRetest()', () => {
     for (const ruleId of ['other-user', 'lower-privilege']) {
       const verdict = judgeRetest(kept({ ruleId }), retested());
       expect(verdict.outcome).toBe('unclear');
-      expect(verdict.said).toContain('It answered 401. If that user was signed in, mark it as fixed');
+      expect(verdict.said).toContain('It answered 401. If the environment is still the same user\'s, mark it as fixed');
+      const unproved = judgeRetest(kept({ ruleId }), retested({ check: { ...check('refused'), shown: undefined } }));
+      expect([unproved.outcome, unproved.said]).toEqual(['unclear', expect.stringContaining('If that user was signed in, mark it as fixed')]);
     }
     const path = `/reset/${MASK}`;
     expect(judgeRetest(kept({ path }), retested({ place: { ...place, path } })).outcome).toBe('unclear');

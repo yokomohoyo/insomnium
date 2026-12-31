@@ -160,6 +160,7 @@ export const SecurityRunModal: FC<ModalProps & Props> = ({ parentId, name, folde
     } : {
       requestIds: sent.map(({ request }) => request._id),
       environmentIds: [...new Set([activeEnvironment._id, otherEnvironmentId, lowerEnvironmentId])].filter(Boolean),
+      checkedIds: [otherEnvironmentId, lowerEnvironmentId].filter(Boolean),
     }),
     ...(readHosts ? { read: readHosts } : {}),
   });

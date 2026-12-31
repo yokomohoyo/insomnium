@@ -60,7 +60,7 @@ If the request still tests the same thing, mark the finding as fixed yourself.
 
 Where three or more servers take turns to answer, a retest may miss one that isn't fixed yet.
 
-A refusal of another user, or of one with less privilege, is never counted as fixed by itself, as it may only mean that their login has ended. If they were signed in, mark it as fixed.
+A refusal of another user, or of one with less privilege, is never counted as fixed by itself: their login may have ended, or the environment may be another user's by now. The result says whether they were seen to be signed in. If they were, and it's still the same user, mark it as fixed.
 
 The other kinds can't be tested again from here. The finding says what to run instead.
 

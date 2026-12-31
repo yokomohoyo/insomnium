@@ -58,9 +58,10 @@ Under the findings, **Run Security Tests** tries the API. It sends the request a
 | With a quote added to a query parameter (the first 3) | the answer shows a database error or a stack trace, or is a 5xx | API8 Security Misconfiguration |
 | 100 times in a row (or as many as you set) | no answer is a 429 or has rate limit headers | API4 Unrestricted Resource Consumption |
 
-Each test is listed with what was sent and what came back: found, passed, not run (with why) or unclear.
+Each test is listed with what was sent and what came back: found, passed, refused, not run (with why) or unclear.
 
 - **A refusal** is a 401 or a 403. If your API answers 200 and says no in the body, write what it says in **Text that means refused**, in the [Access tab](#who-may-make-which-request) of Security Checks: these tests go by it too.
+- **Refused** is for another user, or one with less privilege, who was refused when nothing shows that they were signed in: a login that has ended is refused too. For **Passed**, mark their environment as a [test user](test-users.md) and choose its check request. When they're refused, the request goes to them once more, between two sends of the check request. Both also go signed out, as the check has to need a login.
 - **Unclear** means the answer was neither the same nor a refusal: another 2xx, a 404 or a 400, a redirect, a 429, a server error, or no answer. The note says what it was, so it's for you to look at. An outage never counts as a pass.
 
 A token is looked for in the `Authorization` header first, then in other headers, cookies and the URL's query, and the first one found is tested. The request also goes without that token alone, everything else as it was. If it's answered all the same, something else signs the user in, such as a cookie, and the token's tests are unclear rather than a finding. If only the answer's data changes, a changed token has to get the full data to be a finding. The request as it is goes once more at the end, as a login that ended on the way would make every refusal look like care.
@@ -93,7 +94,7 @@ Set it to 0 to leave the test out, for an API where that many requests cost some
 
 Things to know before running them:
 
-- **Only test an API you're allowed to test.** The app asks before each run, and says how many requests it may send: 119 at most with the usual burst.
+- **Only test an API you're allowed to test.** The app asks before each run, and says how many requests it may send: 129 at most with the usual burst.
 - **Only a GET or HEAD request is tested.** Anything else would change things once more for every test.
 - **Nothing they send is kept:** no response in the history, no cookie in the jar. The results stay until the app closes, or the request is edited. **Keep**, beside a finding, saves it with the answer that showed it, masked: see [Findings](findings.md).
 - **A test that passes found nothing this once.** It doesn't show the API is secure.
@@ -161,7 +162,7 @@ Before a run, the dialog lists the hosts its requests go to. Tick the ones you'r
 
 ### A run
 
-The dialog says how many requests it may send before it starts (119 for each GET and HEAD at most, with the usual [rate limit burst](#the-rate-limit-burst), which the dialog can change), and its Run button is the go-ahead. **As another user** and **With less privilege** work as they do for one request. Closing the dialog, or **Stop**, ends the run where it is.
+The dialog says how many requests it may send before it starts (129 for each GET and HEAD at most, with the usual [rate limit burst](#the-rate-limit-burst), which the dialog can change), and its Run button is the go-ahead. **As another user** and **With less privilege** work as they do for one request. Closing the dialog, or **Stop**, ends the run where it is.
 
 Each request is listed with what was found; its name opens it. The rules the collection ignores are left out.
 
@@ -248,7 +249,7 @@ A matrix that holds shows that these users were answered as expected this once. 
 
 ## In CI
 
-[`insomnium-server security`](../packages/insomnium-server/README.md#security-checks-in-ci) is the same run without the app, for a pipeline: it exits 1 when it finds something as severe as `--fail-on`, and writes the same reports. With `--baseline`, an earlier run's report, it fails on new findings alone and lists the rest as known. With nobody to ask, the go-ahead is on its command line: `--i-may-test-this-api`.
+[`insomnium-server security`](../packages/insomnium-server/README.md#security-checks-in-ci) is the same run without the app, for a pipeline: it exits 1 when it finds something as severe as `--fail-on`, and writes the same reports. With `--baseline`, an earlier run's report, it fails on new findings alone and lists the rest as known. A finding it had is listed as no longer found only when this run looked for it; the others are listed as not checked. With nobody to ask, the go-ahead is on its command line: `--i-may-test-this-api`.
 
 With `--matrix` it runs the [access matrix](#who-may-make-which-request) instead, and exits 1 when anyone was let in, or kept out, who shouldn't be.
 

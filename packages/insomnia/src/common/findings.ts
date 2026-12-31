@@ -267,7 +267,7 @@ export const judgeRetest = (finding: Pick<SecurityFinding, 'ruleId' | 'method' |
   if (baseline?.outcome !== 'passed') {
     return unclear(baseline?.note || 'The request as it is got no answer to compare with.');
   }
-  if (!check || !['found', 'passed'].includes(check.outcome)) {
+  if (!check || !['found', 'passed', 'refused'].includes(check.outcome)) {
     return unclear(check?.note || "The test wasn't run.");
   }
   const seen = check.outcome === 'found' ? 'Found' : 'Not seen';
@@ -281,7 +281,10 @@ export const judgeRetest = (finding: Pick<SecurityFinding, 'ruleId' | 'method' |
     return { outcome: 'found', said: check.note };
   }
   if (finding.ruleId === 'other-user' || finding.ruleId === 'lower-privilege') {
-    return unclear(`${check.note} If that user was signed in, mark it as fixed: a refusal may only be a login that has ended.`);
+    // (the environment may be another user's by now, which nothing here says)
+    return unclear(check.shown
+      ? `${check.note} If the environment is still the same user's, mark it as fixed.`
+      : `${check.note} If that user was signed in, mark it as fixed: a refusal may only be a login that has ended.`);
   }
   // (the same address can be another request: ?action=me, not ?action=listUsers)
   if (!asWritten || asWritten !== finding.asWritten) {

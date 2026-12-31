@@ -3,9 +3,9 @@
 // credentials, and shows a URL without its query's values. What it names comes
 // from a collection or an API's answers, so none of it is markup.
 import type { CellState, MatrixCell } from '../common/access-matrix';
+import { shownUrl } from '../common/shown-url';
 import type { AccessMatrixSummary } from './access-matrix-run';
 import { STYLE, text } from './security-report-html';
-import { shownUrl } from './security-run';
 
 // a collection's name and its run: the command line can run several
 export interface MatrixReportPart {

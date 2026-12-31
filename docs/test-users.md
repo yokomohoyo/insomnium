@@ -9,7 +9,7 @@ An environment that isn't marked works as it always has: they all share the coll
 1. In **Manage Environments**, make a sub environment for each user, with what tells them apart as its variables: a user name, a password, an API key.
 2. Press **Test User** beside its name, and give it a **role**: what the user is to the API, such as `Admin` or `Customer`. Two users can have the same role.
 3. Choose its **sign-in request**, if a request of the collection signs a user in. Any method will do.
-4. Choose a **check request**, if you like: a GET or HEAD that only works when signed in, such as `/me`. It's how a run tells a user who was refused from one who was no longer signed in.
+4. Choose a **check request**, if you like: a GET or HEAD that only works when signed in, such as `/me`. It's how a run tells a user who was refused from one who was no longer signed in. **As another user** and **With less privilege** in the [security tests](security-checks.md) go by it too.
 
 The role and the two requests are the collection's, so they go along in exports, Git and folder sync. The cookies don't: they stay on this computer, and they aren't in an export or in a copy of the environment or the collection.
 

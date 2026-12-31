@@ -77,7 +77,17 @@ export const evidenceKey = (id: string, part = '') => part ? `${id} ${part}` : i
 // inBurst: one of many in a row, looking for a rate limit
 export type SendProbe = (variant: ProbeVariant, inBurst?: boolean) => Promise<ProbeExchange>;
 
-export type SecurityCheckOutcome = 'found' | 'passed' | 'skipped' | 'unclear';
+// refused: another user was, but nothing shows that they were signed in
+export type SecurityCheckOutcome = 'found' | 'passed' | 'refused' | 'skipped' | 'unclear';
+
+// whether another user was signed in when the request was refused, and how it
+// was seen or why it can't be told
+export interface RefusalProof {
+  proved: boolean;
+  note: string;
+  // how many requests it took
+  requests: number;
+}
 
 export interface SecurityCheck {
   id: string;
@@ -88,10 +98,12 @@ export interface SecurityCheck {
   // it passed because the server was seen to do right (it refused), not only
   // because nothing wrong was seen
   shown?: boolean;
+  // of a check on several parts of the request, those that were seen to be right
+  clear?: string[];
 }
 
 // a check as reports and other programs get it, field by field
-export const reportedCheck = ({ id, title, outcome, note }: SecurityCheck): SecurityCheck => ({ id, title, outcome, note });
+export const reportedCheck = ({ id, title, outcome, note, clear }: SecurityCheck): SecurityCheck => ({ id, title, outcome, note, ...(clear ? { clear } : {}) });
 
 export interface SecurityTestResult {
   checks: SecurityCheck[];
@@ -110,6 +122,9 @@ export interface SecurityTestInput {
   hasOther?: boolean;
   // an environment with less privilege than the request needs was chosen
   hasLower?: boolean;
+  // whether the user who was refused was signed in, for the environments that can show it
+  proveOther?: () => Promise<RefusalProof>;
+  proveLower?: () => Promise<RefusalProof>;
   // how many times in a row it's sent, looking for a rate limit; 0 for none
   rateLimitRequests?: number | null;
   // what the API says in a 2xx that means no (Workspace.accessRefusalText)
@@ -149,6 +164,9 @@ const QUOTED_PARAMS = 3;
 const UNSIGNED = ['none', 'None', 'NONE', 'nOnE'];
 // without the token, then after its tests without it and with it once more
 const AROUND_TOKENS = 3;
+// what shows that a refused user was signed in: the request and the user's
+// check request signed out, and the check, the request and the check as them
+const PROOF = 5;
 // what each check may send besides the request itself: the quotes, and the
 // request as it is after them; the token's, and what's around them
 const MOST_SENT: Record<string, number> = {
@@ -156,8 +174,8 @@ const MOST_SENT: Record<string, number> = {
   'no-credentials': 2,
   'token-signature': 1,
   'token-unsigned': UNSIGNED.length,
-  'other-user': 1,
-  'lower-privilege': 1,
+  'other-user': 1 + PROOF,
+  'lower-privilege': 1 + PROOF,
   'cors-any-origin': 1,
   'answers-plain-http': 1,
   'quote-in-parameter': QUOTED_PARAMS + 1,
@@ -411,9 +429,9 @@ export const withUrlCredentialsOf = (url: string, other: string) => {
 export const answered = ({ statusCode, error }: ProbeExchange) => statusCode ? `It answered ${statusCode}.` : `Nothing came back${error ? ` (${error})` : ''}.`;
 
 const BASELINE = 'The request as it is';
-const IF_SIGNED_IN = "That's a refusal if that user was signed in: one whose login has ended is refused too.";
+const NOT_PROVED = 'Nothing shows that this user was signed in, and one whose login has ended is refused too. To have that checked, mark the environment as a test user and choose its check request.';
 
-export async function runSecurityTests({ method, url, credentialInQuery, hasOther, hasLower, rateLimitRequests, refusalText = '', signedEachTime, only, part, send, signal }: SecurityTestInput): Promise<SecurityTestResult & SecurityTestEvidence> {
+export async function runSecurityTests({ method, url, credentialInQuery, hasOther, hasLower, proveOther, proveLower, rateLimitRequests, refusalText = '', signedEachTime, only, part, send, signal }: SecurityTestInput): Promise<SecurityTestResult & SecurityTestEvidence> {
   const burst = rateLimitBurst(rateLimitRequests);
   const reading: ReadingOptions = { refusalText, method };
   const checks: SecurityCheck[] = [];
@@ -476,6 +494,23 @@ export async function runSecurityTests({ method, url, credentialInQuery, hasOthe
   const unclear = (note: string): Verdict => ({ outcome: 'unclear', note });
   // the server refused, or did what's right in another way: seen, not supposed
   const shown = (note: string): Verdict => ({ outcome: 'passed', note, shown: true });
+  // another user's refusal: a pass only when they were signed in
+  const refusedAs = async (answer: ProbeExchange, prove?: () => Promise<RefusalProof>): Promise<Verdict> => {
+    const refused = (note: string): Verdict => ({ outcome: 'refused', note: `${answered(answer)} ${note}` });
+    if (!prove) {
+      return refused(NOT_PROVED);
+    }
+    if (signal?.aborted) {
+      return refused('It was stopped before it was seen whether this user was signed in.');
+    }
+    try {
+      const { proved, note, requests: sent } = await prove();
+      requests += sent;
+      return proved ? shown(`${answered(answer)} The user was signed in: ${note}`) : refused(`But whether this user was signed in can't be told. ${note}`);
+    } catch (err) {
+      return refused(`But whether this user was signed in can't be told: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
   const notSent = (err: unknown) => unclear(`It could not be sent: ${err instanceof Error ? err.message : String(err)}`);
   const attempt = async (run: () => Promise<Verdict>) => {
     try {
@@ -704,9 +739,7 @@ export async function runSecurityTests({ method, url, credentialInQuery, hasOthe
         }],
       };
     }
-    // (not shown: a login that has ended is refused as well, and nothing here
-    // says that this one hasn't)
-    return read === 'refused' ? { outcome: 'passed', note: `${answered(answer)} ${IF_SIGNED_IN}` }
+    return read === 'refused' ? refusedAs(answer, proveOther)
       : unclear(read === 'different' ? `${answered(answer)} The answer was different from the first user's: look at whether it is the other user's own.` : whyUnclear(answer, read));
   });
 
@@ -723,7 +756,7 @@ export async function runSecurityTests({ method, url, credentialInQuery, hasOthe
     }
     const read = readAnswer(answer, baseline, reading);
     if (read === 'refused') {
-      return { outcome: 'passed', note: `${answered(answer)} ${IF_SIGNED_IN}` };
+      return refusedAs(answer, proveLower);
     }
     if (read !== 'same' && read !== 'different') {
       return unclear(whyUnclear(answer, read));
@@ -835,6 +868,7 @@ export async function runSecurityTests({ method, url, credentialInQuery, hasOthe
     // the ones whose answer says nothing of the quote, and how many were seen
     // to be taken, or refused as they should be
     const doubtful: string[] = [];
+    const clear: string[] = [];
     let seen = 0;
     for (const name of names) {
       const quoted = new URL(parsed);
@@ -874,7 +908,10 @@ export async function runSecurityTests({ method, url, credentialInQuery, hasOthe
         statuses.push(`${name}: ${answer.statusCode || 'nothing'}`);
         if (!answer.statusCode || [401, 403, 408, 429].includes(answer.statusCode)) {
           doubtful.push(name);
-        } else if (!said && method.toUpperCase() !== 'HEAD' && (ok(answer.statusCode) || [400, 422].includes(answer.statusCode))) {
+          continue;
+        }
+        clear.push(name);
+        if (!said && method.toUpperCase() !== 'HEAD' && (ok(answer.statusCode) || [400, 422].includes(answer.statusCode))) {
           seen++;
         }
       }
@@ -890,10 +927,10 @@ export async function runSecurityTests({ method, url, credentialInQuery, hasOthe
       }
     }
     if (found.length) {
-      return { outcome: 'found', note: [...notes, rest].filter(Boolean).join(' '), found };
+      return { outcome: 'found', note: [...notes, rest].filter(Boolean).join(' '), found, ...(clear.length ? { clear } : {}) };
     }
     return doubtful.length ? unclear(`${rest} That says nothing of the quote in ${doubtful.join(', ')}.`)
-      : { outcome: 'passed', note: rest, ...(seen === names.length ? { shown: true } : {}) };
+      : { outcome: 'passed', note: rest, clear, ...(seen === names.length ? { shown: true } : {}) };
   });
 
   await test('rate-limit', burst ? `${burst} times in a row` : 'Many times in a row', async () => {

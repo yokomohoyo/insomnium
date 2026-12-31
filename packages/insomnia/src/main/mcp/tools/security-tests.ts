@@ -7,6 +7,7 @@ import { isSafeToRepeat, RATE_LIMIT_MOST, RATE_LIMIT_REQUESTS, reportedCheck, se
 import * as models from '../../../models';
 import { isEventStreamRequest, isRequest, type Request } from '../../../models/request';
 import { fetchRequestData } from '../../../network/network';
+import { checkRequestsOf } from '../../../network/prove-refusal';
 import { listRunnableRequests } from '../../../network/runner';
 import { maskedCheck, maskedFinding, runSecurityChecks, securityRunMaxRequests } from '../../../network/security-run';
 import { runRequestSecurityTests } from '../../../network/security-tests';
@@ -57,7 +58,7 @@ async function shownUrl(request: Request, environmentId?: string | null) {
 export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSecurityTests) {
   server.tool(
     'run_security_tests',
-    `Try an HTTP request's API for what one response can't show, as the Security tab's Run Security Tests does. Sends the request again up to ${securityTestMaxRequests()} times (more or fewer with rateLimitRequests), changed a little each time: without its credentials, with a token whose signature is wrong, with an unsigned token, as another user (otherEnvironmentId), as a user with less privilege (lowerEnvironmentId), from another origin, over plain http, with a quote in a query parameter, and many times in a row (rateLimitRequests, ${RATE_LIMIT_REQUESTS} by default) looking for a rate limit. Only a GET or HEAD request is tested, and nothing sent is stored. The app asks the user to allow each run; a declined run returns an error and sends nothing. Returns each test's outcome (found, passed, skipped, unclear) with a note, and the findings with their severity and OWASP API Security Top 10 risk. Findings of rules the collection ignores in the Security tab are left out, and named in ignoredRules. A test that passed found nothing this once; it does not show the API is secure.`,
+    `Try an HTTP request's API for what one response can't show, as the Security tab's Run Security Tests does. Sends the request again up to ${securityTestMaxRequests()} times (more or fewer with rateLimitRequests), changed a little each time: without its credentials, with a token whose signature is wrong, with an unsigned token, as another user (otherEnvironmentId), as a user with less privilege (lowerEnvironmentId), from another origin, over plain http, with a quote in a query parameter, and many times in a row (rateLimitRequests, ${RATE_LIMIT_REQUESTS} by default) looking for a rate limit. Only a GET or HEAD request is tested, and nothing sent is stored. The app asks the user to allow each run; a declined run returns an error and sends nothing. Returns each test's outcome (found, passed, refused, skipped, unclear) with a note, and the findings with their severity and OWASP API Security Top 10 risk. Refused means another user was refused, but nothing shows that they were signed in. Findings of rules the collection ignores in the Security tab are left out, and named in ignoredRules. A test that passed found nothing this once; it does not show the API is secure.`,
     {
       requestId: z.string(),
       environmentId: z.string().nullable().optional().describe('Override the active environment for this call. Null = no environment overrides; omit = use workspace active environment.'),
@@ -81,7 +82,7 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
         }
       }
       const asked = await sendStateOf([requestId], workspace?._id);
-      const goesTo = await hostsToAsk([requestId], [environmentId, ...[otherEnvironmentId, lowerEnvironmentId].filter(Boolean)]);
+      const goesTo = await hostsToAsk([requestId, ...await checkRequestsOf([otherEnvironmentId, lowerEnvironmentId])], [environmentId, ...[otherEnvironmentId, lowerEnvironmentId].filter(Boolean)]);
       if ('error' in goesTo) {
         return fail(goesTo.error);
       }
@@ -147,7 +148,7 @@ export function registerSecurityTestTools(server: McpServer, confirm: ConfirmSec
       const ids = requests.map(({ request }) => request._id);
       const asked = await sendStateOf(ids, workspace?._id);
       const sent = requests.filter(({ request }) => isSafeToRepeat(request.method) && !isEventStreamRequest(request)).map(({ request }) => request._id);
-      const goesTo = await hostsToAsk(sent, [undefined, ...[otherEnvironmentId, lowerEnvironmentId].filter(Boolean)]);
+      const goesTo = await hostsToAsk(sent.length ? [...new Set([...sent, ...await checkRequestsOf([otherEnvironmentId, lowerEnvironmentId])])] : [], [undefined, ...[otherEnvironmentId, lowerEnvironmentId].filter(Boolean)]);
       if ('error' in goesTo) {
         return fail(goesTo.error);
       }
