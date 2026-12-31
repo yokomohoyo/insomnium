@@ -11,6 +11,9 @@ let globalZIndex = 1000;
 const openModals = new Map<object, number>();
 const usedEscapes = new WeakSet<Event>();
 
+// a page's keys aren't for it while a dialog is open over it
+export const inDialog = () => !!document.querySelector('[role="dialog"], [role="alertdialog"]');
+
 // what Tab can reach in a modal
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 

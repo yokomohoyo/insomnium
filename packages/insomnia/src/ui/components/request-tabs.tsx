@@ -40,6 +40,7 @@ import { usingKeyboard } from '../keyboard-modality';
 import { debugPath } from '../routes/paths';
 import type { WorkspaceLoaderData } from '../routes/workspace';
 import { keepOwnTabs, ownTabs } from '../window-tabs';
+import { inDialog } from './base/modal';
 import { useDocBodyKeyboardShortcuts } from './keydown-binder';
 import { getMethodShortHand } from './tags/method-tag';
 
@@ -81,9 +82,6 @@ const SCROLL_WITHIN = 24;
 const SCROLL_BY = 700;
 // the tabs slide as Firefox's do
 const slide = 'transition-transform duration-200 ease-[cubic-bezier(.07,.95,0,1)] motion-reduce:transition-none';
-
-// a tab's keys aren't for it while a dialog is open over it
-const inDialog = () => !!document.querySelector('[role="dialog"], [role="alertdialog"]');
 
 // The requests open in this workspace, as tabs over the request and response:
 // opening one from the sidebar adds its tab, and a tab's × (or a middle click)
