@@ -61,18 +61,18 @@ describe('runRequestSecurityTests()', () => {
     expect(engine).toHaveBeenLastCalledWith(expect.objectContaining({ url: 'http://localhost/orders', credentialInQuery: true }));
   });
 
-  it('waits the pause between the requests it changes, but not in the burst that looks for a rate limit', async () => {
+  it('waits the pause between the requests, but not in the burst that looks for a rate limit', async () => {
     const waits: number[] = [];
     engine.mockImplementationOnce(async ({ send }) => {
-      for (const variant of [{}, { headers: { Origin: 'https://evil.example' } }, {}, {}] as ProbeVariant[]) {
+      for (const [variant, inBurst] of [[{}, false], [{ headers: { Origin: 'https://evil.example' } }, false], [{}, false], [{}, true], [{}, true]] as [ProbeVariant, boolean][]) {
         const started = Date.now();
-        await send(variant);
+        await send(variant, inBurst);
         waits.push(Date.now() - started);
       }
       return { checks: [], findings: [], requests: 4 };
     });
     await runRequestSecurityTests(requestId, { pause: 400 });
-    expect(waits.map(wait => wait >= 390)).toEqual([false, true, false, false]);
+    expect(waits.map(wait => wait >= 390)).toEqual([false, true, true, false, false]);
   });
 
   it('sends the request as it is', async () => {

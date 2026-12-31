@@ -6,13 +6,14 @@ import { useFetcher, useParams, useRouteLoaderData } from 'react-router-dom';
 
 import { PREVIEW_MODE_SOURCE } from '../../../common/constants';
 import { t } from '../../../common/i18n';
-import { getSetCookieHeaders } from '../../../common/misc';
+import { generateId, getSetCookieHeaders } from '../../../common/misc';
 import { worstSeverity } from '../../../common/response-audit';
 import { ignoredRules, withoutIgnored } from '../../../common/security-rules';
 import { notInSpecFinding, requestAgainstSpec } from '../../../common/spec-inventory';
 import { writeToFile } from '../../../common/write-to-file';
 import * as models from '../../../models';
 import { cancelRequestById } from '../../../network/cancellation';
+import { storedExchange } from '../../../network/finding-secrets';
 import { jsonPrettify } from '../../../utils/prettify/json';
 import { useRequestMetaPatcher } from '../../hooks/use-request';
 import { useRunningRequests } from '../../hooks/use-running-requests';
@@ -25,6 +26,7 @@ import { PanelContainer, TabItem, Tabs } from '../base/tabs';
 import { PreviewModeDropdown } from '../dropdowns/preview-mode-dropdown';
 import { ResponseHistoryDropdown } from '../dropdowns/response-history-dropdown';
 import { ErrorBoundary } from '../error-boundary';
+import { type FindingEvidence, keepActions, useKeeping } from '../keep-finding';
 import { showError } from '../modals';
 import { ResponseTimer } from '../response-timer';
 import { SizeTag } from '../tags/size-tag';
@@ -33,11 +35,11 @@ import { TimeTag } from '../tags/time-tag';
 import { AssertionResultsViewer } from '../viewers/assertion-results-viewer';
 import { ResponseCookiesViewer } from '../viewers/response-cookies-viewer';
 import { ResponseHeadersViewer } from '../viewers/response-headers-viewer';
-import { IgnoredSecurityRules, ResponseSecurityViewer, SpecSecurityNote, useResponseAudit } from '../viewers/response-security-viewer';
+import { IgnoredSecurityRules, ResponseSecurityViewer, SpecSecurityNote, unsettled, useResponseAudit } from '../viewers/response-security-viewer';
 import { ResponseTimelineViewer } from '../viewers/response-timeline-viewer';
 import { ResponseViewer } from '../viewers/response-viewer';
 import { ResponseVisualizer } from '../viewers/response-visualizer';
-import { securityTestFindings, SecurityTestsPanel } from '../viewers/security-tests-panel';
+import { securityTestFindings, securityTestSentAs, SecurityTestsPanel } from '../viewers/security-tests-panel';
 import { BlankPane } from './blank-pane';
 import { Pane, PaneHeader } from './pane';
 import { PlaceholderResponsePane } from './placeholder-response-pane';
@@ -78,6 +80,7 @@ export const ResponsePane: FC = () => {
   const securityFindings = audited && withoutIgnored(audited, ignoredSecurityRules);
   // (what the tests found is the panel's: this redraws the tab's count after a run)
   const [, countAgain] = useState(0);
+  const keeping = useKeeping(workspaceId);
   const testFindings = activeRequest ? withoutIgnored(securityTestFindings(activeRequest), ignoredSecurityRules) : [];
   const handleSetFilter = async (responseFilter: string) => {
     if (!activeResponse) {
@@ -166,7 +169,28 @@ export const ResponsePane: FC = () => {
   const timeline = models.response.getTimeline(activeResponse);
   const cookieHeaders = getSetCookieHeaders(activeResponse.headers);
   const assertionResults = activeResponse.assertionResults || [];
-  const countedFindings = [...securityFindings || [], ...specFindings, ...testFindings];
+  // what's kept of a response is what it was sent with then (its environment may be gone)
+  const sentWith = activeResponse.environmentId && activeResponse.environmentId !== '__LEGACY__' ? activeResponse.environmentId : '';
+  const evidenceOf = async (): Promise<FindingEvidence> => {
+    const { exchange, secrets } = await storedExchange(activeResponse, activeRequest.method);
+    return { exchange, knownSecrets: secrets };
+  };
+  const { onKeep, stateOf } = keepActions(keeping, { request: activeRequest, environmentId: sentWith, evidenceOf, knownSecrets: null });
+  const keepNote = () => keeping.ask({
+    request: activeRequest,
+    finding: { id: '', severity: 'medium', title: '', detail: '', owasp: '' },
+    source: 'note',
+    // (each is another one)
+    part: generateId('note'),
+    environmentId: sentWith,
+    evidence: evidenceOf,
+    knownSecrets: null,
+  });
+  const countedFindings = [
+    ...unsettled([...securityFindings || [], ...specFindings], stateOf),
+    // (as the tests' own list tells them apart: by the users that run had)
+    ...unsettled(testFindings, keepActions(keeping, { request: activeRequest, environmentId: sentWith, ...securityTestSentAs(activeRequest), knownSecrets: null }).stateOf),
+  ];
   const worstFinding = worstSeverity(countedFindings);
   return (
     <Pane type="response">
@@ -295,7 +319,11 @@ export const ResponsePane: FC = () => {
                 findings={securityFindings}
                 noResponse={Boolean(activeResponse.error) || !activeResponse.statusCode}
                 onIgnore={id => setIgnoredSecurityRules([...ignoredSecurityRules, id])}
+                onKeep={onKeep}
+                stateOf={stateOf}
+                onKeepNote={keepNote}
               />
+              {keeping.modal}
             </ErrorBoundary>
             <ErrorBoundary errorClassName="font-error pad text-center">
               {againstSpec ? (
@@ -303,6 +331,8 @@ export const ResponsePane: FC = () => {
                   described={againstSpec.described}
                   finding={specFindings[0]}
                   onIgnore={id => setIgnoredSecurityRules([...ignoredSecurityRules, id])}
+                  onKeep={onKeep}
+                  stateOf={stateOf}
                 />
               ) : null}
               <SecurityTestsPanel

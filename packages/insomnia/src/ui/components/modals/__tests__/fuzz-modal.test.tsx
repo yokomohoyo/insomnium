@@ -195,4 +195,21 @@ describe('fuzzCsv()', () => {
       '',
     ]);
   });
+
+  it('keeps an attempt without opening its row, or closing what it is in', async () => {
+    const { findByTestId, getByRole, queryByLabelText, queryByTestId } = open();
+    fireEvent.click(await sendButton('Send 40 Requests'));
+    await findByTestId('fuzz-attempt-1');
+    fireEvent.click(getByRole('button', { name: 'Keep attempt 1' }));
+    expect(queryByLabelText('The start of the answer to attempt 1')).toBeNull();
+    await findByTestId('keep-finding-preview');
+    fireEvent.click(getByRole('button', { name: 'Keep' }));
+    await waitFor(() => expect(queryByTestId('keep-finding-preview')).toBeNull());
+    expect(await models.securityFinding.findByWorkspaceId(workspaceId)).toEqual([expect.objectContaining({
+      source: 'fuzz', part: 'query:p0 sql', evidence: "Query: status, with '", said: 'The server failed (500); The answer shows a database error', environmentId: 'env_ana', path: '/orders',
+      exchange: expect.objectContaining({ statusCode: 500, url: 'https://shop.example.com/orders?•••', body: '' }),
+    })]);
+    await waitFor(() => expect(getByRole('button', { name: 'Keep attempt 1 again' })).toBeTruthy());
+    expect(queryByTestId('fuzz-attempt-1')).toBeTruthy();
+  });
 });

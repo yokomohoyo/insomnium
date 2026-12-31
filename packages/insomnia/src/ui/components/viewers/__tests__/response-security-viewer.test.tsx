@@ -4,7 +4,8 @@ import React from 'react';
 
 import type { AuditFinding } from '../../../../common/response-audit';
 import { notInSpecFinding } from '../../../../common/spec-inventory';
-import { IgnoredSecurityRules, ResponseSecurityViewer, SpecSecurityNote } from '../response-security-viewer';
+import type { SecurityFinding } from '../../../../models/security-finding';
+import { IgnoredSecurityRules, ResponseSecurityViewer, SecurityFindingList, SpecSecurityNote, unsettled } from '../response-security-viewer';
 
 const finding = (patch: Partial<AuditFinding>): AuditFinding => ({
   id: 'plain-http',
@@ -99,5 +100,30 @@ describe('<IgnoredSecurityRules />', () => {
 
   it('is nothing when nothing is ignored', () => {
     expect(render(<IgnoredSecurityRules ignored={[]} onRestore={jest.fn()} />).container.textContent).toBe('');
+  });
+});
+
+describe('<SecurityFindingList />', () => {
+  const finding = notInSpecFinding('GET /x');
+
+  it('offers to keep one only where that can be done', () => {
+    const { queryByRole, rerender } = render(<SecurityFindingList findings={[finding]} label="Found" />);
+    expect(queryByRole('button')).toBeNull();
+    const onKeep = jest.fn();
+    rerender(<SecurityFindingList findings={[finding]} label="Found" onKeep={onKeep} />);
+    fireEvent.click(queryByRole('button', { name: `Keep ${finding.title}` })!);
+    expect(onKeep).toHaveBeenCalledWith(finding);
+  });
+});
+
+describe('unsettled()', () => {
+  it('counts what is open, or worse than what was accepted', () => {
+    const finding = { ...notInSpecFinding('GET /x'), severity: 'medium' as const };
+    const kept = (state: string, acceptedSeverity: string) => () => ({ state, acceptedSeverity }) as SecurityFinding;
+    expect(unsettled([finding])).toEqual([finding]);
+    expect(unsettled([finding], kept('open', ''))).toEqual([finding]);
+    expect(unsettled([finding], kept('fixed', ''))).toEqual([finding]);
+    expect(unsettled([finding], kept('accepted', 'medium'))).toEqual([]);
+    expect(unsettled([finding], kept('falsePositive', 'low'))).toEqual([finding]);
   });
 });

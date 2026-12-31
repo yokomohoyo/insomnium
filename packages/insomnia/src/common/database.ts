@@ -240,14 +240,7 @@ export const database = {
       return _send<T[]>('find', ...arguments);
     }
     const normalizedQuery = typeof query === 'object' && query !== null ? query : {};
-    const rawDocs = store.find(type, normalizedQuery as StoreQuery, sort);
-    const docs: T[] = [];
-
-    for (const rawDoc of rawDocs) {
-      docs.push(await _initStored(rawDoc));
-    }
-
-    return docs;
+    return _initKnown<T>(store.find(type, normalizedQuery as StoreQuery, sort));
   },
 
   // The docs written since a stamp from an earlier call, and the stamp now; the
@@ -264,14 +257,7 @@ export const database = {
     if (!store) {
       return _send<T[]>('findDescendants', ...arguments);
     }
-    const rawDocs = store.findDescendants(rootId, { types });
-    const docs: T[] = [];
-
-    for (const rawDoc of rawDocs) {
-      docs.push(await _initStored(rawDoc));
-    }
-
-    return docs;
+    return _initKnown<T>(store.findDescendants(rootId, { types }));
   },
 
   // The ids, parents and times of what a query on _id and parentId finds,
@@ -292,14 +278,7 @@ export const database = {
       return _send<T[]>('findMostRecentlyModified', ...arguments);
     }
     try {
-      const rawDocs = store.find(type, query as StoreQuery, { modified: -1 }, limit);
-      const docs: T[] = [];
-
-      for (const rawDoc of rawDocs) {
-        docs.push(await _initStored(rawDoc));
-      }
-
-      return docs;
+      return await _initKnown<T>(store.find(type, query as StoreQuery, { modified: -1 }, limit));
     } catch (err) {
       console.warn('[db] Failed to find docs', err);
       return [];
@@ -575,9 +554,11 @@ export const database = {
     const flushId = await database.bufferChanges();
 
     const s = store;
-    const docs = fromSync ? await _syncedPart(doc, Array.isArray(fromSync) ? fromSync : undefined) : await withTokenResponses(await database.withDescendants(doc));
+    const docs = fromSync ? await _syncedPart(doc, Array.isArray(fromSync) ? fromSync : undefined) : await withKeptBeside(await database.withDescendants(doc));
+    // (and what a newer version had under it, which would stay for good)
+    const unknown = fromSync ? [] : s.findDescendants(doc._id, { rootType: doc.type }).filter(({ type }) => !models.getModel(type));
     // One transaction so a chunked multi-DELETE tree can't be left half-deleted.
-    s.transaction(() => s.removeByIds(docs.map(d => d._id)));
+    s.transaction(() => s.removeByIds([...docs, ...unknown].map(d => d._id)));
 
     docs.map(d => notifyOfChange('remove', d, !!fromSync));
     await database.flushChanges(flushId);
@@ -594,7 +575,7 @@ export const database = {
     for (const doc of await database.find<T>(type, query)) {
       found.push(...await database.withDescendants(doc));
     }
-    const toRemove = await withTokenResponses(found);
+    const toRemove = await withKeptBeside(found);
     // All matched trees in one transaction so removeWhere is atomic.
     s.transaction(() => s.removeByIds(toRemove.map(d => d._id)));
     toRemove.map(d => notifyOfChange('remove', d, false));
@@ -699,13 +680,7 @@ export const database = {
     }
 
     const rawDocs = store.findDescendants(doc._id, { stopType, rootType: doc.type });
-    const docs: BaseModel[] = [doc];
-
-    for (const rawDoc of rawDocs) {
-      docs.push(await _initStored(rawDoc));
-    }
-
-    return docs;
+    return [doc, ...await _initKnown(rawDocs)];
   },
 };
 
@@ -717,15 +692,32 @@ const _initStored = async <T extends BaseModel>(rawDoc: StoreDoc): Promise<T> =>
   return models.initModel<T>(rawDoc.type, rawDoc);
 };
 
-// The answers to a request's OAuth 2 token requests are kept under an id that
-// isn't a document's (get-token.ts), so its children don't include them
-const withTokenResponses = async (docs: BaseModel[]) => {
-  const parents = docs.filter(({ type }) => type === models.request.type).map(({ _id }) => `${_id}.other`);
-  const responses: BaseModel[] = [];
-  for (let start = 0; start < parents.length; start += 500) {
-    responses.push(...await database.find(models.response.type, { parentId: { $in: parents.slice(start, start + 500) } }));
+// The stored documents this version has a model for. One made by a newer
+// version is left where it is, rather than stop whatever it's found among
+const _initKnown = async <T extends BaseModel>(rawDocs: StoreDoc[]): Promise<T[]> => {
+  const docs: T[] = [];
+  for (const rawDoc of rawDocs) {
+    if (models.getModel(rawDoc.type)) {
+      docs.push(await _initStored<T>(rawDoc));
+    }
   }
-  return [...docs, ...responses];
+  return docs;
+};
+
+// What's kept under an id that isn't a document's, so that its children don't
+// include them: the answers to a request's OAuth 2 token requests
+// (get-token.ts), and a collection's security findings
+const withKeptBeside = async (docs: BaseModel[]) => {
+  const beside: BaseModel[] = [];
+  const add = async (type: string, parents: string[]) => {
+    for (let start = 0; start < parents.length; start += 500) {
+      beside.push(...await database.find(type, { parentId: { $in: parents.slice(start, start + 500) } }));
+    }
+  };
+  const idsOf = (type: string) => docs.filter(doc => doc.type === type).map(({ _id }) => _id);
+  await add(models.response.type, idsOf(models.request.type).map(id => `${id}.other`));
+  await add(models.securityFinding.type, idsOf(models.workspace.type).map(models.securityFinding.parentIdOf));
+  return [...docs, ...beside];
 };
 
 // What a window can have the main process's database do (db.fn): the
@@ -929,6 +921,11 @@ async function _syncedPart(doc: BaseModel, types?: string[]) {
       synced.push(each);
     }
   }
+  for (const { _id, type } of synced) {
+    if (type === models.workspace.type && await database.count(models.securityFinding.type, { parentId: models.securityFinding.parentIdOf(_id) })) {
+      left.add(_id);
+    }
+  }
   for (const id of left) {
     await models.pluginData.upsertByKey(REMOVED_BY_SYNC, id, String(Date.now()));
   }
@@ -947,6 +944,7 @@ export async function _pruneRemovedBySync(now = Date.now()) {
         await database.removeWhere(type, { parentId: id });
       }
       await database.removeWhere(models.response.type, { parentId: `${id}.other` });
+      await models.securityFinding.removeByWorkspaceId(id);
     }
     await models.pluginData.removeByKey(REMOVED_BY_SYNC, id);
   }

@@ -8,6 +8,8 @@ import { type ConfirmSecurityTests, registerSecurityTestTools } from '../securit
 
 window.app = electron.app;
 
+jest.mock('uuid', () => ({ v4: () => (jest.requireActual('node:crypto') as typeof import('node:crypto')).randomUUID() }));
+
 // the MCP request's, as the SDK passes it
 const signal = new AbortController().signal;
 type Handler = (args: Record<string, unknown>, extra: { signal: AbortSignal }) => Promise<{ content: { text: string }[]; isError?: boolean }>;
@@ -38,7 +40,7 @@ describe('run_security_tests', () => {
     confirm.mockResolvedValue(false);
 
     expect(await call({ requestId })).toEqual({ body: { error: 'the user declined to run the security tests' }, isError: true });
-    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', method: 'GET', url: 'http://localhost/orders', hosts: ['localhost'], workspace: 'Shop', requests: 26 }, signal);
+    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', method: 'GET', url: 'http://localhost/orders', hosts: ['localhost'], workspace: 'Shop', requests: 34 }, signal);
   });
 
   it('says where it goes with the variables filled in, and no credential from them', async () => {
@@ -113,7 +115,7 @@ describe('run_security_tests', () => {
     await handlers.run_security_tests({ requestId }, { signal });
     await call({ requestId, rateLimitRequests: 0 });
 
-    expect(confirm.mock.calls.map(([run]) => run.requests)).toEqual([111, 11]);
+    expect(confirm.mock.calls.map(([run]) => run.requests)).toEqual([119, 19]);
   });
 
   it('takes only a plain yes for one', async () => {
@@ -159,6 +161,25 @@ describe('run_security_tests', () => {
     // and nothing it sent is in the history
     expect(await models.response.all()).toEqual([]);
     expect(body.ignoredRules).toBeUndefined();
+  });
+
+  it('answers with the tests and findings alone, and no credential or answer the run saw', async () => {
+    confirm.mockResolvedValue(true);
+    const secret = 'canary-credential-31';
+    await models.request.update((await models.request.getById(requestId))!, { headers: [{ name: 'Authorization', value: `Bearer ${secret}` }] });
+
+    const { body } = await call({ requestId });
+    const all = await handlers.run_security_checks({ parentId: workspaceId, rateLimitRequests: 0 }, { signal });
+
+    expect(Object.keys(body).sort()).toEqual(['checks', 'findings', 'requestId', 'requests']);
+    for (const check of [...body.checks, ...JSON.parse(all.content[0].text).items[0].checks]) {
+      expect(Object.keys(check).sort()).toEqual(['id', 'note', 'outcome', 'title']);
+    }
+    // (this one answers with what it was sent)
+    expect(body.findings.length).toBeGreaterThan(0);
+    for (const text of [JSON.stringify(body), all.content[0].text]) {
+      expect(text).not.toMatch(/canary-credential|knownSecrets|baseline":|"evidence":\{|"shown"/);
+    }
   });
 
   it('leaves out what the collection ignores in the Security tab, and says so', async () => {
@@ -214,7 +235,7 @@ describe('run_security_checks', () => {
     confirm.mockResolvedValue(false);
 
     expect(await callChecks({ parentId: folderId })).toEqual({ body: { error: 'the user declined to run the security checks' }, isError: true });
-    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', count: 2, hosts: ['localhost'], workspace: 'Shop', requests: 26 }, signal);
+    expect(confirm).toHaveBeenCalledWith({ request: 'Orders', count: 2, hosts: ['localhost'], workspace: 'Shop', requests: 34 }, signal);
     expect(await models.response.all()).toEqual([]);
   });
 

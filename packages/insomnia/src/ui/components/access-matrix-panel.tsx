@@ -276,7 +276,7 @@ export const AccessMatrixPanel: FC<Props> = ({ parentId, name, folders, list, on
           ) : null}
           {summary ? <p className="faint txt-sm m-0">{t('This is what each user was answered this once; it does not show that the API is secure.')}</p> : null}
         </div>
-        {opened && summary ? <AccessAnswersModal summary={summary} {...opened} onHide={() => setOpened(undefined)} /> : null}
+        {opened && summary ? <AccessAnswersModal workspaceId={workspaceId} summary={summary} {...opened} onHide={() => setOpened(undefined)} /> : null}
       </ModalBody>
       <ModalFooter>
         <div className="flex gap-2 min-w-0 overflow-x-auto">

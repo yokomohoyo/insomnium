@@ -178,10 +178,11 @@ export async function sendCurlAndWriteTimeline(
   // after a 303, which asks for a GET: a second DELETE, of what it points to.
   // And any that may only go to some hosts.
   const hopByHop = follows && (Boolean(checkUrl) || originBound.length > 0 || certificates.length > 0 || repeatsItsMethod(renderedRequest.method));
+  const wanted = renderedRequest.freshConnection === undefined && scope?.freshConnection ? { ...renderedRequest, freshConnection: true } : renderedRequest;
   const requestOptions = {
     requestId,
     // under a policy a redirect could leave what it allows, and it only sees this url
-    req: hasRequestPolicy() || hopByHop ? { ...renderedRequest, settingFollowRedirects: 'off' as const } : renderedRequest,
+    req: hasRequestPolicy() || hopByHop ? { ...wanted, settingFollowRedirects: 'off' as const } : wanted,
     finalUrl,
     socketPath,
     settings,

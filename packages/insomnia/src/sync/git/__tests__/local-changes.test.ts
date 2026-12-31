@@ -8,6 +8,7 @@ import GitVCS, { GIT_CLONE_DIR, GIT_INSOMNIA_DIR, GIT_INTERNAL_DIR, GitLocalChan
 import { MemClient } from '../mem-client';
 import { NeDBClient } from '../ne-db-client';
 import { routableFSClient } from '../routable-fs-client';
+import { getGitChanges } from '../workspace-git';
 
 const file = (type: string, id: string) => `.insomnium/${type}/${id}.yml`;
 const WORKSPACE = file(models.workspace.type, 'wrk_1');
@@ -60,6 +61,14 @@ describe('changes that were never committed', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('are none when a security finding is kept', async () => {
+    const changes = async () => (await getGitChanges(GitVCS, (await models.workspace.getById('wrk_1'))!)).changes;
+    const before = await changes();
+    await models.securityFinding.keep('wrk_1', { ...models.securityFinding.init(), requestId: 'req_1', title: 'kept' });
+    expect(await changes()).toEqual(before);
+    expect(JSON.stringify(before)).not.toContain('SecurityFinding');
   });
 
   it("aren't written over by a pull of a change to the same request: it stops, and nothing moves", async () => {

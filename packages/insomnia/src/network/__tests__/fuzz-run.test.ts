@@ -35,6 +35,16 @@ describe('fuzzing a request', () => {
     ...patch,
   });
 
+  it('sends what may change something on a connection of its own, and a GET on the one before', async () => {
+    const isFresh = async (method: string) => {
+      const { _id } = await request({ method });
+      const { attempts } = await runFuzz(_id, { pointIds: ['query:p0'], payloads: SQL });
+      return attempts.map(({ snippet }) => 'FRESH_CONNECT' in wire(snippet));
+    };
+    expect(await isFresh('POST')).toEqual([true, true]);
+    expect(await isFresh('GET')).toEqual([false, false]);
+  });
+
   it('lists the positions of the request as it would be sent', async () => {
     const { _id } = await request();
 

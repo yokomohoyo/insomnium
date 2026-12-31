@@ -1,18 +1,12 @@
 import React, { type FC, useEffect, useState } from 'react';
 
+import { isSettledAs } from '../../../common/findings';
 import { t } from '../../../common/i18n';
-import { type AuditFinding, type AuditSeverity, auditStoredResponse } from '../../../common/response-audit';
+import { type AuditFinding, auditStoredResponse } from '../../../common/response-audit';
 import { securityRuleName } from '../../../common/security-rules';
 import type { Response } from '../../../models/response';
-
-const SEVERITY_CLASSES: Record<AuditSeverity, string> = { high: 'danger', medium: 'warning', low: 'info', info: 'faint' };
-const SEVERITY_ICONS: Record<AuditSeverity, string> = {
-  high: 'fa-circle-exclamation',
-  medium: 'fa-triangle-exclamation',
-  low: 'fa-circle-info',
-  info: 'fa-circle-info',
-};
-const severityLabel = (severity: AuditSeverity) => ({ high: t('High'), medium: t('Medium'), low: t('Low'), info: t('Info') })[severity];
+import type { SecurityFinding } from '../../../models/security-finding';
+import { SEVERITY_CLASSES, SEVERITY_ICONS, severityLabel } from '../finding-details';
 
 // What the response says about the API's security (common/response-audit.ts),
 // looked for once per response; undefined until it has been
@@ -42,35 +36,78 @@ export const useResponseAudit = (response?: Response | null) => {
   return response && audit?.responseId === response._id ? audit.findings : undefined;
 };
 
-// onIgnore: stops a rule's findings being shown in this collection
-export const SecurityFindingList: FC<{ findings: AuditFinding[]; label: string; onIgnore?: (id: string) => void }> = ({ findings, label, onIgnore }) => (
-  <ul aria-label={label} className="list-none m-0 p-0">
-    {findings.map(finding => (
-      <li key={`${finding.id} ${finding.evidence || ''}`} className="flex items-start gap-2 py-2" data-testid={`security-finding-${finding.id}`}>
-        <i className={`fa ${SEVERITY_ICONS[finding.severity]} ${SEVERITY_CLASSES[finding.severity]}`} aria-hidden />
-        <div className="selectable flex-1">
-          <div>
-            {onIgnore ? (
-              <button
-                className="btn btn--micro btn--outlined float-right"
-                title={t("Don't show this in this collection")}
-                aria-label={t('Ignore {rule}', { rule: finding.title })}
-                onClick={() => onIgnore(finding.id)}
-              >
-                {t('Ignore')}
-              </button>
-            ) : null}
-            <strong>{finding.title}</strong>
-            <span className={`txt-sm margin-left-sm ${SEVERITY_CLASSES[finding.severity]}`}>{severityLabel(finding.severity)}</span>
-          </div>
-          {finding.evidence ? <code className="txt-sm">{finding.evidence}</code> : null}
-          <div className="txt-sm">{finding.detail}</div>
-          <div className="txt-sm faint">{finding.owasp}</div>
-        </div>
-      </li>
-    ))}
-  </ul>
-);
+export interface FindingActions {
+  // stops a rule's findings being shown in this collection
+  onIgnore?: (id: string) => void;
+  // opens the dialog that keeps one (keep-finding.tsx); without it, nothing is offered
+  onKeep?: (finding: AuditFinding) => void;
+  // what's kept of one already
+  stateOf?: (finding: AuditFinding) => SecurityFinding | undefined;
+}
+
+const keptLabel = ({ state }: SecurityFinding) => ({ open: t('Kept'), accepted: t('Accepted'), falsePositive: t('False positive'), fixed: t('Kept as fixed, and here again') })[state];
+
+/** The ones to count and to warn of: not those accepted, or said to be false, for their request */
+export const unsettled = <T extends AuditFinding>(findings: T[], stateOf?: FindingActions['stateOf']) =>
+  findings.filter(finding => !isSettledAs(stateOf?.(finding), finding.severity));
+
+export const SecurityFindingList: FC<{ findings: AuditFinding[]; label: string } & FindingActions> = ({ findings, label, onIgnore, onKeep, stateOf }) => {
+  const [showsSettled, setShowsSettled] = useState(false);
+  const open = unsettled(findings, stateOf);
+  const settled = findings.length - open.length;
+  return (
+    <>
+      <ul aria-label={label} className="list-none m-0 p-0">
+        {(showsSettled ? findings : open).map(finding => {
+          const kept = stateOf?.(finding);
+          return (
+            <li key={`${finding.id} ${finding.evidence || ''}`} className="flex items-start gap-2 py-2" data-testid={`security-finding-${finding.id}`}>
+              <i className={`fa ${SEVERITY_ICONS[finding.severity]} ${SEVERITY_CLASSES[finding.severity]}`} aria-hidden />
+              <div className="selectable flex-1 min-w-0">
+                <div>
+                  <span className="float-right flex gap-2 margin-left-sm">
+                    {onKeep ? (
+                      <button
+                        className="btn btn--micro btn--outlined"
+                        title={kept ? t('Keep what shows it now in place of what did') : t('Keep this finding, with what showed it, masked')}
+                        aria-label={kept ? t('Keep {rule} again', { rule: finding.title }) : t('Keep {rule}', { rule: finding.title })}
+                        onClick={() => onKeep(finding)}
+                      >
+                        {kept ? t('Keep Again') : t('Keep')}
+                      </button>
+                    ) : null}
+                    {onIgnore ? (
+                      <button
+                        className="btn btn--micro btn--outlined"
+                        title={t("Don't show this in this collection")}
+                        aria-label={t('Ignore {rule}', { rule: finding.title })}
+                        onClick={() => onIgnore(finding.id)}
+                      >
+                        {t('Ignore')}
+                      </button>
+                    ) : null}
+                  </span>
+                  <strong>{finding.title}</strong>
+                  <span className={`txt-sm margin-left-sm ${SEVERITY_CLASSES[finding.severity]}`}>{severityLabel(finding.severity)}</span>
+                  {kept ? <span className="txt-sm margin-left-sm faint" data-testid="finding-kept"><i className="fa fa-bookmark" aria-hidden /> {keptLabel(kept)}</span> : null}
+                </div>
+                {finding.evidence ? <code className="txt-sm">{finding.evidence}</code> : null}
+                <div className="txt-sm">{finding.detail}</div>
+                <div className="txt-sm faint">{finding.owasp}</div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {settled ? (
+        <p className="txt-sm faint flex items-center gap-2 my-2" data-testid="security-findings-settled">
+          <span>{t('{count, plural, one {# is accepted or a false positive.} other {# are accepted or false positives.}}', { count: settled })}</span>
+          <button className="btn btn--micro btn--outlined" aria-expanded={showsSettled} onClick={() => setShowsSettled(!showsSettled)}>{showsSettled ? t('Hide') : t('Show')}</button>
+        </p>
+      ) : null}
+    </>
+  );
+};
 
 // The rules this collection ignores, each with a way back
 export const IgnoredSecurityRules: FC<{ ignored: string[]; onRestore: (id: string) => void }> = ({ ignored, onRestore }) => ignored.length ? (
@@ -92,12 +129,12 @@ export const IgnoredSecurityRules: FC<{ ignored: string[]; onRestore: (id: strin
 
 // The request against its design document's spec: which operation describes
 // it, or a finding when none does. Nothing is sent to tell
-export const SpecSecurityNote: FC<{ described: string[]; finding?: AuditFinding; onIgnore?: (id: string) => void }> = ({ described, finding, onIgnore }) => (
+export const SpecSecurityNote: FC<{ described: string[]; finding?: AuditFinding } & FindingActions> = ({ described, finding, ...actions }) => (
   <section aria-label={t('Against the spec')} className="margin-top">
     <hr />
     <h3 className="txt-md margin-top-sm">{t('Against the spec')}</h3>
     {finding ? (
-      <SecurityFindingList findings={[finding]} label={t('Spec findings')} onIgnore={onIgnore} />
+      <SecurityFindingList findings={[finding]} label={t('Spec findings')} {...actions} />
     ) : described.length ? (
       <p className="faint txt-sm selectable" data-testid="security-spec-described">
         <i className="fa fa-circle-check success" aria-hidden />
@@ -111,7 +148,8 @@ export const SpecSecurityNote: FC<{ described: string[]; finding?: AuditFinding;
 );
 
 // noResponse: the request failed, so there was nothing to look at
-export const ResponseSecurityViewer: FC<{ findings?: AuditFinding[]; noResponse?: boolean; onIgnore?: (id: string) => void }> = ({ findings, noResponse, onIgnore }) => {
+// onKeepNote: keeps something the user saw in it themselves
+export const ResponseSecurityViewer: FC<{ findings?: AuditFinding[]; noResponse?: boolean; onKeepNote?: () => void } & FindingActions> = ({ findings, noResponse, onKeepNote, ...actions }) => {
   if (noResponse) {
     return <p className="faint">{t('The request got no response to check.')}</p>;
   }
@@ -121,13 +159,16 @@ export const ResponseSecurityViewer: FC<{ findings?: AuditFinding[]; noResponse?
   return (
     <>
       {findings.length ? (
-        <SecurityFindingList findings={findings} label={t('Security findings')} onIgnore={onIgnore} />
+        <SecurityFindingList findings={findings} label={t('Security findings')} {...actions} />
       ) : (
         <p className="faint">{t('Nothing found in this response.')}</p>
       )}
       <p className="faint txt-sm margin-top">
         {t("These come from this one request and response: its URL, headers, cookies and body. Nothing more is sent to find them, so they can't show what takes trying the API, such as whether one user can read another's data.")}
       </p>
+      {onKeepNote ? (
+        <button className="btn btn--clicky margin-top-sm" title={t('Write down something you saw in this response yourself, with the response, masked')} onClick={onKeepNote}>{t('Keep as Finding…')}</button>
+      ) : null}
     </>
   );
 };
