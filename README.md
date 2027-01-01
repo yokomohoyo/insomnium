@@ -60,7 +60,7 @@ Export your collections there, then choose **Import** in a collection's menu and
 | **Insomnia** | Folders, requests, environments, cookies, API specs, unit tests and scripts | Mock servers |
 | **Bruno** (its JSON export) | Folders, requests, auth, variables, environments and assertions | Scripts and tests: they're kept as text in the request's description |
 
-From the first release after 0.18.0, the import dialog also lists what it leaves out of your file, and why.
+The import dialog also lists what it leaves out of your file, and why.
 
 It reads Hoppscotch, OpenAPI, Swagger, HAR, cURL and WSDL as well. The details, and how to export: [Import and export](docs/import-export.md).
 
@@ -101,7 +101,7 @@ Tokens and passwords that Insomnium saves for you, such as OAuth 2 tokens and Gi
 
 - **Something is broken:** [open an issue](https://github.com/yokomohoyo/insomnium/issues). The [guidelines](CONTRIBUTING.md#using-the-issue-tracker) say what helps.
 - **An idea or a question:** [start a discussion](https://github.com/yokomohoyo/insomnium/discussions).
-- **From the app:** **Help > Send Feedback**, from the first release after 0.18.0. It opens a GitHub page in your browser, where you see everything before you post it.
+- **From the app:** **Help > Send Feedback**. It opens a GitHub page in your browser, where you see everything before you post it.
 
 ## Contributing
 
