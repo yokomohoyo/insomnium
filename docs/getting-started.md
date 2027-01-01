@@ -13,13 +13,13 @@ Create either from the dashboard, or bring one in with [Import](import-export.md
 
 If you have used Postman, Insomnia or Bruno, start by [importing](import-export.md) what you have there.
 
-From the first release after 0.18.0, a collection with nothing to send yet offers **Import**, **Open an Example** and **Documentation**. The example is a small pet shop, answered by its own [mock server](mock-server.md) on this computer, so it works offline. After a restart, **Start Mock Server**, above its requests, starts it again.
+A collection with nothing to send yet offers **Import**, **Open an Example** and **Documentation**. The example is a small pet shop, answered by its own [mock server](mock-server.md) on this computer, so it works offline. After a restart, **Start Mock Server**, above its requests, starts it again.
 
 ### Getting around
 
 - The rail on the left switches between a collection's **Requests**, **Test** and **Flows** (and **Spec**, for a design document).
 - The top bar shows where you are. The project's name leads back to all its collections, and the collection's name opens its menu, with **Switch to** for another one.
-- Ctrl+P (⌘P) searches the collection's requests, and jumps to other collections too. From the first release after 0.18.0 it works on every page of a collection, and finds actions as well, such as **Mock Server**, **Run Collection** or **Security Checks**: type **>** first to see only those.
+- Ctrl+P (⌘P) searches the collection's requests, and jumps to other collections too. It works on every page of a collection, and finds actions as well, such as **Mock Server**, **Run Collection** or **Security Checks**: type **>** first to see only those.
 - On Windows and Linux the menu bar is hidden in new installs: press **Alt** to show it, or turn off **Hide menu bar** in Preferences to keep it there.
 
 ## Requests
