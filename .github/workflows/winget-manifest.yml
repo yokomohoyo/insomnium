@@ -135,6 +135,7 @@ jobs:
           Publisher: $PUBLISHER
           PublisherUrl: https://github.com/yokomohoyo
           PublisherSupportUrl: https://github.com/$GITHUB_REPOSITORY/issues
+          PrivacyUrl: https://github.com/$GITHUB_REPOSITORY#readme
           PackageName: $PACKAGE_NAME
           PackageUrl: https://github.com/$GITHUB_REPOSITORY
           License: MIT
