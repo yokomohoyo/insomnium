@@ -6,7 +6,6 @@ import { expect, it, jest } from '@jest/globals';
 const mockHandlers = new Map<string, (...args: unknown[]) => unknown>();
 const mockOpenExternal = jest.fn();
 jest.mock('electron', () => ({
-  ...(jest.requireActual('electron') as object),
   ipcMain: {
     on: (channel: string, handler: (...args: unknown[]) => unknown) => mockHandlers.set(channel, handler),
     once: () => {},

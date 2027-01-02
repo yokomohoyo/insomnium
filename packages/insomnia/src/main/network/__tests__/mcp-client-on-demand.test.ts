@@ -17,7 +17,6 @@ jest.mock('@modelcontextprotocol/sdk/client/index.js', () => {
 });
 jest.mock('@modelcontextprotocol/sdk/client/stdio.js', () => ({ StdioClientTransport: class {} }));
 jest.mock('electron', () => ({
-  ...(jest.requireActual('electron') as object),
   ipcMain: { on: () => {}, once: () => {}, handle: () => {} },
   BrowserWindow: { getAllWindows: () => [] },
 }));

@@ -12,7 +12,6 @@ jest.mock('../../spectral-lint', () => {
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>();
 jest.mock('electron', () => ({
-  ...(jest.requireActual('electron') as object),
   ipcMain: {
     on: () => {},
     once: () => {},
